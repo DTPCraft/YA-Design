@@ -1,5 +1,5 @@
-//! The pattern-like fills on the canvas (CorelDRAW's interactive pattern fill, Illustrator's
-//! pattern transform), in Pixelmator's look: when one object with a pattern, a texture, dots or a
+//! The pattern-like fills on the canvas (an interactive pattern fill and transform): when one
+//! object with a pattern, a texture, dots or a
 //! procedural fill is chosen with the selection tool or the Relleno tool, one tile of it shows on
 //! the object with
 //! three handles: the round one in its corner moves the fill, the square one on the far corner
@@ -147,7 +147,7 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=fillgizmo (a pattern chosen) and =gradmove (a gradient chosen): an empty
+    /// YADESIGN_TEST=fillgizmo (a pattern chosen) and =gradmove (a gradient chosen): an empty
     /// page with a rectangle filled with a turned pattern and an ellipse with a gradient, with the
     /// selection tool.
     pub(crate) fn test_fill_handles(&mut self, gradient: bool) {
@@ -180,7 +180,7 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=effects: one shape with each new effect (bevel, emboss, inner glow,
+    /// YADESIGN_TEST=effects: one shape with each new effect (bevel, emboss, inner glow,
     /// gradient overlay, motion blur, grain) and, at the bottom, a pattern made from a clipping
     /// mask (a circle holding stripes that spill out of it).
     pub(crate) fn test_new_effects(&mut self, now: f64) {

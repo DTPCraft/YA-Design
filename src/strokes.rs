@@ -1258,8 +1258,8 @@ pub fn variable_outline(path: &BezPath, width: f64, profile: Option<&[WidthPoint
 
 /// The box an outline covers when drawn with `st` along `path` (local units): the path's own box
 /// out to the outline's outer edge (half the width for a centred outline, all of it outside,
-/// none inside), with the tips of mitred corners, square caps and arrowheads — what Affinity and
-/// Illustrator show as the object's box.
+/// none inside), with the tips of mitred corners, square caps and arrowheads — what professional
+/// vector editors show as the object's box.
 pub fn stroke_bounds(path: &BezPath, st: &StrokeStyle) -> Rect {
     if path.elements().is_empty() {
         return Rect::ZERO;

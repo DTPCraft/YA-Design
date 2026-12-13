@@ -1,5 +1,5 @@
-//! Printing with the prepress options of CorelDRAW-style print windows (TraceDraw's among them),
-//! shown in Pixelmator Pro's look (print_ui.rs): General (destination, paper, pages, copies),
+//! Printing with the prepress options of professional print windows, shown as tabs and cards
+//! (print_ui.rs): General (destination, paper, pages, copies),
 //! Color (composite, greyscale or CMYK separations with the plates to print, empty plates
 //! skipped, separations in their ink colour, resolution), Screens (lineature, angle of each ink,
 //! dot shape; simulated on the sheets), Imposition (position and size; as in the document, 2 or 4
@@ -444,7 +444,7 @@ fn turn(q: u8, w: f64, h: f64) -> Affine {
     }
 }
 
-/// Where every page goes on every sheet (TraceDraw's imposition): the pages of a sheet make one
+/// Where every page goes on every sheet (the imposition): the pages of a sheet make one
 /// block centred on the paper, each column as wide and each row as tall as the biggest (turned)
 /// page in it on any sheet, so every sheet is cut alike; the gutters are between the trims, and
 /// the bleed goes all round the block and into the gutters only as far as half of each.
@@ -1048,8 +1048,8 @@ fn draw_ink_marks(pm: &mut Pixmap, st: &PrintState, trim: kurbo::Rect, bleed: f6
 }
 
 /// Registration marks (in the middle of each side), file information and page numbers, once
-/// for the whole sheet around the block its pages make (`trim`, points on the sheet), as
-/// TraceDraw does; they print on every plate.
+/// for the whole sheet around the block its pages make (`trim`, points on the sheet);
+/// they print on every plate.
 fn draw_sheet_marks(pm: &mut Pixmap, fonts: &crate::text::FontDb, st: &PrintState, trim: kurbo::Rect, bleed: f64, k: f64, info: &str, pages: &str) {
     let band = mark_band(st, bleed);
     let w = st.crop_w.clamp(0.05, 2.0);

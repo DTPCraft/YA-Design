@@ -1,7 +1,7 @@
 //! Graph mode on the Lienzo: making diagrams, choosing, typing in, adding, moving, folding and
 //! linking their nodes, and the options cards (src/graph.rs lays them out and draws them).
 //!
-//! The way MindNode, XMind and Lucidchart work: a click on the Lienzo makes a diagram; a node chosen
+//! The way mind-mapping apps work: a click on the Lienzo makes a diagram; a node chosen
 //! takes the keyboard — Tab adds a child, ↩ a sibling, ⌫ deletes, the arrows walk the diagram,
 //! ⌥ with an arrow moves the node among its siblings, typing replaces its text and F2 or a double
 //! click edits it; dragging a node onto another hangs it from that one, and beside its siblings
@@ -1442,7 +1442,7 @@ impl App {
         }
         let Some(ty) = self.graph.typing.as_mut() else { return };
         let px = ((size * zoom) as f32).clamp(10.0, 44.0);
-        let id = egui::Id::new(("graph-typing", did, nid, label.is_some()));
+        let id = egui::Id::unique(("graph-typing", did, nid, label.is_some()));
         let mut buffer = ty.buffer.clone();
         let w = rect.width().max(80.0);
         let area = egui::Area::new(id.with("area")).order(egui::Order::Foreground).fixed_pos(rect.center() - Vec2::new(w / 2.0 + 6.0, rect.height() / 2.0 + 4.0)).show(ctx, |ui| {
@@ -1521,7 +1521,7 @@ impl App {
         let target = self.graph_target();
         let current: Option<Diagram> = target.and_then(|id| self.diagram_of(id).map(|(d, _, _)| d.clone()));
         let w = ui.available_width();
-        // The kind: six tiles with their pictures (Pixelmator's shape picker).
+        // The kind: six tiles with their pictures, like a shape picker.
         section(ui, &pal, "Diagrama", None, |ui| {
             let kind_now = current.as_ref().map(|d| d.kind).unwrap_or(self.graph.kind);
             // Three to a row, as wide as the card's inside (two 4-point gaps between them).
@@ -2030,8 +2030,8 @@ impl App {
                 });
             }
         }
-        // The chosen line: its own route, ends, stroke, colour and width (Visio's and
-        // OmniGraffle's connector options), over the diagram's.
+        // The chosen line: its own route, ends, stroke, colour and width (the connector
+        // options), over the diagram's.
         if let Some((did, from, to, link)) = self.graph.line.filter(|l| l.0 == id) {
             let look = match link {
                 Some(i) => d.links.get(i).map(|l| l.look),
@@ -2444,7 +2444,7 @@ impl App {
         Node::new(id, name, Kind::Shape(ShapeData { geom: Geom::Diagram(Box::new(d)), fill: Paint::None, stroke: StrokeStyle::default(), xf: Xf::from(xf), frame: false }))
     }
 
-    /// PRESSCRAFT_TEST=graphkinds: one example of every kind of diagram on a large page.
+    /// YADESIGN_TEST=graphkinds: one example of every kind of diagram on a large page.
     pub(crate) fn test_graph_kinds(&mut self) {
         self.set_persona(crate::app::Persona::Graph);
         let fonts = &self.fonts;
@@ -2480,7 +2480,7 @@ impl App {
         tab.touch();
     }
 
-    /// PRESSCRAFT_TEST=graphshow:<n>: Graph's sample page with the example of kind n (as
+    /// YADESIGN_TEST=graphshow:<n>: Graph's sample page with the example of kind n (as
     /// DiagramKind::ALL: 0 mind map … 5 network, 6 blocks … 15 Gantt), its root chosen.
     pub(crate) fn test_graph_show(&mut self, n: usize) {
         self.set_persona(crate::app::Persona::Graph);
@@ -2501,7 +2501,7 @@ impl App {
         self.graph_choose(id, root);
     }
 
-    /// PRESSCRAFT_TEST=graphline: the flowchart example with a line chosen and given a look of
+    /// YADESIGN_TEST=graphline: the flowchart example with a line chosen and given a look of
     /// its own (an elbow, a circle at its start, an open arrow at its end, dotted, red).
     pub(crate) fn test_graph_line(&mut self) {
         self.test_graph_show(2);
@@ -2518,7 +2518,7 @@ impl App {
         self.graph.line = Some((did, from, to, None));
     }
 
-    /// PRESSCRAFT_TEST=graphmove: the org chart example with a person moved by hand (its team
+    /// YADESIGN_TEST=graphmove: the org chart example with a person moved by hand (its team
     /// along, its lines following), an assistant beside the root, a line with Draw's dashes and a
     /// middle arrowhead, and a node filled with a gradient.
     pub(crate) fn test_graph_move(&mut self) {
@@ -2548,7 +2548,7 @@ impl App {
         t.touch();
     }
 
-    /// PRESSCRAFT_TEST=graphedit: Graph's sample mind map with an idea chosen and being typed in
+    /// YADESIGN_TEST=graphedit: Graph's sample mind map with an idea chosen and being typed in
     /// (=graphdrag: an idea dragged onto another branch, still held).
     pub(crate) fn test_graph_edit(&mut self, typing: bool) {
         self.set_persona(crate::app::Persona::Graph);

@@ -84,13 +84,11 @@ pub enum Tool {
     GraphLink,
     /// Chart: makes charts (a click or a drag) and picks a chart's series and values.
     Chart,
-    /// Rubs out parts of vector objects along a drag (TraceDraw's eraser), in the Cut group.
+    /// Rubs out parts of vector objects along a drag (a vector eraser), in the Cut group.
     VEraser,
-    /// Silueta: concentric outlines inside or outside an object (TraceDraw's and CorelDRAW's
-    /// contour), in the Cut group.
+    /// Silueta: concentric outlines inside or outside an object (a contour), in the Cut group.
     Contour,
-    /// Mezclar: a live blend dragged from one object to another (TraceDraw's and CorelDRAW's
-    /// blend), in the Cut group.
+    /// Mezclar: a live blend dragged from one object to another, in the Cut group.
     Blend,
     /// Cotas: dimension lines that measure (and follow) what they measure.
     Dimension,
@@ -112,90 +110,92 @@ pub struct ToolInfo {
 
 /// Each tool's name, icon and key. One action keeps one icon in every studio (the Cut group shows
 /// the same crop and knife icons in Vector, Layout and Pixel), and no icon stands for two things.
+/// The tools bar's icons are solid silhouettes of one family (assets/icons/tool-*.svg, drawn on
+/// an 18-unit grid so they are sharp at the bar's 18 points; the shapes' are made from the shape).
 pub fn info(t: Tool) -> ToolInfo {
     let i = |name, icon, key| ToolInfo { name, icon, key };
     match t {
-        Tool::Move => i("Selección", "mouse-pointer-2", 'V'),
+        Tool::Move => i("Selección", "tool-select", 'V'),
         // Not a button of its own: the Selection tool's node editing (a double click on a shape).
         Tool::Node => i("Selección · nodos", "spline-pointer", ' '),
-        Tool::Hand => i("Mano", "hand", 'H'),
-        Tool::Zoom => i("Zoom", "zoom-in", 'Z'),
-        Tool::Eyedropper => i("Cuentagotas", "pipette", 'I'),
-        Tool::Pen => i("Pluma", "pen-tool", 'P'),
-        Tool::Pencil => i("Lápiz", "pencil", 'N'),
+        Tool::Hand => i("Mano", "tool-hand", 'H'),
+        Tool::Zoom => i("Zoom", "tool-zoom", 'Z'),
+        Tool::Eyedropper => i("Cuentagotas", "tool-eyedropper", 'I'),
+        Tool::Pen => i("Pluma", "tool-pen", 'P'),
+        Tool::Pencil => i("Lápiz", "tool-pencil", 'N'),
         Tool::VBrush => i("Pincel vectorial", "paintbrush", 'B'),
-        Tool::Rect => i("Rectángulo", "square", 'M'),
-        Tool::Ellipse => i("Elipse", "circle", 'L'),
-        Tool::Polygon => i("Polígono", "hexagon", 'U'),
-        Tool::Star => i("Estrella", "star", 'U'),
-        Tool::Shape(k) => i(k.name(), k.icon(), 'U'),
-        Tool::Line => i("Línea", "slash", '\\'),
-        // One Text tool (Affinity's and CorelDRAW's): a click and typing make artistic text, a
-        // drag makes a text frame for paragraphs.
-        Tool::ArtText => i("Texto", "type", 'T'),
+        Tool::Rect => i("Rectángulo", "tool-rect", 'M'),
+        Tool::Ellipse => i("Elipse", "tool-ellipse", 'L'),
+        Tool::Polygon => i("Polígono", "tool-polygon", 'U'),
+        Tool::Star => i("Estrella", "tool-star", 'U'),
+        Tool::Shape(k) => i(k.name(), crate::icons::tool_shape_icon(k), 'U'),
+        Tool::Line => i("Línea", "tool-line", '\\'),
+        // One Text tool: a click and typing make artistic text, a drag makes a text frame for
+        // paragraphs.
+        Tool::ArtText => i("Texto", "tool-text", 'T'),
         Tool::FrameText => i("Marco de texto", "text-cursor-input", 'T'),
-        Tool::Gradient => i("Relleno", "paint-bucket", 'G'),
+        Tool::Gradient => i("Relleno", "tool-fill", 'G'),
         Tool::Fill => i("Aplicar relleno", "paint-bucket", 'K'),
-        Tool::Knife => i("Cuchilla", "knife", 'C'),
+        Tool::Knife => i("Cuchilla", "tool-knife", 'C'),
         Tool::RectFrame => i("Marco rectangular de imagen", "frame", 'F'),
         Tool::EllipseFrame => i("Marco elíptico de imagen", "circle-dot", 'F'),
-        Tool::MarqueeRect => i("Marco rectangular (selección)", "square-dashed", 'M'),
-        Tool::MarqueeEllipse => i("Marco elíptico (selección)", "circle-dashed", 'M'),
-        Tool::Lasso => i("Lazo", "lasso", 'L'),
-        Tool::PolyLasso => i("Lazo poligonal", "lasso-select", 'L'),
-        Tool::Wand => i("Varita mágica", "wand-sparkles", 'W'),
-        Tool::Crop => i("Recortar", "crop", 'C'),
-        Tool::Brush => i("Pincel", "brush", 'B'),
-        Tool::PixelPencil => i("Lápiz de píxeles", "pen-line", 'B'),
-        Tool::Eraser => i("Borrador", "eraser", 'E'),
-        Tool::Bucket => i("Bote de pintura", "paint-bucket", 'G'),
-        Tool::Clone => i("Tampón de clonar", "stamp", 'S'),
-        Tool::Blur => i("Desenfocar", "droplet", 'R'),
-        Tool::Sharpen => i("Enfocar", "sharpen", 'R'),
-        Tool::Smudge => i("Dedo", "pointer", 'R'),
-        Tool::Dodge => i("Sobreexponer", "lollipop", 'O'),
-        Tool::Burn => i("Subexponer", "flame", 'O'),
-        Tool::Sponge => i("Esponja", "sponge", 'O'),
-        Tool::Rect3 => i("Rectángulo de 3 puntos", "rect-3pt", 'M'),
-        Tool::Ellipse3 => i("Elipse de 3 puntos", "ellipse-3pt", 'L'),
-        Tool::Cell => i("Celdas", "table-cells", 'J'),
-        Tool::Pack => i("Envase", "pack-box", 'K'),
-        Tool::Stitch => i("Puntadas", "stitch-needle", 'U'),
+        Tool::MarqueeRect => i("Marco rectangular (selección)", "tool-marquee-rect", 'M'),
+        Tool::MarqueeEllipse => i("Marco elíptico (selección)", "tool-marquee-ellipse", 'M'),
+        Tool::Lasso => i("Lazo", "tool-lasso", 'L'),
+        Tool::PolyLasso => i("Lazo poligonal", "tool-lasso-poly", 'L'),
+        Tool::Wand => i("Varita mágica", "tool-wand", 'W'),
+        Tool::Crop => i("Recortar", "tool-crop", 'C'),
+        Tool::Brush => i("Pincel", "tool-brush", 'B'),
+        Tool::PixelPencil => i("Lápiz de píxeles", "tool-pencil-pixel", 'B'),
+        Tool::Eraser => i("Borrador", "tool-eraser", 'E'),
+        Tool::Bucket => i("Bote de pintura", "tool-bucket", 'G'),
+        Tool::Clone => i("Tampón de clonar", "tool-clone", 'S'),
+        Tool::Blur => i("Desenfocar", "tool-blur", 'R'),
+        Tool::Sharpen => i("Enfocar", "tool-sharpen", 'R'),
+        Tool::Smudge => i("Dedo", "tool-smudge", 'R'),
+        Tool::Dodge => i("Sobreexponer", "tool-dodge", 'O'),
+        Tool::Burn => i("Subexponer", "tool-burn", 'O'),
+        Tool::Sponge => i("Esponja", "tool-sponge", 'O'),
+        Tool::Rect3 => i("Rectángulo de 3 puntos", "tool-rect-3pt", 'M'),
+        Tool::Ellipse3 => i("Elipse de 3 puntos", "tool-ellipse-3pt", 'L'),
+        Tool::Cell => i("Celdas", "tool-cells", 'J'),
+        Tool::Pack => i("Envase", "tool-pack", 'K'),
+        Tool::Stitch => i("Puntadas", "tool-stitch", 'U'),
         Tool::Calligraphic => i("Línea caligráfica", "calligraphy", 'B'),
         Tool::Mesh => i("Relleno de malla", "mesh", ' '),
-        Tool::Outline => i("Trazado", "stroke-ribbon", 'Q'),
+        Tool::Outline => i("Trazado", "tool-stroke", 'Q'),
         Tool::Transparency => i("Transparencia", "transparency", ' '),
         Tool::Shadow => i("Sombra", "shadow", ' '),
         Tool::Extrude => i("Extrusión", "extrude", ' '),
         Tool::Envelope => i("Envoltura", "envelope-warp", ' '),
         Tool::Perspective => i("Perspectiva", "perspective", ' '),
-        Tool::PageTool => i("Lienzo", "page-tool", ' '),
-        Tool::Heal => i("Pincel corrector", "bandage", 'J'),
-        Tool::Solarize => i("Solarizar", "sun", 'O'),
-        Tool::Trace => i("Vectorizar imagen", "trace-image", 'Y'),
-        Tool::Diagram => i("Diagrama", "graph-diagram", 'D'),
-        Tool::GraphLink => i("Enlace", "graph-link", 'L'),
-        Tool::Chart => i("Gráfico", "chart-column", 'X'),
-        Tool::VEraser => i("Borrador", "eraser-vector", 'E'),
-        Tool::Contour => i("Silueta", "contour", ' '),
-        Tool::Blend => i("Mezclar", "blend-tool", ' '),
-        Tool::Dimension => i("Cotas", "dimension", ' '),
-        Tool::Measure => i("Medir", "ruler", ' '),
-        Tool::Code => i("Código", "code-tool", 'Q'),
-        Tool::Formula => i("Fórmula", "formula", 'F'),
-        Tool::Deck => i("Vistas", "deck-frame", ' '),
+        Tool::PageTool => i("Lienzo", "tool-canvas", ' '),
+        Tool::Heal => i("Pincel corrector", "tool-heal", 'J'),
+        Tool::Solarize => i("Solarizar", "tool-solarize", 'O'),
+        Tool::Trace => i("Vectorizar imagen", "tool-trace", 'Y'),
+        Tool::Diagram => i("Diagrama", "tool-diagram", 'D'),
+        Tool::GraphLink => i("Enlace", "tool-link", 'L'),
+        Tool::Chart => i("Gráfico", "tool-chart", 'X'),
+        Tool::VEraser => i("Borrador", "tool-eraser-vector", 'E'),
+        Tool::Contour => i("Silueta", "tool-contour", ' '),
+        Tool::Blend => i("Mezclar", "tool-blend", ' '),
+        Tool::Dimension => i("Cotas", "tool-dimension", ' '),
+        Tool::Measure => i("Medir", "tool-measure", ' '),
+        Tool::Code => i("Código", "tool-code", 'Q'),
+        Tool::Formula => i("Fórmula", "tool-formula", 'F'),
+        Tool::Deck => i("Vistas", "tool-deck", ' '),
     }
 }
 
 /// A button of the tools column: tools that do the same kind of work share it and open from it
-/// in a flyout (the tool groups of Illustrator and Affinity).
+/// in a flyout (a tool group).
 pub struct Group {
     pub name: &'static str,
     pub tools: &'static [Tool],
 }
 
 // 1 — Selection.
-// One tool selects and edits, as FreeHand's pointer: a click picks an object (its box, handles
+// One tool selects and edits: a click picks an object (its box, handles
 // and centre point), a double click edits its nodes (Tool::Node, which has no button).
 const MOVE: Group = Group { name: "Selección", tools: &[Tool::Move] };
 // 2 — Artistic text (tables have their own mode, Board; any shape or text can hold a picture).
@@ -206,7 +206,7 @@ const STITCH: Group = Group { name: "Puntadas", tools: &[Tool::Stitch] };
 // 3 — Shapes and lines: «Formas y figuras» (FORMS, by collection), drawing, artistic lines and
 // connectors.
 const DRAW: Group = Group { name: "Dibujo", tools: &[Tool::Pen, Tool::Pencil, Tool::Line] };
-// Dimension lines (TraceDraw's and CorelDRAW's dimension tools, in one).
+// Dimension lines (the dimension tools, in one).
 const DIMENSION: Group = Group { name: "Cotas", tools: &[Tool::Dimension, Tool::Measure] };
 pub const FLOW: &[Tool] = &[
     Tool::Shape(ShapeKind::FlowProcess),
@@ -258,8 +258,7 @@ const CHART: Group = Group { name: "Gráfico", tools: &[Tool::Chart] };
 const CODE: Group = Group { name: "Código", tools: &[Tool::Code] };
 const FORMULA: Group = Group { name: "Fórmula", tools: &[Tool::Formula] };
 
-/// A collection of «Formas y figuras», the way Pixelmator Pro groups its shapes and symbols,
-/// with Affinity's range of shapes.
+/// A collection of «Formas y figuras»: its shapes and symbols, grouped by kind.
 pub struct Collection {
     pub name: &'static str,
     pub tools: &'static [Tool],
@@ -402,7 +401,7 @@ pub fn tool_hint(t: Tool) -> &'static str {
         Tool::Hand => "Arrastra para desplazar la vista. Con cualquier herramienta, mantén la barra espaciadora.",
         Tool::Zoom => "Clic para acercar, ⌥ clic para alejar, arrastra un rectángulo para encuadrar.",
         Tool::Eyedropper => "Clic para tomar un color del documento (⌥ para el trazo o el color secundario).",
-        Tool::Pen => "Clic: nodo de esquina. Clic y arrastrar: nodo suave. Clic en el primer nodo cierra la curva; ↩ o esc terminan.",
+        Tool::Pen => "Clic: nodo de esquina. Clic y arrastrar: nodo suavizado; con ⇧ simétrico, con ⌥ cúspide, con ⌘ suavizado. Clic en el primer nodo cierra la curva; ↩ o esc terminan.",
         Tool::Pencil => "Arrastra para dibujar a mano alzada; la curva se suaviza al soltar.",
         Tool::VBrush => "Arrastra para pintar un trazo vectorial con el grosor de la barra contextual.",
         Tool::Rect | Tool::Ellipse | Tool::Polygon | Tool::Star | Tool::Line | Tool::Shape(_) => "Arrastra para dibujar. Mayús mantiene las proporciones, ⌥ dibuja desde el centro. Mantén pulsado el botón «Formas y figuras» para elegir otra.",
@@ -410,13 +409,13 @@ pub fn tool_hint(t: Tool) -> &'static str {
         Tool::FrameText => "Arrastra para crear un marco de texto, o haz clic en un texto para editarlo.",
         Tool::Gradient => "Arrastra sobre un objeto para darle un degradado; ⌥ lo hace radial. Arrastra sus extremos para girarlo o estirarlo y sus colores para moverlos; doble clic en su línea añade un color.",
         Tool::Fill => "Clic en un objeto para darle el color de relleno actual.",
-        Tool::Knife => "Arrastra una línea a través de los objetos para partirlos en dos: formas, imágenes y textos. Un clic sobre una curva la corta en ese punto.",
+        Tool::Knife => "Elige los objetos y arrastra una línea recta sobre ellos: se parten en dos a lo largo de ella (formas, líneas, imágenes y textos). Un clic sobre una curva elegida la corta ahí. Sin nada elegido no corta.",
         Tool::RectFrame | Tool::EllipseFrame => "Arrastra para crear un marco de imagen; Archivo › Colocar… lo llena.",
         Tool::MarqueeRect | Tool::MarqueeEllipse => "Arrastra para seleccionar. Mayús añade, ⌥ resta, Mayús+⌥ interseca. Clic fuera deselecciona.",
         Tool::Lasso => "Arrastra alrededor de una zona para seleccionarla.",
         Tool::PolyLasso => "Clic para cada vértice; doble clic o ↩ cierran la selección.",
         Tool::Wand => "Clic para seleccionar los píxeles de color parecido (tolerancia en la barra contextual).",
-        Tool::Crop => "Arrastra el área de los objetos y las imágenes que quieres conservar (los elegidos, o los que estén debajo); ↩ o «Aplicar» los recortan en un marco, esc cancela. En Pixel recorta el Lienzo.",
+        Tool::Crop => "Elige los objetos y arrastra el área que quieres conservar; ↩ o «Aplicar» los recortan en un marco, esc cancela. Sin nada elegido no recorta. En Pixel recorta el Lienzo.",
         Tool::Brush | Tool::PixelPencil => "Pinta sobre la capa de píxeles con el color principal. [ y ] cambian el tamaño.",
         Tool::Eraser => "Borra píxeles de la capa activa.",
         Tool::Bucket => "Clic para rellenar los píxeles de color parecido con el color principal.",
@@ -442,9 +441,9 @@ pub fn tool_hint(t: Tool) -> &'static str {
         Tool::Diagram => "Clic en el Lienzo: un diagrama nuevo. Doble clic escribe en un nodo; Tab añade un hijo, ↩ un hermano y ⌫ lo borra. Arrastra un nodo para moverlo o suéltalo sobre otro para colgarlo.",
         Tool::GraphLink => "Arrastra de un nodo a otro para unirlos con una línea (flujos, redes y enlaces entre ramas). Clic en una línea la elige; ⌫ la borra y doble clic escribe su etiqueta.",
         Tool::Chart => "Clic en el Lienzo: un gráfico nuevo; arrastra para darle tamaño. Clic en una columna, un sector o un punto elige su serie. Doble clic abre «Datos del gráfico» para escribir o pegar números.",
-        Tool::VEraser => "Arrastra sobre los objetos para borrar las partes por las que pasas (un clic borra un punto). Grosor y punta redonda o cuadrada en las opciones. Doble clic en un objeto lo borra entero.",
-        Tool::Contour => "Arrastra desde un objeto hacia fuera para una silueta exterior, o hacia su centro para una interior. Pasos, distancia, esquinas y colores en las opciones.",
-        Tool::Blend => "Arrastra de un objeto a otro para mezclarlos con pasos intermedios. Pasos, rotación, color y aceleración en las opciones; mueve o cambia un extremo y la mezcla le sigue.",
+        Tool::VEraser => "Elige los objetos y arrastra sobre ellos para borrar las partes por las que pasas (un clic borra un punto; doble clic, el objeto entero). Sin nada elegido no borra.",
+        Tool::Contour => "Elige un objeto o un texto artístico y arrastra hacia fuera para una silueta exterior, o hacia su centro para una interior. Sin nada elegido no hace nada.",
+        Tool::Blend => "Elige dos objetos (formas o textos artísticos) y arrastra de uno a otro para mezclarlos con pasos intermedios; la mezcla sigue a sus extremos. Sin nada elegido no hace nada.",
         Tool::Measure => "Arrastra de un punto a otro: la distancia y el ángulo se ven al momento, y dónde cruza los objetos.",
         Tool::Dimension => "Clic en dos puntos y donde va la línea para medir; los puntos se anclan a los objetos y la cota los sigue. Angular: vértice, cada lado y el arco. Segmento: clic en un segmento.",
         Tool::Code => "Clic en el Lienzo: el código elegido, con los datos y el aspecto de las opciones (su vista previa está en ellas). Clic en un código lo elige para cambiarlo.",
@@ -542,6 +541,8 @@ pub enum Drag {
     Rotate { page: usize, center: Point, start_angle: f64, orig: Vec<(u64, Node)> },
     Create { page: usize, tool: Tool, start: Point, node: Option<u64> },
     PenDrag { node: u64 },
+    /// The Pen closing the path with a drag on its first node (as it was before, `orig`).
+    PenClose { node: u64, orig: PNode },
     Free { page: usize, tool: Tool, pts: Vec<Point> },
     NodeEdit { node: u64, sub: usize, idx: usize, part: NodePart, start: Point, orig: Node },
     Paint { layer: u64 },
@@ -630,7 +631,7 @@ pub enum Drag {
     Skew { page: usize, handle: usize, frame: Affine, bounds: kurbo::Rect, start: Point, orig: Vec<(u64, Node)> },
 }
 
-/// What the pointer is over around the selection's box, Affinity's way: a handle scales; just
+/// What the pointer is over around the selection's box: a handle scales; just
 /// outside a corner the box turns (its rotation handle shows there); just outside the middle
 /// handle of a side it slants (its skew handle shows).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -735,7 +736,7 @@ pub fn skew_affine(b: kurbo::Rect, handle: usize, start: Point, p: Point, fixed:
     (m, k.atan().to_degrees())
 }
 
-/// A handle of a live shape's own settings, Affinity's way: a rectangle's corner (its radius),
+/// A handle of a live shape's own settings: a rectangle's corner (its radius),
 /// a star's inner point (how sharp its points are and how far they turn), the rounding of a
 /// polygon's corners, its outer point (its size).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -921,9 +922,16 @@ pub fn drag_shape_handle(geom: &mut Geom, handle: ShapeHandle, start: Point, p: 
 
 /// Whether the tool shows the selection's box with its handles and centre point: Move, and the
 /// tools that draw shapes (what they just drew stays selected and can be resized, turned and
-/// flipped at once, as in Affinity).
+/// flipped at once).
 pub fn shows_handles(tool: Tool) -> bool {
-    matches!(tool, Tool::Move | Tool::Rect | Tool::Ellipse | Tool::Polygon | Tool::Star | Tool::Shape(_) | Tool::Line | Tool::RectFrame | Tool::EllipseFrame | Tool::Gradient | Tool::Outline | Tool::PageTool | Tool::Eyedropper)
+    matches!(tool, Tool::Move | Tool::Rect | Tool::Ellipse | Tool::Polygon | Tool::Star | Tool::Shape(_) | Tool::Line | Tool::RectFrame | Tool::EllipseFrame | Tool::Gradient | Tool::Outline | Tool::PageTool | Tool::Eyedropper) || is_cut_tool(tool)
+}
+
+/// The Cut group's tools (Recortar, Cuchilla, Borrador, Silueta, Mezcla): they work on the chosen
+/// objects alone, which stay chosen with their box's handles (size, turn and slant; no centre
+/// point, so a drag from an object's middle is the tool's).
+pub fn is_cut_tool(tool: Tool) -> bool {
+    matches!(tool, Tool::Crop | Tool::Knife | Tool::VEraser | Tool::Contour | Tool::Blend)
 }
 
 /// The node under `pt` on a page (top first). Picks the object inside its layer, or the deepest

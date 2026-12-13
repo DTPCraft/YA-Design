@@ -1,5 +1,5 @@
-//! Trace: pictures turned into editable curves — the job of VectorAI 2, Vectorize 2 and CorelDRAW's
-//! PowerTRACE, done by PressCraft's own engine (no code of theirs):
+//! Trace: pictures turned into editable curves — the job of a vectorizer, done by YA! Design's
+//! own engine:
 //!
 //! 1. The picture is brought to a working size (large ones reduced; small ones enlarged and
 //!    sharpened when asked) and its colours reduced: k-means in L*a*b* for colour, grey levels, a
@@ -61,7 +61,7 @@ pub enum Background {
     Whole,
 }
 
-/// Starting points for each kind of picture (TraceDraw's «Tipo de imagen»).
+/// Starting points for each kind of picture («Tipo de imagen»).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Preset {
     Logo,
@@ -132,7 +132,7 @@ pub struct TraceOpts {
     pub merge: bool,
     /// One group per colour.
     pub by_color: bool,
-    /// Vectorize's comic contours: every path outlined in near black, this wide (points).
+    /// Comic contours: every path outlined in near black, this wide (points).
     pub contours: bool,
     pub contour_width: f32,
     /// A linear gradient fitted to the picture in each path, where its colour changes enough

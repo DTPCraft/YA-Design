@@ -1,11 +1,11 @@
-//! The slim top bar, Pixelmator Pro's way (inside the title bar on macOS), with every group of
-//! controls in a capsule the way Affinity groups its personas and views. From the left: the
+//! The slim top bar (inside the title bar on macOS), with every group of controls (such as the
+//! modes and the views) in a capsule. From the left: the
 //! drawer (shows or hides Layers and fits the page to the room left) with its chevron listing
 //! what can be shown or hidden; the modes (Draw, Form, Pixel, and those to come); the zoom
 //! slider with its chevron of zoom choices; and the document's name. From the right: the Insert
 //! and Image menus, print and export; and the views (vector or pixels) as icons. Dragging its
-//! empty space moves the window. Below it, when two or more documents are open, their tabs in
-//! Pixelmator's style. Also the info bar, the small overlay the canvas keeps in place of a
+//! empty space moves the window. Below it, when two or more documents are open, their tabs.
+//! Also the info bar, the small overlay the canvas keeps in place of a
 //! status bar.
 
 use crate::app::{App, Persona, ViewMode};
@@ -25,7 +25,7 @@ const CH: f32 = 26.0;
 const ZMIN: f64 = 0.02;
 const ZMAX: f64 = 5.0;
 
-/// What the Insert menu adds (Pixelmator Pro's Insert Layer): a ready-made object in the middle
+/// What the Insert menu adds: a ready-made object in the middle
 /// of the view, selected.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InsertKind {
@@ -48,7 +48,7 @@ pub fn leading_inset() -> f32 {
 /// A button inside a capsule: an icon (and the system's small chevron when it opens a menu),
 /// with a capsule-shaped highlight while hovered or while its menu is open.
 fn cap_button(ui: &mut egui::Ui, pal: &Pal, r: Rect, id: &str, icon: &str, tip: &str, menu: bool) -> egui::Response {
-    let resp = ui.interact(r, ui.id().with(("cap", id)), Sense::click());
+    let resp = ui.interact(r, ui.scope_id().with(("cap", id)), Sense::click());
     let open = menu && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let radius = CornerRadius::same((r.height() / 2.0) as u8);
     if open {
@@ -70,7 +70,7 @@ fn cap_button(ui: &mut egui::Ui, pal: &Pal, r: Rect, id: &str, icon: &str, tip: 
     }
 }
 
-/// The magnet's list, Pixelmator's look: snapping on or off, what snaps (the page, the objects)
+/// The magnet's list: snapping on or off, what snaps (the page, the objects)
 /// and how precisely, and how near it has to come. Saved as it changes.
 fn snap_popover(ui: &mut egui::Ui, pal: &Pal, st: &mut crate::app::Settings) {
     ui.set_width(270.0);
@@ -81,7 +81,8 @@ fn snap_popover(ui: &mut egui::Ui, pal: &Pal, st: &mut crate::app::Settings) {
         crate::theme::checkbox(ui, &mut st.snap, egui::RichText::new("Ajuste").font(crate::theme::semibold(13.0)).color(pal.ink)).tip(crate::keys::os("Mantén ⌘ mientras arrastras para no ajustar en ese momento."));
     });
     ui.add_enabled_ui(st.snap, |ui| {
-        // Sencillo: four groups, each on or off at once; Avanzado: every kind, by group.
+        // The blocks, each with a checkbox that turns all its kinds on or off at once (a dash when
+        // only some are on): alone in Sencillo, with every kind under them in Avanzado.
         ui.add_space(4.0);
         crate::theme::segmented(ui, pal, &mut st.snap_to.advanced, &[(false, "Sencillo"), (true, "Avanzado")], ui.available_width());
         ui.add_space(2.0);
@@ -89,35 +90,36 @@ fn snap_popover(ui: &mut egui::Ui, pal: &Pal, st: &mut crate::app::Settings) {
             let mut v = on;
             crate::theme::checkbox(ui, &mut v, egui::RichText::new(name).size(12.0)).tip(help).clicked()
         };
+        let block_row = |ui: &mut egui::Ui, o: &mut crate::tools::SnapOpts, g: usize, strong: bool| {
+            let state = o.block(g);
+            let mut v = state == Some(true);
+            let name = egui::RichText::new(crate::tools::SnapOpts::GROUPS[g]);
+            let name = if strong { name.font(crate::theme::semibold(12.0)).color(pal.ink) } else { name.size(12.0) };
+            if ui.add(crate::theme::Check::new(&mut v, name).mixed(state.is_none())).tip(crate::tools::SnapOpts::block_help(g)).clicked() {
+                o.set_block(g, state != Some(true));
+            }
+        };
         if st.snap_to.advanced {
             let items = &crate::tools::SnapOpts::ITEMS;
             egui::ScrollArea::vertical().id_salt("snap-advanced").max_height(ui.ctx().content_rect().height() * 0.62).auto_shrink([false, true]).show(ui, |ui| {
-                for (g, title) in crate::tools::SnapOpts::GROUPS.iter().enumerate() {
-                    if title.is_empty() {
-                        continue;
-                    }
+                for g in 0..crate::tools::SnapOpts::BLOCKS {
                     ui.add_space(4.0);
-                    ui.label(egui::RichText::new(*title).font(crate::theme::semibold(11.5)).color(pal.muted));
+                    block_row(ui, &mut st.snap_to, g, true);
+                    // Its kinds, under the block's name.
+                    let indent = crate::theme::CHECK_SIZE + 6.0;
                     for (i, it) in items.iter().enumerate().filter(|(_, it)| it.group == g) {
-                        if switch_row(ui, it.name, it.help, st.snap_to.get(i)) {
-                            st.snap_to.flip(i);
-                        }
+                        ui.horizontal(|ui| {
+                            ui.add_space(indent);
+                            if switch_row(ui, it.name, it.help, st.snap_to.get(i)) {
+                                st.snap_to.flip(i);
+                            }
+                        });
                     }
                 }
             });
         } else {
-            for (g, (name, help, _)) in crate::tools::SnapOpts::SIMPLE.iter().enumerate() {
-                let on = st.snap_to.group_on(g);
-                if switch_row(ui, name, help, on) {
-                    st.snap_to.set_group(g, !on);
-                }
-            }
-            ui.add_space(2.0);
-            for i in [24usize, 25] {
-                let it = &crate::tools::SnapOpts::ITEMS[i];
-                if switch_row(ui, it.name, it.help, st.snap_to.get(i)) {
-                    st.snap_to.flip(i);
-                }
+            for g in 0..crate::tools::SnapOpts::BLOCKS {
+                block_row(ui, &mut st.snap_to, g, false);
             }
         }
         ui.add_space(4.0);
@@ -212,7 +214,7 @@ fn insert_items() -> Vec<MItem> {
     ]
 }
 
-/// The Image menu (Pixelmator Pro's image actions): size, canvas, rotate and flip.
+/// The Image menu (the image actions): size, canvas, rotate and flip.
 fn image_items() -> Vec<MItem> {
     vec![
         a("Tamaño de imagen…", Action::ImageSize, Some("Alt+Cmd+I")),
@@ -228,10 +230,10 @@ fn image_items() -> Vec<MItem> {
     ]
 }
 
-/// The zoom slider (2 % to 500 %, on a logarithmic scale like Pixelmator's); returns the zoom
+/// The zoom slider (2 % to 500 %, on a logarithmic scale); returns the zoom
 /// asked for while it is dragged or clicked.
 fn zoom_slider(ui: &mut egui::Ui, pal: &Pal, r: Rect, zoom: f64) -> Option<f64> {
-    let resp = ui.interact(r, ui.id().with("zoom-slider"), Sense::click_and_drag());
+    let resp = ui.interact(r, ui.scope_id().with("zoom-slider"), Sense::click_and_drag());
     let (l, w, cy) = (r.left() + 7.0, r.width() - 14.0, r.center().y);
     let t = ((zoom / ZMIN).ln() / (ZMAX / ZMIN).ln()).clamp(0.0, 1.0) as f32;
     let track = if pal.dark { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(34) };
@@ -276,7 +278,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
         // The bar's empty space moves the window (double-click zooms it), as a title bar does.
-        let bg = ui.interact(full, ui.id().with("topbar-drag"), Sense::click_and_drag());
+        let bg = ui.interact(full, ui.scope_id().with("topbar-drag"), Sense::click_and_drag());
         if bg.drag_started() {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
@@ -300,16 +302,16 @@ impl App {
         }
         capsule_divider(ui.painter(), split, drawer, &pal);
         let vr = inner(Rect::from_min_max(egui::pos2(split, drawer.top()), drawer.max));
-        let vresp = ui.interact(vr, ui.id().with("view-chevron"), Sense::click());
+        let vresp = ui.interact(vr, ui.scope_id().with("view-chevron"), Sense::click());
         let vopen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&vresp));
         if vopen || vresp.hovered() {
             ui.painter().rect_filled(vr, CornerRadius::same((vr.height() / 2.0) as u8), if vopen { pal.sel } else { pal.hover });
         }
         chevron(ui.painter(), vr.center() + Vec2::new(0.0, 0.5), 8.0, Dir::Down, if vopen || vresp.hovered() { pal.ink } else { pal.muted });
         let vresp = if vopen { vresp } else { vresp.tip("Mostrar u ocultar: barra de herramientas, capas, opciones, reglas, guías, cuadrícula…") };
-        // Scripted checks (PRESSCRAFT_TEST): open this list, the zoom list, print, a second
+        // Scripted checks (YADESIGN_TEST): open this list, the zoom list, print, a second
         // document.
-        let test = std::env::var("PRESSCRAFT_TEST").ok();
+        let test = std::env::var("YADESIGN_TEST").ok();
         match (test.as_deref(), self.frame_no) {
             (Some("view"), 215) => egui::Popup::open_id(&ctx, egui::Popup::default_response_id(&vresp)),
             (Some("print" | "printscreens" | "printimpose" | "printbig" | "printgrid" | "printgridgap" | "printtools" | "printspots" | "printspotplate" | "printbiginks"), 200) => act = Some(Action::Print),
@@ -330,7 +332,7 @@ impl App {
             (Some("swatchspot"), 198) => {
                 let n = self.tab().map(|t| t.doc.swatches.iter().filter(|s| s.spot).count()).unwrap_or(0) + 1;
                 let draft = crate::studio::SwatchDraft { open: true, edit: None, name: format!("Tinta plana {n}"), color: [0.13, 0.42, 0.72, 1.0], spot: true };
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::studio::SWATCH_DRAFT), draft));
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique(crate::studio::SWATCH_DRAFT), draft));
             }
             // Salida ▸ Tintas planas: the process and spot inks, each with its own screen (the
             // spot ink at 20 lpp); «printspotplate» shows the spot ink's own plate.
@@ -554,7 +556,7 @@ impl App {
                 self.set_tool(crate::tools::Tool::Move);
             }
             // Scrolling draws only the uncovered strips: twenty small scrolls right before the
-            // picture (PRESSCRAFT_FULLDRAW=1 draws the view whole every time, to compare).
+            // picture (YADESIGN_FULLDRAW=1 draws the view whole every time, to compare).
             (Some("scrollstrips"), f) if (238..258).contains(&f) => {
                 if let Some(t) = self.tab_mut() {
                     t.pan += egui::vec2(-7.0, -5.0);
@@ -587,7 +589,7 @@ impl App {
             let r = Rect::from_min_size(egui::pos2(track.left() + 2.0 + seg * i as f32, track.top() + 2.0), Vec2::new(seg, CH - 4.0));
             let key = Persona::ALL.iter().position(|p| p == m).unwrap_or(0) + 1;
             let label = if key <= 9 { format!("{} (⌃{key})", m.name()) } else { m.name().to_string() };
-            let resp = ui.interact(r, ui.id().with(("mode", i)), Sense::click()).tip(crate::keys::os(&format!("{label}\n{}", m.description())));
+            let resp = ui.interact(r, ui.scope_id().with(("mode", i)), Sense::click()).tip(crate::keys::os(&format!("{label}\n{}", m.description())));
             let on = self.persona == *m;
             if on {
                 capsule_knob(ui.painter(), r, &pal, true);
@@ -604,9 +606,9 @@ impl App {
         if let Some(m) = pick {
             self.set_persona(m);
         }
-        // The modes manager (the modes to come), after the modes as Affinity puts its own.
+        // The modes manager (the modes to come), right after the modes.
         let bar = Rect::from_min_size(egui::pos2(track.right() + 3.0, cy - (CH - 4.0) / 2.0), Vec2::new(14.0, CH - 4.0));
-        let bresp = ui.interact(bar, ui.id().with("modes-bar"), Sense::click()).tip("Modos: elige cuáles aparecen (y los que vienen)");
+        let bresp = ui.interact(bar, ui.scope_id().with("modes-bar"), Sense::click()).tip("Modos: elige cuáles aparecen (y los que vienen)");
         let bon = self.modes_open || bresp.hovered();
         if bon {
             ui.painter().rect_filled(bar, CornerRadius::same(5), pal.hover);
@@ -617,7 +619,7 @@ impl App {
         if bresp.clicked() {
             self.modes_open = !self.modes_open;
         }
-        ui.data_mut(|d| d.insert_temp(egui::Id::new("modes-bar-rect"), bar));
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("modes-bar-rect"), bar));
         x = bar.right() + 10.0;
 
         // The Lienzos: a new one and deleting this one; the first, the previous, which one (typed,
@@ -629,7 +631,7 @@ impl App {
             let slot = |i: f32, w: f32| inner(Rect::from_min_size(egui::pos2(lc.left() + 2.0 + i, lc.top()), Vec2::new(w, CH)));
             // A round button: hovered, it lights up; `draw` paints its sign.
             let mut button = |ui: &mut egui::Ui, r: Rect, id: &str, tip: &str, enabled: bool, draw: &dyn Fn(&egui::Painter, Rect, Color32)| -> bool {
-                let resp = ui.interact(r, ui.id().with(("lienzo-bar", id)), if enabled { Sense::click() } else { Sense::hover() });
+                let resp = ui.interact(r, ui.scope_id().with(("lienzo-bar", id)), if enabled { Sense::click() } else { Sense::hover() });
                 if enabled && resp.hovered() {
                     ui.painter().rect_filled(r, CornerRadius::same((r.height() / 2.0) as u8), pal.hover);
                 }
@@ -661,7 +663,7 @@ impl App {
             }
             // Which one: typed (Intro goes there) or chosen from the list.
             let fr = Rect::from_min_size(egui::pos2(lc.left() + 104.0, lc.top() + 3.0), Vec2::new(56.0, CH - 6.0));
-            let key = egui::Id::new("lienzo-field");
+            let key = egui::Id::unique("lienzo-field");
             let mut text: String = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_else(|| format!("{} / {n}", cur + 1));
             let te = ui.put(fr, egui::TextEdit::singleline(&mut text).horizontal_align(egui::Align::Center).font(egui::FontId::proportional(12.0)).frame(egui::Frame::NONE));
             let te = te.tip("El Lienzo que se ve: escribe su número y pulsa Intro, o elígelo en la lista");
@@ -679,7 +681,7 @@ impl App {
                 ui.data_mut(|d| d.remove::<String>(key));
             }
             let lr = slot(160.0, 18.0);
-            let lresp = ui.interact(lr, ui.id().with("lienzo-list"), Sense::click());
+            let lresp = ui.interact(lr, ui.scope_id().with("lienzo-list"), Sense::click());
             let lopen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&lresp));
             if lopen || lresp.hovered() {
                 ui.painter().rect_filled(lr, CornerRadius::same((lr.height() / 2.0) as u8), if lopen { pal.sel } else { pal.hover });
@@ -720,7 +722,7 @@ impl App {
             let slider = Rect::from_min_max(egui::pos2(minus.right(), zc.top()), egui::pos2(zc.right() - 58.0, zc.bottom()));
             let plus = inner(Rect::from_min_max(egui::pos2(slider.right(), zc.top()), egui::pos2(zc.right() - 32.0, zc.bottom())));
             for (r, out, tip) in [(minus, true, "Alejar (⌘−)"), (plus, false, "Acercar (⌘+)")] {
-                let resp = ui.interact(r, ui.id().with(("zoom-step", out)), Sense::click());
+                let resp = ui.interact(r, ui.scope_id().with(("zoom-step", out)), Sense::click());
                 if resp.hovered() {
                     ui.painter().rect_filled(r, CornerRadius::same((r.height() / 2.0) as u8), pal.hover);
                 }
@@ -742,7 +744,7 @@ impl App {
             let split = zc.right() - 30.0;
             capsule_divider(ui.painter(), split, zc, &pal);
             let zr = inner(Rect::from_min_max(egui::pos2(split, zc.top()), zc.max));
-            let zresp = ui.interact(zr, ui.id().with("zoom-chevron"), Sense::click());
+            let zresp = ui.interact(zr, ui.scope_id().with("zoom-chevron"), Sense::click());
             let zopen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&zresp));
             if zopen || zresp.hovered() {
                 ui.painter().rect_filled(zr, CornerRadius::same((zr.height() / 2.0) as u8), if zopen { pal.sel } else { pal.hover });
@@ -756,14 +758,14 @@ impl App {
             egui::Popup::menu(&zresp).show(|ui| crate::menus::draw_menu_items(ui, &items, &mut act));
             x = zc.right() + 12.0;
 
-            // Snapping, Affinity's way: the magnet turns it on and off, its chevron opens what
-            // snaps (Inkscape's and Affinity's choices) and how near it has to come.
+            // Snapping: the magnet turns it on and off, its chevron opens what
+            // snaps and how near it has to come.
             let sc = capsule(x, 60.0);
             capsule_track(ui.painter(), sc, &pal);
             let split = sc.left() + 32.0;
             let mr = inner(Rect::from_min_max(sc.min, egui::pos2(split, sc.bottom())));
             let on = self.settings.snap;
-            let mresp = ui.interact(mr, ui.id().with("snap-magnet"), Sense::click());
+            let mresp = ui.interact(mr, ui.scope_id().with("snap-magnet"), Sense::click());
             if on {
                 capsule_knob(ui.painter(), mr, &pal, false);
             } else if mresp.hovered() {
@@ -775,14 +777,18 @@ impl App {
             }
             capsule_divider(ui.painter(), split, sc, &pal);
             let cr = inner(Rect::from_min_max(egui::pos2(split, sc.top()), sc.max));
-            let cresp = ui.interact(cr, ui.id().with("snap-chevron"), Sense::click());
+            let cresp = ui.interact(cr, ui.scope_id().with("snap-chevron"), Sense::click());
             let sopen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&cresp));
             if sopen || cresp.hovered() {
                 ui.painter().rect_filled(cr, CornerRadius::same((cr.height() / 2.0) as u8), if sopen { pal.sel } else { pal.hover });
             }
             chevron(ui.painter(), cr.center() + Vec2::new(0.0, 0.5), 8.0, Dir::Down, if sopen || cresp.hovered() { pal.ink } else { pal.muted });
             let cresp = if sopen { cresp } else { cresp.tip("Qué se ajusta y a qué distancia") };
-            if test.as_deref() == Some("snap") && self.frame_no == 215 {
+            // =snapsimple: the list in Sencillo (only for the picture: checks keep no settings).
+            if matches!(test.as_deref(), Some("snap" | "snapsimple")) && self.frame_no == 215 {
+                if test.as_deref() == Some("snapsimple") {
+                    self.settings.snap_to.advanced = false;
+                }
                 egui::Popup::open_id(&ctx, egui::Popup::default_response_id(&cresp));
             }
             let settings = &mut self.settings;
@@ -803,8 +809,8 @@ impl App {
             };
             let (ri, rm, rp, re) = (slot(38.0), slot(38.0), slot(30.0), slot(30.0));
             let insert = cap_button(ui, &pal, ri, "insert", "plus", "Insertar: texto, figuras, tablas, capas e imágenes", true);
-            // PRESSCRAFT_TEST=insert: adds a star from this menu and leaves the menu open.
-            if std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("insert") {
+            // YADESIGN_TEST=insert: adds a star from this menu and leaves the menu open.
+            if std::env::var("YADESIGN_TEST").as_deref() == Ok("insert") {
                 if self.frame_no == 200 {
                     act = Some(Action::Insert(InsertKind::Tool(Tool::Star)));
                 } else if self.frame_no == 215 {
@@ -834,7 +840,7 @@ impl App {
             .enumerate()
             {
                 let r = Rect::from_min_size(egui::pos2(vc.left() + 2.0 + 32.0 * i as f32, vc.top() + 2.0), Vec2::new(32.0, CH - 4.0));
-                let resp = ui.interact(r, ui.id().with(("vm", i)), Sense::click()).tip(crate::keys::os(tip));
+                let resp = ui.interact(r, ui.scope_id().with(("vm", i)), Sense::click()).tip(crate::keys::os(tip));
                 let on = self.view_mode == *m || (*m == ViewMode::Pixel && self.view_mode == ViewMode::Retina);
                 if on {
                     capsule_knob(ui.painter(), r, &pal, false);
@@ -849,7 +855,7 @@ impl App {
             rx = vc.left() - 12.0;
         }
 
-        // The document's name, Pixelmator's way.
+        // The document's name.
         if let Some(t) = self.tab() {
             let font = crate::theme::semibold(13.0);
             let name = format!("{}{}", t.title(), if t.dirty { " — editado" } else { "" });
@@ -864,7 +870,7 @@ impl App {
         }
     }
 
-    /// The tabs of the open documents, Pixelmator's way: shown only with two or more documents,
+    /// The tabs of the open documents: shown only with two or more documents,
     /// as equal tabs across the window in a capsule, the chosen one raised, its close button on
     /// the left while the pointer is over it, and "+" for a new document.
     pub fn tab_bar(&mut self, ui: &mut egui::Ui) {
@@ -881,7 +887,7 @@ impl App {
         let font = FontId::proportional(12.0);
         for i in 0..self.docs.len() {
             let r = Rect::from_min_size(egui::pos2(track.left() + 2.0 + w * i as f32, track.top() + 2.0), Vec2::new(w, track.height() - 4.0));
-            let resp = ui.interact(r, ui.id().with(("doctab", i)), Sense::click());
+            let resp = ui.interact(r, ui.scope_id().with(("doctab", i)), Sense::click());
             let on = i == self.active;
             if on {
                 capsule_knob(ui.painter(), r, &pal, false);
@@ -893,7 +899,7 @@ impl App {
             let shown = fit_text(ui, &label, &font, (r.width() - 56.0).max(20.0));
             ui.painter().text(r.center(), Align2::CENTER_CENTER, shown, font.clone(), if on { pal.ink } else { pal.muted });
             let xr = Rect::from_center_size(egui::pos2(r.left() + 14.0, r.center().y), Vec2::splat(16.0));
-            let xresp = ui.interact(xr, ui.id().with(("doctab-x", i)), Sense::click());
+            let xresp = ui.interact(xr, ui.scope_id().with(("doctab-x", i)), Sense::click());
             if resp.hovered() || xresp.hovered() {
                 if xresp.hovered() {
                     ui.painter().circle_filled(xr.center(), 8.0, pal.sel);
@@ -906,7 +912,7 @@ impl App {
                 activate = Some(i);
             }
         }
-        let presp = ui.interact(plus, ui.id().with("doctab-plus"), Sense::click());
+        let presp = ui.interact(plus, ui.scope_id().with("doctab-plus"), Sense::click());
         if presp.hovered() {
             ui.painter().circle_filled(plus.center(), 11.0, pal.hover);
         }

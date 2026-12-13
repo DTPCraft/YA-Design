@@ -1,4 +1,4 @@
-//! Modo AI: an assistant beside the document, as Claude sits beside Word, Excel and PowerPoint.
+//! Modo AI: an assistant beside the document.
 //! The person writes what they want; the model is told what's on the page (each object's place,
 //! size, colours and text, and what's chosen) and answers, changing the document with the tools it
 //! is given (shapes, texts, codes and formulas added; objects moved, resized, recoloured,
@@ -45,14 +45,9 @@ impl Default for AiConfig {
     }
 }
 
+/// The settings folder (brand.rs: the one made under the app's earlier name while only it exists).
 fn config_dir() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/PressCraft"))
-    } else if cfg!(windows) {
-        std::env::var_os("APPDATA").map(|h| PathBuf::from(h).join("PressCraft"))
-    } else {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/presscraft"))
-    }
+    crate::brand::settings_dir()
 }
 
 impl AiConfig {
@@ -60,7 +55,7 @@ impl AiConfig {
         config_dir().and_then(|d| std::fs::read(d.join("ai.json")).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
     pub fn save(&self) {
-        if std::env::var_os("PRESSCRAFT_TEST").is_some() {
+        if std::env::var_os("YADESIGN_TEST").is_some() {
             return;
         }
         if let Some(d) = config_dir() {
@@ -72,11 +67,20 @@ impl AiConfig {
     }
 }
 
-fn service(p: Provider) -> &'static str {
+/// Where a provider's key is kept (the keychain entry's service and account): under the app's
+/// name first, then under the one it had before (PressCraft), so a key saved then is still read
+/// (and forgotten with the new one). Keys are saved under the first.
+fn services(p: Provider) -> [(&'static str, &'static str); 2] {
     match p {
-        Provider::Anthropic => "PressCraft IA (Anthropic)",
-        Provider::OpenAi => "PressCraft IA (OpenAI)",
+        Provider::Anthropic => [("YA! Design IA (Anthropic)", "yadesign"), ("PressCraft IA (Anthropic)", "presscraft")],
+        Provider::OpenAi => [("YA! Design IA (OpenAI)", "yadesign"), ("PressCraft IA (OpenAI)", "presscraft")],
     }
+}
+
+/// The private file of a key outside macOS (in the settings folder), named after its service.
+#[cfg(not(target_os = "macos"))]
+fn key_file(service: &str) -> String {
+    format!("{}.key", service.replace([' ', '(', ')', '!'], ""))
 }
 
 /// The key for a provider: its environment variable, else the keychain (macOS) or the private file.
@@ -92,14 +96,16 @@ pub fn read_key(p: Provider) -> Option<String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let out = Command::new("security").args(["find-generic-password", "-a", "presscraft", "-s", service(p), "-w"]).stderr(Stdio::null()).output().ok()?;
-        let k = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (out.status.success() && !k.is_empty()).then_some(k)
+        services(p).into_iter().find_map(|(service, account)| {
+            let out = Command::new("security").args(["find-generic-password", "-a", account, "-s", service, "-w"]).stderr(Stdio::null()).output().ok()?;
+            let k = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (out.status.success() && !k.is_empty()).then_some(k)
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let f = config_dir()?.join(format!("{}.key", service(p).replace([' ', '(', ')'], "")));
-        std::fs::read_to_string(f).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        let d = config_dir()?;
+        services(p).into_iter().find_map(|(service, _)| std::fs::read_to_string(d.join(key_file(service))).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
     }
 }
 
@@ -114,7 +120,8 @@ pub fn save_key(p: Provider, key: &str) -> Result<(), String> {
     {
         let mut child = Command::new("security").arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
         if let Some(mut si) = child.stdin.take() {
-            writeln!(si, "add-generic-password -U -a presscraft -s \"{}\" -w \"{}\"", service(p), key).map_err(|e| e.to_string())?;
+            let (service, account) = services(p)[0];
+            writeln!(si, "add-generic-password -U -a {account} -s \"{service}\" -w \"{key}\"").map_err(|e| e.to_string())?;
         }
         let st = child.wait().map_err(|e| e.to_string())?;
         if !st.success() {
@@ -126,7 +133,7 @@ pub fn save_key(p: Provider, key: &str) -> Result<(), String> {
     {
         let d = config_dir().ok_or("No hay carpeta de ajustes.")?;
         std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-        let f = d.join(format!("{}.key", service(p).replace([' ', '(', ')'], "")));
+        let f = d.join(key_file(services(p)[0].0));
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -143,12 +150,16 @@ pub fn save_key(p: Provider, key: &str) -> Result<(), String> {
 pub fn forget_key(p: Provider) {
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("security").args(["delete-generic-password", "-a", "presscraft", "-s", service(p)]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        for (service, account) in services(p) {
+            let _ = Command::new("security").args(["delete-generic-password", "-a", account, "-s", service]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(d) = config_dir() {
-            let _ = std::fs::remove_file(d.join(format!("{}.key", service(p).replace([' ', '(', ')'], ""))));
+            for (service, _) in services(p) {
+                let _ = std::fs::remove_file(d.join(key_file(service)));
+            }
         }
     }
 }
@@ -163,7 +174,7 @@ fn quoted(s: &str) -> String {
 fn post(url: &str, headers: &[String], body: &Value) -> Result<Value, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!("presscraft-ia-{}-{}.json", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let path = std::env::temp_dir().join(format!("yadesign-ia-{}-{}.json", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     {
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create(true).truncate(true);
@@ -385,7 +396,7 @@ impl App {
 
     fn ai_system(&self) -> String {
         format!(
-            "Eres el asistente de PressCraft, una aplicación de diseño (ilustración, maquetación, imagen). Trabajas directamente en el documento abierto con las herramientas que tienes: añade formas, textos, códigos y fórmulas, y cambia, mueve o borra objetos por su id. Responde en español, breve y claro; di qué has hecho. Las medidas van en milímetros desde la esquina superior izquierda del Lienzo. Cada cambio se puede deshacer.\n\n{}",
+            "Eres el asistente de YA! Design, una aplicación de diseño (ilustración, maquetación, imagen). Trabajas directamente en el documento abierto con las herramientas que tienes: añade formas, textos, códigos y fórmulas, y cambia, mueve o borra objetos por su id. Responde en español, breve y claro; di qué has hecho. Las medidas van en milímetros desde la esquina superior izquierda del Lienzo. Cada cambio se puede deshacer.\n\n{}",
             self.ai_context()
         )
     }

@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn shape() {
-        let Ok(Symbol::Matrix { w, h, dark, row_h }) = pdf417("PressCraft", 3, 2) else {
+        let Ok(Symbol::Matrix { w, h, dark, row_h }) = pdf417("YA! Design", 3, 2) else {
             panic!("symbol");
         };
         assert_eq!(w, 17 * 3 + 69);

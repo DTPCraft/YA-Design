@@ -130,11 +130,11 @@ impl CodeKind {
     /// Data it accepts, to start with.
     pub fn sample(self) -> &'static str {
         match self {
-            Qr => "Hola desde PressCraft",
-            DataMatrix => "PressCraft 2026",
-            Pdf417 => "PressCraft: un código PDF417 vectorial y editable.",
-            Aztec => "PressCraft Aztec 2026",
-            MaxiCode => "PressCraft MaxiCode",
+            Qr => "Hola desde YA! Design",
+            DataMatrix => "YA! Design 2026",
+            Pdf417 => "YA! Design: un código PDF417 vectorial y editable.",
+            Aztec => "YA! Design Aztec 2026",
+            MaxiCode => "YA! Design MaxiCode",
             Ean13 => "590123412345",
             Ean8 => "9638507",
             UpcA => "03600029145",
@@ -142,7 +142,7 @@ impl CodeKind {
             Isbn => "978-0-306-40615-7",
             Itf14 => "1540014128876",
             Gs1_128 => "(01)09501101530003(17)250101(10)AB12",
-            Code128 => "PressCraft 2026",
+            Code128 => "YA! Design 2026",
             Code39 => "CODE 39",
             Code93 => "CODE 93",
             Codabar => "A40156B",

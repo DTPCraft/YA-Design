@@ -1,4 +1,4 @@
-//! New documents (from the New Document presets) and the sample document PressCraft opens with,
+//! New documents (from the New Document presets) and the sample document YA! Design opens with,
 //! which shows the three studios working on one file: a two-page layout with a master page,
 //! threaded two-column text with a drop cap, picture frames holding pixel pictures, vector
 //! shapes with gradients and effects.
@@ -198,11 +198,11 @@ pub fn picture_frame(doc: &mut Document, name: &str, x: f64, y: f64, w: f64, h: 
     f
 }
 
-/// The document PressCraft opens with.
+/// The document YA! Design opens with.
 pub fn sample_document() -> Document {
     let (w, h) = (210.0 * MM, 297.0 * MM);
     let mut doc = new_document(&NewDoc {
-        title: "Bienvenida a PressCraft".into(),
+        title: "Bienvenida a YA! Design".into(),
         kind: DocKind::Layout,
         w,
         h,
@@ -224,7 +224,7 @@ pub fn sample_document() -> Document {
     // Master page: a running head and an automatic page number.
     {
         let rule = shape_node(&mut doc, "Filete superior", Geom::Rect { w: inner_w, h: 1.2, r: 0.0, rc: None, ck: None }, m, m - 14.0, Paint::Solid(Rgba::hex(0x5A22B8)), StrokeStyle::default());
-        let head = para_of(&doc, "Pie de foto", "PressCraft · Revista de muestra");
+        let head = para_of(&doc, "Pie de foto", "YA! Design · Revista de muestra");
         let (head_node, _) = text_node(&mut doc, "Cabecera", m, m - 30.0, inner_w * 0.6, 14.0, vec![head], 1);
         let mut num_p = para_of(&doc, "Pie de foto", "#");
         num_p.fmt.align = Align::Right;
@@ -260,17 +260,17 @@ pub fn sample_document() -> Document {
     let caption = para_of(&doc, "Pie de foto", "Atardecer generado con los pinceles y filtros del modo Pixel.");
     let (cap_node, _) = text_node(&mut doc, "Pie de foto", m, m + 306.0, inner_w, 14.0, vec![caption], 1);
     let title = para_of(&doc, "Titular", "Draw, Form y Pixel en un solo lugar");
-    let lead = para_of(&doc, "Entradilla", "PressCraft une la ilustración, la maquetación y el retoque fotográfico en una app modular que sigue las pautas de Apple.");
+    let lead = para_of(&doc, "Entradilla", "YA! Design une la ilustración, la maquetación y el retoque fotográfico en una app modular que sigue las pautas de Apple.");
     let (title_node, _) = text_node(&mut doc, "Titular", m, m + 326.0, inner_w, 128.0, vec![title, lead], 1);
     let body_texts = [
-        ("Primer párrafo", "PressCraft reúne en una sola aplicación la ilustración vectorial, la maquetación de Lienzos y el retoque fotográfico. Cambia de estudio con un clic y sigue trabajando en el mismo documento: las curvas, los marcos de texto y las capas de píxeles conviven sin exportar ni importar nada."),
+        ("Primer párrafo", "YA! Design reúne en una sola aplicación la ilustración vectorial, la maquetación de Lienzos y el retoque fotográfico. Cambia de estudio con un clic y sigue trabajando en el mismo documento: las curvas, los marcos de texto y las capas de píxeles conviven sin exportar ni importar nada."),
         ("Cuerpo", "En el modo Form compones revistas, libros y folletos con Lienzos maestros, márgenes, columnas, estilos de párrafo y de carácter, y texto que fluye de un marco a otro, incluso entre Lienzos. El texto rodea las imágenes que tienen activado el ajuste de texto."),
         ("Cuerpo", "En Pixel pintas con pinceles de dureza, flujo y opacidad ajustables, seleccionas con marcos, lazos y varita mágica, corriges niveles, curvas y tono con capas de ajuste no destructivas y aplicas filtros como desenfoque gaussiano, máscara de enfoque o ruido."),
         ("Lista", "Pluma, lápiz y la herramienta Forma: rectángulos, elipses, polígonos, estrellas, flechas y espirales."),
         ("Lista", "Operaciones booleanas: añadir, sustraer, intersecar y excluir."),
         ("Lista", "Degradados lineales y radiales, trazos discontinuos y efectos de capa."),
         ("Cuerpo", "En Draw dibujas con la pluma y el lápiz, editas nodos y manejadores, combinas formas y das a cada objeto rellenos, trazos y efectos como sombra paralela o resplandor exterior. El documento se guarda en PDF, que conserva la edición, y se exporta a PDF, PNG, JPEG o SVG."),
-        ("Cuerpo", "La interfaz sigue la misma familia visual que FontCraft: paneles flotantes con esquinas redondeadas, la tipografía del sistema, iconos de línea y controles claros, en modo claro u oscuro. Las fuentes que activas en FontCraft aparecen aquí al instante."),
+        ("Cuerpo", "La interfaz sigue la misma familia visual que YA! Font: paneles flotantes con esquinas redondeadas, la tipografía del sistema, iconos de línea y controles claros, en modo claro u oscuro. Las fuentes que activas en YA! Font aparecen aquí al instante."),
         ("Cuerpo", "Este documento de muestra es tuyo: cambia los textos, arrastra los marcos, prueba los estilos de párrafo del panel Estilos, abre una foto en el modo Pixel o crea un logotipo en Vector. Cada cambio se puede deshacer desde el panel Historial."),
     ];
     let paras: Vec<Para> = body_texts.iter().map(|(s, t)| para_of(&doc, s, t)).collect();

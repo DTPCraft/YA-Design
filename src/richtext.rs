@@ -1,5 +1,5 @@
 //! Rich text from the clipboard, as design apps paste it: the text with its fonts (and bold,
-//! italic, size), from RTF (what FontCraft, TextEdit, Pages and Word put on macOS's clipboard) or
+//! italic, size), from RTF (what YA! Font, text editors and word processors put on macOS's clipboard) or
 //! HTML (browsers and office apps, on every system). A glyph copied in a font manager with its
 //! font arrives in that font.
 
@@ -47,7 +47,7 @@ pub fn read_clipboard() -> Option<Vec<RichRun>> {
 #[cfg(target_os = "macos")]
 fn macos_rtf() -> Option<String> {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeRTF};
-    // An unusual pasteboard never takes PressCraft down with it.
+    // An unusual pasteboard never takes YA! Design down with it.
     std::panic::catch_unwind(|| {
         let pb = NSPasteboard::generalPasteboard();
         let data = unsafe { pb.dataForType(NSPasteboardTypeRTF) }?;
@@ -393,7 +393,7 @@ fn decode_entities(s: &str) -> String {
     out
 }
 
-/// A pasted font name as one of PressCraft's families and a style: the family itself, or a
+/// A pasted font name as one of YA! Design's families and a style: the family itself, or a
 /// PostScript name ("Helvetica-BoldOblique") or full name ("Helvetica Bold") split into family
 /// and style.
 pub fn resolve_font(fonts: &crate::text::FontDb, name: &str, bold: bool, italic: bool) -> Option<(String, String)> {

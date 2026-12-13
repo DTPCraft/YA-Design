@@ -549,8 +549,8 @@ impl PatternKind {
     }
 }
 
-/// A two-colour motif repeated across the object, or a tile made from objects (Illustrator's
-/// and CorelDRAW's patterns from a selection).
+/// A two-colour motif repeated across the object, or a tile made from objects (a pattern
+/// made from a selection).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PatternFill {
     pub kind: PatternKind,
@@ -645,7 +645,7 @@ impl DotShape {
     }
 }
 
-/// Dots on a grid (CorelDRAW's halftone screens, Illustrator's dot patterns): their shape, size and
+/// Dots on a grid (halftone screens, dot patterns): their shape, size and
 /// step, the grid's angle, rows shifted half a step, and a fade that shrinks them across the
 /// object (a halftone gradient).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -771,7 +771,7 @@ impl ProcKind {
     }
 }
 
-/// A procedural fill (CorelDRAW's texture and PostScript fills): a pattern computed from its
+/// A procedural fill (texture and PostScript fills): a pattern computed from its
 /// settings, its values mapped to the colours of a gradient.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -915,9 +915,9 @@ impl TextureFill {
 // ---------------------------------------------------------------------------------------------
 // Outlines
 
-/// How a rectangle's corner is cut (InDesign's corner options, Affinity's and CorelDRAW's corner
-/// types): sharp, rounded, scalloped (a hollow quarter circle), bevelled (cut straight), inset (a
-/// square notch) or fancy (an ornamental double curve), as big as its radius.
+/// How a rectangle's corner is cut (corner types): sharp, rounded, scalloped (a hollow quarter
+/// circle), bevelled (cut straight), inset (a square notch) or fancy (an ornamental double curve),
+/// as big as its radius.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum CornerKind {
     None,
@@ -1669,7 +1669,7 @@ pub enum ArrowHead {
     CrowZeroOne,
 }
 
-/// A marker of its own at an end of a line or on its nodes (the arrowhead editor's, CorelDRAW's
+/// A marker of its own at an end of a line or on its nodes (drawn the arrowhead editor's
 /// way): an outline in units of the line's width with its tip at (0, 0) pointing along +x, and how
 /// it sits: its size, offset along and across the line, turn, stretch, thickness and slant.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1712,12 +1712,12 @@ impl Marker {
 /// How a motif goes along a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum MotifMode {
-    /// Copies one after another (Illustrator's pattern brush).
+    /// Copies one after another (a pattern brush).
     #[default]
     Repeat,
     /// One copy bent along the whole line (an art brush).
     Stretch,
-    /// Copies scattered along it, sizes and turns varied (a scatter brush, CorelDRAW's sprayer).
+    /// Copies scattered along it, sizes and turns varied (a scatter brush, a sprayer).
     Scatter,
 }
 
@@ -1746,10 +1746,10 @@ pub struct Motif {
     pub seed: u32,
     /// The line is drawn under the motifs too.
     pub keep_line: bool,
-    /// The motif takes the line's colour (Illustrator's tints) instead of its own.
+    /// The motif takes the line's colour (tinted) instead of its own.
     pub tint: bool,
     /// Stretch: only the part between these two places (motif units along it) stretches with the
-    /// line; before and after keep their proportions (Illustrator's stretch between guides), so
+    /// line; before and after keep their proportions (stretch between guides), so
     /// an arrow's head and tail stay arrow-shaped on any line.
     pub keep_ends: Option<[f64; 2]>,
 }
@@ -2035,7 +2035,7 @@ impl Default for Extrude {
     }
 }
 
-/// CorelDRAW's six kinds of extrusion: where it goes (behind or in front of the object) and how
+/// The six kinds of extrusion: where it goes (behind or in front of the object) and how
 /// its far face is (smaller, larger or the same, parallel).
 pub const EXTRUDE_KINDS: [(&str, bool, f64); 6] = [("Atrás pequeño", false, 55.0), ("Adelante pequeño", true, 55.0), ("Atrás grande", false, 150.0), ("Adelante grande", true, 150.0), ("Atrás paralelo", false, 100.0), ("Adelante paralelo", true, 100.0)];
 
@@ -2047,7 +2047,7 @@ impl Extrude {
     }
 }
 
-/// How a warp bends an object (Illustrator's Warp effects).
+/// How a warp bends an object (warp effects).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum WarpKind {
     #[default]
@@ -2193,7 +2193,7 @@ pub struct VectorFx {
     pub contour: Option<Contour>,
 }
 
-/// A contour (Silueta, CorelDRAW's and TraceDraw's Contour): the object's outline repeated in
+/// A contour (Silueta): the object's outline repeated in
 /// steps outward, inward or to its middle, each a little further, coloured from the object's own
 /// fill and outline to the last step's.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2455,7 +2455,7 @@ impl CellLook {
     }
 }
 
-/// How a cell's line is drawn (LibreOffice's line styles).
+/// How a cell's line is drawn (line styles).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum LineKind {
     #[default]
@@ -2726,7 +2726,7 @@ impl TableData {
         .unwrap_or_else(|| self.table_line(if k == 0 || k == self.cols { 0 } else { 2 }));
         line.shows().then_some(line)
     }
-    /// LibreOffice's «Disposición de líneas» on the cells from (r0, c0) to (r1, c1): which of
+    /// «Disposición de líneas» on the cells from (r0, c0) to (r1, c1): which of
     /// their outline and inner lines get `line` (the others none); `keep_inner` leaves the inner
     /// ones as they are. The whole table changes its own lines instead.
     pub fn set_borders(&mut self, r0: usize, c0: usize, r1: usize, c1: usize, outer: bool, inner_h: bool, inner_v: bool, keep_inner: bool, line: CellLine) {
@@ -2808,7 +2808,7 @@ impl TableData {
         }
         self.tidy_looks();
     }
-    /// LibreOffice's «Definido por el usuario»: one line of the cells from (r0, c0) to (r1, c1)
+    /// «Definido por el usuario»: one line of the cells from (r0, c0) to (r1, c1)
     /// on or off — 0 left, 1 top, 2 right, 3 bottom of the range, 4 between its rows, 5 between
     /// its columns.
     pub fn set_border_line(&mut self, r0: usize, c0: usize, r1: usize, c1: usize, which: usize, line: CellLine) {
@@ -2925,7 +2925,7 @@ fn yes() -> bool {
 }
 
 /// The kinds of PDF a document is saved as (Guardar como ▸ Tipo de PDF). All keep the editable
-/// document inside, as PressCraft reads it back.
+/// document inside, as YA! Design reads it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PdfKind {
     /// PDF/X-4 (ISO 15930-7): ready for print, with transparency, layers and colour profiles.
@@ -3573,7 +3573,7 @@ impl TableData {
         let head = self.header_count();
         self.rows >= head + 2 && !self.merges.iter().any(|m| m[2] > m[0] && m[2] >= head)
     }
-    /// Sorts the body rows by what column `col` shows (Numbers' «Ordenar»): numbers by value
+    /// Sorts the body rows by what column `col` shows: numbers by value
     /// before text in alphabetical order, empty cells last; `ascending` false turns it round.
     /// Each row takes its cells, height, looks, pictures and merges along, and every formula's
     /// references to a single cell follow that cell's row. False when it can't be sorted.

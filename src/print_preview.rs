@@ -1,11 +1,11 @@
-//! «Ajuste avanzado»: the wide print preview, as TraceDraw's (and CorelDRAW's) Print Preview, in
-//! Pixelmator Pro's look: PressCraft's whole window shows the sheets as they will print, instead
+//! «Ajuste avanzado»: the wide print preview.
+//! YA! Design's whole window shows the sheets as they will print, instead
 //! of a PDF in another app. The bar at the top moves between sheets; after a divider come the
-//! tools in a capsule (pointer, hand and zoom, which work as TraceDraw's), the zoom in another,
+//! tools in a capsule (pointer, hand and zoom), the zoom in another,
 //! and printing in capsules on the right (every sheet, or only the one shown) or saving a PDF.
 //! Every print and prepress option sits on the left in cards, all at once (no tabs), with the
 //! preview's own: the page picked with the pointer (which page goes in that slot of the
-//! imposition and how it's turned, as CorelDRAW's imposition tool), the printer's unprintable
+//! imposition and how it's turned), the printer's unprintable
 //! margin (drawn over the sheet, and a warning when ink falls in it) and a prepress shift of the
 //! whole sheet. The sheet is large in the middle — the slider, a pinch or ⌘ and the wheel zoom
 //! it, the hand (or the space bar) moves it — and every sheet waits in the strip at the bottom.
@@ -31,7 +31,7 @@ const TOOLS: [(&str, &str); 3] = [
     ("zoom-in", "Zoom (Z): clic para acercar, ⌥ clic para alejar, arrastra un rectángulo para encuadrar"),
 ];
 
-/// A capsule like Pixelmator's around a group of buttons.
+/// A capsule around a group of buttons.
 fn capsule(pal: &Pal) -> egui::Frame {
     egui::Frame::NONE.fill(if pal.dark { Color32::from_white_alpha(12) } else { Color32::from_black_alpha(10) }).corner_radius(13).inner_margin(egui::Margin::symmetric(4, 2))
 }
@@ -150,7 +150,7 @@ impl App {
         }
         let list = issues(&self.docs[tab_i], st);
 
-        egui::Area::new(egui::Id::new("print-preview")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("print-preview")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
             ui.set_min_size(screen.size());
             let painter = ui.painter().clone();
             painter.rect_filled(screen, 0.0, pal.pasteboard);
@@ -158,7 +158,7 @@ impl App {
             // The bar: what it is, the sheets, the tools, the zoom, and printing.
             painter.rect_filled(bar, 0.0, pal.panel);
             painter.line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, pal.line));
-            let drag = ui.interact(bar, ui.id().with("preview-bar-drag"), Sense::click_and_drag());
+            let drag = ui.interact(bar, ui.scope_id().with("preview-bar-drag"), Sense::click_and_drag());
             if drag.drag_started() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
@@ -180,7 +180,7 @@ impl App {
                 });
             });
             divider(&mut bar_ui, &pal);
-            // The tools, in a capsule like Pixelmator's.
+            // The tools, in a capsule.
             capsule(&pal).show(&mut bar_ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -274,7 +274,7 @@ impl App {
             });
 
             // The sheet, large.
-            let resp = ui.interact(view, ui.id().with("print-preview-view"), Sense::click_and_drag());
+            let resp = ui.interact(view, ui.scope_id().with("print-preview-view"), Sense::click_and_drag());
             let r = Rect::from_center_size(vc + if st.zoom > 0.0 { st.pan } else { Vec2::ZERO }, Vec2::new(sw, sh) * scale);
             let cells: Vec<Cell> = shown.as_ref().map(|s| s.cells.clone()).unwrap_or_default();
             let mirror = st.mirror;
@@ -320,7 +320,7 @@ impl App {
                     _ => egui::CursorIcon::Default,
                 });
             }
-            let drag_id = ui.id().with("print-preview-drag");
+            let drag_id = ui.scope_id().with("print-preview-drag");
             // Where a drag started (screen), and the slot it took with the pointer.
             let mut from: Option<(Pos2, Option<usize>)> = ctx.data(|d| d.get_temp(drag_id));
             if resp.drag_started() {
@@ -525,7 +525,7 @@ impl App {
 }
 
 /// The card of the page picked with the pointer: which page goes in that slot of the
-/// imposition and how it's turned (CorelDRAW's imposition tool), or how to pick one.
+/// imposition and how it's turned, or how to pick one.
 fn picked_page(ui: &mut egui::Ui, pal: &Pal, st: &mut PrintState, shown: Option<&SheetPlan>, pages: usize) {
     section(ui, pal, "Lienzo en la imposición", None, |ui| {
         let Some((g, s)) = st.pick else {

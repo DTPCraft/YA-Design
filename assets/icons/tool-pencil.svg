@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- Lápiz: a pencil, its point at the bottom left (the pointer's hot spot). -->
+  <mask id="k"><rect width="18" height="18" fill="#fff"/><g transform="rotate(45 9 9)" stroke="#000" stroke-width="1.1"><path d="M5.5 4H12.5"/><path d="M5.5 12.9H12.5"/></g></mask>
+  <g mask="url(#k)" fill="currentColor" transform="rotate(45 9 9)">
+    <path d="M6.5 2.3A1.4 1.4 0 0 1 7.9 0.9H10.1A1.4 1.4 0 0 1 11.5 2.3V12.9L9.6 18.2Q9 19.3 8.4 18.2L6.5 12.9Z"/>
+  </g>
+</svg>

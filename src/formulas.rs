@@ -1,4 +1,4 @@
-//! Formulas in table cells, as Numbers and Excel write them: a cell that starts with «=» shows
+//! Formulas in table cells, as spreadsheets write them: a cell that starts with «=» shows
 //! what it computes. Numbers (with a decimal comma or point), cells (A1, $B$2) and ranges
 //! (A1:C3), + − × ÷ ^, percentages, comparisons, text in quotes and the usual functions in Spanish
 //! or English: SUMA/SUM, PROMEDIO/AVERAGE, MIN, MAX, CONTAR/COUNT, CONTARA/COUNTA,
@@ -590,7 +590,7 @@ fn nums(args: &[Arg]) -> Vec<f64> {
                     out.push(x);
                 }
             }
-            // In a range, only the numbers count (Excel's way).
+            // In a range, only the numbers count (as in spreadsheets).
             Arg::Many(vs) => {
                 for v in vs {
                     if let Val::Num(x) = v {

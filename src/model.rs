@@ -1,7 +1,7 @@
-//! PressCraft's document: pages (or artboards) with layers of vector shapes, text frames, pixel
+//! YA! Design's document: pages (or artboards) with layers of vector shapes, text frames, pixel
 //! layers and adjustment layers; stories that flow through threaded text frames; paragraph and
 //! character styles; swatches; master pages. One model serves the studios (Vector,
-//! Layout, Pixel), as one document does in Affinity's unified app.
+//! Layout, Pixel), all in one document.
 //!
 //! Geometry is in points (1/72 in). Pixel layers carry their own pixel grid and a transform that
 //! places those pixels on the page.
@@ -128,7 +128,7 @@ pub struct Gradient {
     pub start: [f64; 2],
     pub end: [f64; 2],
     /// Between each colour and the next: where their half-and-half mix falls (0..1 of the way;
-    /// 0.5 halfway) — how far each colour's ink reaches (Illustrator's and Affinity's
+    /// 0.5 halfway) — how far each colour's ink reaches (gradient
     /// midpoints). Missing ones are 0.5.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mids: Vec<f32>,
@@ -356,7 +356,7 @@ pub struct StrokeStyle {
     #[serde(default)]
     pub widths: Vec<WidthPoint>,
     /// Markers of its own (the arrowhead editor's) at the start and end, over the built-in
-    /// arrowheads, and on every node between them (Inkscape's mid markers).
+    /// arrowheads, and on every node between them (mid markers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_marker: Option<Marker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -369,7 +369,7 @@ pub struct StrokeStyle {
     /// Motifs along the line (art, pattern and scatter brushes), vector or pixel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motif: Option<Motif>,
-    /// More lines beside the first (InDesign's striped strokes): up to three, each with its own
+    /// More lines beside the first (striped strokes): up to three, each with its own
     /// colour, width, dashes and gap to the next; together they sit inside, on or outside the
     /// outline as the first one says.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -400,7 +400,7 @@ fn default_spacing() -> f64 {
     1.0
 }
 
-/// A line drawn as a pattern along its path (CorelDRAW's and Illustrator's decorated lines).
+/// A line drawn as a pattern along its path (a decorated line).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum LinePattern {
     #[default]
@@ -491,7 +491,7 @@ impl WidthPoint {
 }
 
 /// The width between control points, eased from one to the next (a smooth swelling, as
-/// Illustrator's width tool draws it); before the first and after the last it stays.
+/// a width tool draws it); before the first and after the last it stays.
 pub fn width_at(points: &[WidthPoint], t: f64) -> f64 {
     let Some(first) = points.first() else { return 1.0 };
     if t <= first.t {
@@ -535,7 +535,7 @@ pub struct NamedProfile {
     pub widths: Vec<WidthPoint>,
 }
 
-/// A brush for lines (CorelDRAW's artistic media, Illustrator's brushes): how the line swells,
+/// A brush for lines: how the line swells,
 /// its pen, ends, corners and dashes; the colour and base width stay the line's own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BrushPreset {
@@ -711,7 +711,7 @@ pub struct PNode {
     /// Symmetric (with `smooth`): both handles keep the same length, one mirroring the other.
     #[serde(default)]
     pub sym: bool,
-    /// Where a curve meets a straight stretch (FreeHand's connector point): the curve's handle
+    /// Where a curve meets a straight stretch (a connector point): the curve's handle
     /// keeps the line's direction, so the curve runs into the line smoothly; the handle towards
     /// the line is hidden. Choosing a type in the palette turns it into that type.
     #[serde(default)]
@@ -871,7 +871,7 @@ pub enum ShapeKind {
     FlowDelay,
     FlowManualOp,
     FlowDisplay,
-    // Formas y figuras (2026-11-20): Affinity's range of shapes, in Pixelmator's collections.
+    // Formas y figuras (2026-11-20): a full range of shapes, in collections.
     RightTriangle,
     Parallelogram,
     Semicircle,
@@ -1298,7 +1298,7 @@ fn no_extras(x: &[f64; 4]) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Geom {
     /// A rectangle from (0,0) to (w,h) with rounded corners: `r` all of them, or `rc` each one
-    /// (top left, top right, bottom right, bottom left), as Affinity's corners.
+    /// (top left, top right, bottom right, bottom left).
     Rect {
         w: f64,
         h: f64,
@@ -1568,7 +1568,7 @@ pub enum Align {
     JustifyCenter,
     /// Justified, last line to the right.
     JustifyRight,
-    /// Towards the spine (InDesign and Affinity): left on right-hand pages, right on left-hand ones.
+    /// Towards the spine: left on right-hand pages, right on left-hand ones.
     ToSpine,
     /// Away from the spine.
     AwayFromSpine,
@@ -1593,7 +1593,7 @@ pub enum Caps {
     AllSmall,
 }
 
-/// How letters are spaced in pairs (InDesign's and Affinity's kerning).
+/// How letters are spaced in pairs (kerning).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Kerning {
     /// The font's own pairs.
@@ -1616,8 +1616,7 @@ pub enum Figures {
     TabularOldstyle,
 }
 
-/// The OpenType features of a piece of text (Affinity's Typography panel, InDesign's OpenType
-/// menu).
+/// The OpenType features of a piece of text.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OtFeatures {
@@ -1691,13 +1690,13 @@ pub struct CharFmt {
     /// Spanish.
     #[serde(default)]
     pub lang: String,
-    /// Never broken at the end of a line (InDesign's No Break).
+    /// Never broken at the end of a line (no break).
     #[serde(default)]
     pub nobreak: bool,
     /// A colour behind the letters (a highlighter, as word processors mark text).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highlight: Option<Rgba>,
-    /// Underline options (InDesign's Underline Options): weight, offset, colour, double.
+    /// Underline options: weight, offset, colour, double.
     #[serde(default, skip_serializing_if = "LineOpts::is_default")]
     pub under: LineOpts,
     /// Strike-through options.
@@ -1708,8 +1707,8 @@ pub struct CharFmt {
     pub link: Option<String>,
 }
 
-/// How an underline or a strike-through is drawn (InDesign's Underline and Strikethrough
-/// Options): its weight, how far it moves from the font's own place, its colour and whether it's
+/// How an underline or a strike-through is drawn (underline and strikethrough
+/// options): its weight, how far it moves from the font's own place, its colour and whether it's
 /// doubled.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -1759,7 +1758,7 @@ impl Default for CharFmt {
     }
 }
 
-/// Where a paragraph starts (InDesign's Keep Options).
+/// Where a paragraph starts (keep options).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ParaStart {
     #[default]
@@ -1774,7 +1773,7 @@ pub enum ParaStart {
     EvenPage,
 }
 
-/// Which lines of a paragraph sit on the document's baseline grid (InDesign's Align to Grid).
+/// Which lines of a paragraph sit on the document's baseline grid (align to grid).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum GridAlign {
     #[default]
@@ -1783,7 +1782,7 @@ pub enum GridAlign {
     First,
 }
 
-/// A border round a paragraph (InDesign's Paragraph Border, Affinity's decorations): the weight
+/// A border round a paragraph: the weight
 /// of each side (top, right, bottom, left; 0: none), its colour and the room round the text.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1799,7 +1798,7 @@ impl Default for ParaBorder {
     }
 }
 
-/// What a nested style counts (InDesign's Nested Styles, Affinity's Initial Words).
+/// What a nested style counts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub enum NestUnit {
     #[default]
@@ -1839,7 +1838,7 @@ pub struct NestedStyle {
     pub through: bool,
 }
 
-/// A character style on every piece of the paragraph a pattern matches (InDesign's GREP Styles).
+/// A character style on every piece of the paragraph a pattern matches (GREP styles).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct GrepStyle {
@@ -1868,7 +1867,7 @@ impl Default for Hyphenation {
     }
 }
 
-/// How justified lines take their space (InDesign's Justification): word and letter spacing and
+/// How justified lines take their space (justification): word and letter spacing and
 /// glyph scaling, each minimum, desired and maximum (percent).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1887,7 +1886,7 @@ impl Default for Justification {
 }
 
 /// How a paragraph's lines are chosen: line by line, or the whole paragraph at once (the
-/// Knuth–Plass way, InDesign's Paragraph Composer: even spacing, fewer hyphens).
+/// Knuth–Plass way, a paragraph composer: even spacing, fewer hyphens).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Composer {
     SingleLine,
@@ -1915,7 +1914,7 @@ impl Default for ParaRule {
     }
 }
 
-/// A colour behind a paragraph (InDesign's Paragraph Shading).
+/// A colour behind a paragraph (paragraph shading).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shading {
@@ -2352,7 +2351,7 @@ pub fn note_of(c: char) -> Option<u32> {
     (NOTE_BASE..NOTE_BASE + 0xFFFE).contains(&v).then(|| v - NOTE_BASE)
 }
 
-/// Text variables (InDesign's, Affinity's fields): characters of the private use area the text
+/// Text variables (fields): characters of the private use area the text
 /// shows as what they stand for.
 pub const FIELD_PAGE: char = '\u{E010}';
 pub const FIELD_PAGES: char = '\u{E011}';
@@ -2414,12 +2413,12 @@ pub struct TextData {
     pub valign: VAlign,
     pub fill: Paint,
     pub stroke: StrokeStyle,
-    /// InDesign's Text Frame Options beyond columns, gutter and inset.
+    /// Text frame options beyond columns, gutter and inset.
     #[serde(default)]
     pub opts: FrameOpts,
 }
 
-/// Where a frame's first line sits (InDesign's First Baseline Offset).
+/// Where a frame's first line sits (first baseline offset).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub enum FirstBaseline {
     /// The tallest letter's top touches the frame's inset.
@@ -2433,7 +2432,7 @@ pub enum FirstBaseline {
     Fixed(f64),
 }
 
-/// A text frame's own settings (InDesign's Text Frame Options, Affinity's Text Frame panel).
+/// A text frame's own settings (text frame options).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct FrameOpts {
@@ -2455,8 +2454,7 @@ pub struct FrameOpts {
     pub auto: bool,
 }
 
-/// Text along a path (Illustrator's Type on a Path, Affinity's path text, CorelDRAW's Fit Text
-/// To Path): the letters follow the path from its start bracket to its end bracket.
+/// Text along a path: the letters follow the path from its start bracket to its end bracket.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TextPath {
@@ -2475,9 +2473,9 @@ pub struct TextPath {
     pub effect: PathEffect,
     /// Extra room between letters along tight curves (points).
     pub spacing: f64,
-    /// The text read as in a mirror along the path (CorelDRAW's Mirror Text Horizontally).
+    /// The text read as in a mirror along the path (mirrored horizontally).
     pub mirror_h: bool,
-    /// The letters upside down across the path (CorelDRAW's Mirror Text Vertically).
+    /// The letters upside down across the path (mirrored vertically).
     pub mirror_v: bool,
 }
 
@@ -2487,7 +2485,7 @@ impl Default for TextPath {
     }
 }
 
-/// The part of the letters that sits on a path (Illustrator's Align to Path).
+/// The part of the letters that sits on a path (align to path).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PathAlign {
     #[default]
@@ -2500,7 +2498,7 @@ pub enum PathAlign {
 impl PathAlign {
 }
 
-/// How each letter follows a path (Illustrator's path type effects, CorelDRAW's text orientation).
+/// How each letter follows a path (path type effects).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PathEffect {
     /// Each letter turns with the path.
@@ -2841,7 +2839,7 @@ impl Adj {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Layer effects (Photoshop's layer styles, Affinity's Layer Effects, Illustrator's Appearance)
+// Layer effects
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ShadowFx {
@@ -2853,7 +2851,7 @@ pub struct ShadowFx {
     pub dy: f64,
 }
 
-/// Light and shade on an object's edges (Affinity's and Photoshop's Bevel and Emboss).
+/// Light and shade on an object's edges (bevel and emboss).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BevelFx {
@@ -2876,7 +2874,7 @@ impl Default for BevelFx {
     }
 }
 
-/// A gradient laid over an object's own colours (Affinity's Gradient Overlay).
+/// A gradient laid over an object's own colours (gradient overlay).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GradientOverlay {
     pub colors: Gradient,
@@ -3134,7 +3132,7 @@ pub struct Node {
     /// Live vector effects: fading transparency, extrusion, envelope, perspective.
     #[serde(default)]
     pub vfx: VectorFx,
-    /// More fills and strokes over the object's own (Affinity's Appearance), drawn in order: the
+    /// More fills and strokes over the object's own (its appearance), drawn in order: the
     /// last one added is on top and comes first in the palette's list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub appearance: Vec<Appearance>,
@@ -3173,8 +3171,7 @@ pub struct Node {
     pub blend_spec: Option<Box<crate::blends::BlendSpec>>,
 }
 
-/// How an advanced repeat lays out its copies (Illustrator's Repeat, Affinity's power duplicate,
-/// Inkscape's tiled clones).
+/// How an advanced repeat lays out its copies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum RepeatKind {
     /// Round a centre, like the petals of a flower.
@@ -3637,7 +3634,13 @@ impl Node {
             return None;
         }
         let lb = self.outline_bounds()?;
-        Some((self.xf()?, self.vfx.warped_box(lb)))
+        let b = self.vfx.warped_box(lb);
+        // An outside contour (Silueta «Fuera») is part of the object: its box holds it.
+        let b = match self.vfx.contour.as_ref().filter(|c| c.dir == 0) {
+            Some(c) => crate::contour::outer_box(self, c).map_or(b, |r| b.union(r)),
+            None => b,
+        };
+        Some((self.xf()?, b))
     }
     /// The page box of what the object is (out to its outline, without effects such as an
     /// extrusion), axis-aligned; a group's spans its members'.
@@ -3756,6 +3759,50 @@ pub struct Guide {
     /// Locked: it can't be moved or turned (only unlocked from its menu or the guides' editor).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// Its name, shown beside it on the Lienzo in its colour (none: nothing shows).
+    #[serde(default, skip_serializing_if = "GuideName::is_empty")]
+    pub name: GuideName,
+}
+
+/// A guide's name. Names are few and short, so each is kept once for the whole run and a guide
+/// stays a plain value; written as text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GuideName(&'static str);
+
+impl GuideName {
+    /// The name `s` (spaces at its ends left out).
+    pub fn new(s: &str) -> GuideName {
+        static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+        let s = s.trim();
+        if s.is_empty() {
+            return GuideName("");
+        }
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = kept.iter().find(|k| **k == s) {
+            return GuideName(k);
+        }
+        let k: &'static str = Box::leak(s.to_string().into_boxed_str());
+        kept.push(k);
+        GuideName(k)
+    }
+    pub fn as_str(&self) -> &'static str {
+        self.0
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Serialize for GuideName {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for GuideName {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(GuideName::new(&String::deserialize(d)?))
+    }
 }
 
 /// How the guides, the margins, the columns with their gutters and the grid look on screen,
@@ -3807,7 +3854,7 @@ pub struct Page {
     #[serde(default)]
     pub origin: Option<(f64, f64)>,
     /// With a master: the page keeps its own size, margins, columns, paper and zero point
-    /// instead of taking the master's (InDesign's page override). Off, the master passes all of
+    /// instead of taking the master's (a page override). Off, the master passes all of
     /// its setup to the page and every change to it.
     #[serde(default)]
     pub own_setup: bool,
@@ -3818,7 +3865,7 @@ impl Page {
         Page { id, name: name.into(), w, h, layers: vec![], master: None, bg: Some(Rgba::WHITE), margins: [36.0; 4], columns: 1, gutter: 12.0, guides: vec![], origin: None, own_setup: false }
     }
     /// The page's own setup was changed by hand: with a master, it keeps it from now on
-    /// (InDesign's override) instead of taking the master's again.
+    /// (an override) instead of taking the master's again.
     pub fn keep_own_setup(&mut self) {
         if self.master.is_some() {
             self.own_setup = true;
@@ -3923,7 +3970,7 @@ impl Default for DocUnits {
     }
 }
 
-/// A document's colour mode (Affinity's colour formats): what its colours are made of and which
+/// A document's colour mode (its colour format): what its colours are made of and which
 /// profiles it can use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ColorMode {
@@ -3987,7 +4034,7 @@ pub struct Document {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub color_defs: Vec<ColorDef>,
     /// Colour management: the working profiles of each colour mode and the rendering intent
-    /// (Affinity's, InDesign's, CorelDRAW's and Illustrator's colour settings).
+    /// (the document's colour settings).
     #[serde(default)]
     pub color_mgmt: ColorSettings,
     /// Styles: fills, strokes, extra fills and strokes, effects and opacity saved by name.
@@ -4002,7 +4049,7 @@ pub struct Document {
     /// Table styles of its own (Tabla ▸ Estilo ▸ «Agregar estilo»), after the ready-made ones.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub table_styles: Vec<TableLook>,
-    /// The baseline grid (InDesign's Grids preferences, Affinity's Baseline Grid Manager).
+    /// The baseline grid.
     #[serde(default)]
     pub baseline_grid: BaselineGrid,
     /// How footnotes and endnotes are numbered and set.
@@ -4035,7 +4082,7 @@ pub fn index_of(c: char) -> Option<u32> {
     (INDEX_BASE..INDEX_BASE + 0xFFFE).contains(&v).then(|| v - INDEX_BASE)
 }
 
-/// What an index mark puts in an index (LibreOffice's Entrada de índice): its entry (empty: the
+/// What an index mark puts in an index (Entrada de índice): its entry (empty: the
 /// text marked), up to two keys above it, and the index it goes in.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -4049,7 +4096,7 @@ pub struct IndexMark {
     pub main: bool,
 }
 
-/// The kinds of index a document can have (LibreOffice's Índices y tablas).
+/// The kinds of index a document can have (Índices y tablas).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum IndexKind {
     #[default]
@@ -4095,7 +4142,7 @@ impl IndexKind {
     }
 }
 
-/// Line numbers in the margin (LibreOffice's Numeración de líneas): every so many lines, at a
+/// Line numbers in the margin (Numeración de líneas): every so many lines, at a
 /// distance from the text, on one side; counted through the document or again on each Lienzo.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -4139,7 +4186,7 @@ impl Default for BaselineGrid {
     }
 }
 
-/// Footnote and endnote options (InDesign's Document Footnote/Endnote Options, Affinity's Notes).
+/// Footnote and endnote options.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NoteOpts {

@@ -1,9 +1,9 @@
 # The DLLs a Windows program asks for: its import table and its delay-loaded imports, read from
 # the file itself (no Visual Studio tools needed). Used by build-installer.ps1 and
-# check-installer.ps1 to make sure PressCraft doesn't need the Visual C++ Redistributable.
+# check-installer.ps1 to make sure YA! Design doesn't need the Visual C++ Redistributable.
 #
 #   . packaging\windows\pe-imports.ps1
-#   Get-PeImports target\aarch64-pc-windows-msvc\release\PressCraft.exe
+#   Get-PeImports target\aarch64-pc-windows-msvc\release\YADesign.exe
 
 function Get-PeImports([string]$Path) {
     $b = [System.IO.File]::ReadAllBytes($Path)

@@ -21,7 +21,7 @@ fn fx_points(n: &Node, kind: u8) -> Vec<[f64; 2]> {
 
 /// The handle of a line's whole width: the object, its page, the point on the line and its normal
 /// there, the share of the width the line has there, how its units are scaled, and the handle on
-/// the page and on the screen.
+/// the screen.
 pub(crate) struct StrokeWidthHandle {
     pub node: u64,
     pub page: usize,
@@ -29,7 +29,6 @@ pub(crate) struct StrokeWidthHandle {
     pub normal: Vec2,
     pub local: f64,
     pub scale: f64,
-    pub handle: Point,
     pub handle_screen: Pos2,
     pub center_screen: Pos2,
 }
@@ -188,7 +187,7 @@ impl App {
         true
     }
 
-    /// The selection tool on a line's width (Illustrator's width tool, in Pixelmator's look): a
+    /// The selection tool on a line's width (a width tool): a
     /// width point's handles are dragged along and across the line; the «+» that shows beside the
     /// line, where the pointer is near it, adds a width point there (making a line of one width
     /// variable) and drags it out. A double click on a width point takes it away.
@@ -282,7 +281,7 @@ impl App {
             Kind::Shape(s) => s.xf.a().determinant().abs().sqrt().max(1e-9),
             _ => 1.0,
         };
-        Some(StrokeWidthHandle { node: n.id, page: g.page, center: c, normal: nrm, local, scale, handle: h, handle_screen: pt(a * h), center_screen: pt(a * c) })
+        Some(StrokeWidthHandle { node: n.id, page: g.page, center: c, normal: nrm, local, scale, handle_screen: pt(a * h), center_screen: pt(a * c) })
     }
 
     /// A press on the whole-width handle starts dragging it.
@@ -1302,7 +1301,7 @@ impl App {
             Some(Kind::Shape(ShapeData { fill: Paint::Mesh(m), .. })) if c < m.cols && r < m.rows => m.node(c, r),
             _ => return,
         };
-        let key = egui::Id::new(("mesh-node", nid, c, r));
+        let key = egui::Id::unique(("mesh-node", nid, c, r));
         if std::mem::take(&mut self.mesh_bind) {
             crate::colorui::bind_value(ctx, key, col, true);
             return;

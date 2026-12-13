@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- Sobreexponer: a round paddle on a stick. -->
+  <mask id="k"><rect width="18" height="18" fill="#fff"/><path d="M9.6 4.4A3 3 0 0 1 13.6 8.4" fill="none" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></mask>
+  <circle mask="url(#k)" cx="11.2" cy="6.8" r="5" fill="currentColor"/>
+  <path d="M7.4 10.6 2.4 15.6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+</svg>

@@ -1360,7 +1360,7 @@ fn quantize(pic: &Picture, max: usize, dither: bool, keyed: bool) -> Indexed {
 // ---------------------------------------------------------------------------------------------
 // Reading
 
-/// The extensions of every picture PressCraft opens and places (the file windows' filters); HEIF
+/// The extensions of every picture YA! Design opens and places (the file windows' filters); HEIF
 /// and AVIF only where the system reads them.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub const READ_EXTS: &[&str] = &["png", "jpg", "jpeg", "jpe", "jfif", "gif", "bmp", "dib", "tif", "tiff", "webp", "avif", "heic", "heif", "hif", "jxl", "tga", "icb", "vda", "vst", "pcx", "pict", "pct", "pic", "wbmp", "wbm", "ico", "icns"];
@@ -1450,7 +1450,7 @@ pub fn load(path: &Path) -> Result<Picture, String> {
 /// A picture from a file's bytes (`ext`: the file's extension, for the formats with no
 /// signature).
 pub fn decode(bytes: &[u8], ext: &str) -> Result<Picture, String> {
-    let kind = sniff(bytes, ext).ok_or("no es una imagen que PressCraft reconozca")?;
+    let kind = sniff(bytes, ext).ok_or("no es una imagen que YA! Design reconozca")?;
     // A damaged file must never bring the app down: a panic in a decoder is a damaged file.
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_as(bytes, kind))) {
         Ok(r) => r,
@@ -2546,7 +2546,7 @@ mod tests {
         ico.extend(22u32.to_le_bytes());
         ico.extend(&png);
         assert!(same(&decode(&ico, "ico").unwrap(), &pic));
-        // PressCraft's icons keep the alpha in their PNGs even when opaque.
+        // YA! Design's icons keep the alpha in their PNGs even when opaque.
         assert!(with_image(&encode_ico(&[sample(256, 256, false)], false).unwrap(), image::ImageFormat::Ico).is_ok());
         let (w, h) = (5usize, 3usize);
         let want = sample(w as u32, h as u32, false);
@@ -2617,7 +2617,7 @@ mod tests {
         assert!(decode(b"hola", "png").is_err());
     }
 
-    /// The system's own reader (ImageIO) reads what PressCraft writes: a check by other code.
+    /// The system's own reader (ImageIO) reads what YA! Design writes: a check by other code.
     #[cfg(target_os = "macos")]
     #[test]
     fn system_reads_them() {

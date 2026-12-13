@@ -6,7 +6,7 @@
   fill="currentColor"
   stroke="none"
 >
-  <!-- PressCraft: Pixel view — the same circle as the Vector view, made of pixels. -->
+  <!-- YA! Design: Pixel view — the same circle as the Vector view, made of pixels. -->
   <rect x="7.5" y="2.5" width="4" height="4" rx="0.6" />
   <rect x="12.5" y="2.5" width="4" height="4" rx="0.6" />
   <rect x="2.5" y="7.5" width="4" height="4" rx="0.6" />

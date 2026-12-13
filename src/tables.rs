@@ -380,7 +380,7 @@ mod tests {
         t.set_borders(0, 0, 3, 2, true, false, false, false, line);
         assert!(t.h_edge(0, 1).is_some() && t.h_edge(4, 1).is_some() && t.v_edge(0, 2).is_some() && t.v_edge(3, 2).is_some());
         assert!(t.h_edge(2, 1).is_none() && t.v_edge(1, 1).is_none());
-        // A range of cells with an outline of its own (LibreOffice's «Solo borde exterior»).
+        // A range of cells with an outline of its own (the «Solo borde exterior» preset).
         let thick = CellLine { width: 2.0, color: Rgba::hex(0xFF0000), style: LineKind::Double };
         t.set_borders(1, 1, 2, 2, true, false, false, false, thick);
         assert_eq!(t.h_edge(1, 1), Some(thick));

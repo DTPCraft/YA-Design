@@ -1,6 +1,6 @@
-The interface icons in this folder (*.svg) are Lucide icons (https://lucide.dev), the same icon
-family the ArtCraft apps (PhotoCraft, VectorCraft, DesignCraft, PdfCraft) use. They are bundled
-unchanged; PressCraft tints and sizes them when it draws them.
+The interface icons in this folder (*.svg) are Lucide icons (https://lucide.dev), bundled
+unchanged, together with YA! Design's own icons drawn with the same stroke. YA! Design tints and
+sizes them when it draws them.
 
 ISC License
 

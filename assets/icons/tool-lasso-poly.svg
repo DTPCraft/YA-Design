@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- Lazo poligonal: a loop of straight sides, its end hanging down in a curl. -->
+  <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6.6 10.8 2.2 6.4 7.4 1.8 15.8 3.2 16 9.4Z" stroke-width="1.8"/>
+    <path d="M6.6 10.8C4.8 12.4 8.2 13.6 6.8 15.6C6 16.8 4.4 16.6 4.2 15.6" stroke-width="1.6"/>
+  </g>
+</svg>

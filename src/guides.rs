@@ -1,9 +1,9 @@
 //! Guides (líneas guía): lines across a Lienzo that never print — horizontal, vertical or
-//! inclined (turned about their centre point), free or locked. Each Lienzo's guides show across
-//! the part of the board nearest it (past its edges up to halfway to its neighbours), so the
-//! guides of Lienzos side by side never lie one on top of another. They are dragged out of the
-//! rulers and moved with the selection (an inclined one parallel to itself, as CorelDRAW moves its
-//! guidelines); a double click puts one in rotation mode (its centre point, and a rotation handle
+//! inclined (turned about their centre point), free or locked, named or not (a named one shows
+//! its name beside it, in its colour). Each Lienzo's guides show on it only, never across the
+//! board around it; one dragged off its Lienzo goes away. They are dragged out of the
+//! rulers and moved with the selection (an inclined one parallel to itself); a double click puts
+//! one in rotation mode (its centre point, and a rotation handle
 //! on each side of it; ⇧ turns it in steps of 15°); a right click opens its own menu; the guides'
 //! editor (a tab beside Estilos in the right bar) lists the Lienzo's guides and edits the chosen
 //! one; «Crear guías a partir de objetos» lays guides along the chosen objects.
@@ -37,7 +37,7 @@ fn norm_deg(d: f64) -> f64 {
 impl Guide {
     /// A horizontal (y = `pos`) or vertical (x = `pos`) guide.
     pub fn new(vertical: bool, pos: f64) -> Guide {
-        Guide { vertical, pos, angle: 0.0, at: 0.0, locked: false }
+        Guide { vertical, pos, angle: 0.0, at: 0.0, locked: false, name: GuideName::default() }
     }
     /// The guide through `p` (its centre point) at `deg` degrees, counter-clockwise as seen (0
     /// horizontal, 90 vertical): straight at 0 and 90, else turned from the nearer of the two.
@@ -52,9 +52,9 @@ impl Guide {
         };
         let angle = if angle.abs() < STRAIGHT { 0.0 } else { angle };
         if vertical {
-            Guide { vertical, pos: p.x, angle, at: p.y, locked: false }
+            Guide { vertical, pos: p.x, angle, at: p.y, locked: false, name: GuideName::default() }
         } else {
-            Guide { vertical, pos: p.y, angle, at: p.x, locked: false }
+            Guide { vertical, pos: p.y, angle, at: p.x, locked: false, name: GuideName::default() }
         }
     }
     pub fn inclined(&self) -> bool {
@@ -102,7 +102,7 @@ impl Guide {
     }
     /// The same guide with its centre point at `p` (moved there, parallel to itself).
     pub fn moved_to(&self, p: Point) -> Guide {
-        Guide { locked: self.locked, ..Guide::through(p, self.deg()) }
+        Guide { locked: self.locked, name: self.name, ..Guide::through(p, self.deg()) }
     }
     /// Whether two guides are one line (wherever their centre points are).
     pub fn same_line(&self, o: &Guide) -> bool {
@@ -113,7 +113,7 @@ impl Guide {
     pub fn transformed(&self, a: Affine) -> Guide {
         let c = a * self.center();
         let d = a * (self.center() + self.dir()) - c;
-        Guide { locked: self.locked, ..Guide::through(c, (-d.y).atan2(d.x).to_degrees()) }
+        Guide { locked: self.locked, name: self.name, ..Guide::through(c, (-d.y).atan2(d.x).to_degrees()) }
     }
 }
 
@@ -134,34 +134,14 @@ fn clip(c: Point, d: kurbo::Vec2, r: kurbo::Rect, t0: f64, t1: f64) -> Option<(P
     (lo < hi).then(|| (c + d * lo, c + d * hi))
 }
 
-/// The part of the board (page units) the guides of Lienzo `page` cross: past the Lienzo up to
-/// halfway to its neighbours, and on without end where it has none.
+/// Where the guides of Lienzo `page` show (page units): the Lienzo itself, not the board around.
 pub(crate) fn guide_zone(tab: &DocTab, page: usize) -> kurbo::Rect {
-    let o = tab.origins();
-    let pages = tab.pages();
-    let (Some(p), Some(op)) = (pages.get(page), o.get(page).copied()) else { return kurbo::Rect::ZERO };
-    let me = kurbo::Rect::new(op.x, op.y, op.x + p.w, op.y + p.h);
-    const FAR: f64 = 1.0e7;
-    let (mut x0, mut y0, mut x1, mut y1) = (me.x0 - FAR, me.y0 - FAR, me.x1 + FAR, me.y1 + FAR);
-    for (i, q) in pages.iter().enumerate() {
-        let Some(oq) = o.get(i).copied().filter(|_| i != page) else { continue };
-        let r = kurbo::Rect::new(oq.x, oq.y, oq.x + q.w, oq.y + q.h);
-        if r.y0 < me.y1 && r.y1 > me.y0 {
-            if r.x0 >= me.x1 - 1e-6 {
-                x1 = x1.min((me.x1 + r.x0) / 2.0);
-            } else if r.x1 <= me.x0 + 1e-6 {
-                x0 = x0.max((r.x1 + me.x0) / 2.0);
-            }
-        }
-        if r.x0 < me.x1 && r.x1 > me.x0 {
-            if r.y0 >= me.y1 - 1e-6 {
-                y1 = y1.min((me.y1 + r.y0) / 2.0);
-            } else if r.y1 <= me.y0 + 1e-6 {
-                y0 = y0.max((r.y1 + me.y0) / 2.0);
-            }
-        }
-    }
-    kurbo::Rect::new(x0 - op.x, y0 - op.y, x1 - op.x, y1 - op.y)
+    tab.pages().get(page).map_or(kurbo::Rect::ZERO, |p| kurbo::Rect::new(0.0, 0.0, p.w, p.h))
+}
+
+/// Whether guide `g` crosses the Lienzo `zone` (see `guide_zone`), so that it shows.
+pub(crate) fn crosses(g: &Guide, zone: kurbo::Rect) -> bool {
+    clip(g.center(), g.dir(), zone, f64::NEG_INFINITY, f64::INFINITY).is_some()
 }
 
 /// Where guide `g` shows on screen: its stretch inside `zone` (page units, see `guide_zone`)
@@ -176,6 +156,44 @@ pub(crate) fn guide_on_screen(a: Affine, g: &Guide, zone: kurbo::Rect, view: Rec
     let v = kurbo::Rect::new(view.left() as f64 - 4.0, view.top() as f64 - 4.0, view.right() as f64 + 4.0, view.bottom() as f64 + 4.0);
     let (p, q) = clip(s, (e - s) / len, v, 0.0, len)?;
     Some((Pos2::new(p.x as f32, p.y as f32), Pos2::new(q.x as f32, q.y as f32)))
+}
+
+/// Where the name of guide `g` goes, its stretch on screen being `s`–`e` (see `guide_on_screen`)
+/// and the text `size` big: the text's top left corner and its turn (radians, clockwise as seen).
+/// A horizontal guide's name sits above it from its left end; a vertical one's on its left, read
+/// from the bottom up; an inclined one's from its left end, read along it, always above it.
+pub(crate) fn name_place(g: &Guide, s: Pos2, e: Pos2, size: Vec2) -> (Pos2, f32) {
+    let (start, u) = match g.kind() {
+        0 => (if s.x <= e.x { s } else { e }, Vec2::X),
+        1 => (if s.y >= e.y { s } else { e }, -Vec2::Y),
+        _ => {
+            let (l, r) = if s.x <= e.x { (s, e) } else { (e, s) };
+            (l, (r - l).normalized())
+        }
+    };
+    // The side the text's top faces: above the guide (a vertical guide's left).
+    let up = Vec2::new(u.y, -u.x);
+    (start + u * 5.0 + up * (2.0 + size.y), u.y.atan2(u.x))
+}
+
+/// A guide's `name` laid out to go beside its stretch on screen `s`–`e`, in `col`: never past the
+/// stretch (cut short with «…»), and nothing where even that wouldn't fit (a Lienzo almost out of
+/// the view).
+pub(crate) fn name_galley(painter: &egui::Painter, name: &str, s: Pos2, e: Pos2, col: Color32) -> Option<std::sync::Arc<egui::Galley>> {
+    let room = (e - s).length() - 10.0;
+    if name.is_empty() || room < 24.0 {
+        return None;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), FontId::proportional(11.0), col);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    Some(painter.layout_job(job))
+}
+
+/// The corners of a name placed by `name_place` (top left, top right, bottom right, bottom left
+/// of the text, as read).
+pub(crate) fn name_corners(pos: Pos2, angle: f32, size: Vec2) -> [Pos2; 4] {
+    let r = |x: f32, y: f32| pos + Vec2::new(x * angle.cos() - y * angle.sin(), x * angle.sin() + y * angle.cos());
+    [r(0.0, 0.0), r(size.x, 0.0), r(size.x, size.y), r(0.0, size.y)]
 }
 
 /// How far `p` is from the segment `a`–`b` (screen points).
@@ -267,19 +285,63 @@ pub struct GuideUi {
     pub turn: Option<Turn>,
     /// The guide under the pointer when the Lienzo's menu was asked for.
     pub menu: Option<(usize, usize)>,
+    /// The document in front and its chosen objects when the guide was chosen: when they change,
+    /// the guide is let go (see `guide_watch`).
+    pub sel: (usize, Vec<u64>),
 }
 
-/// Puts `new` in place of guide `index` of Lienzo `page` (it keeps its lock), and with `all` in
-/// place of the same guide (`old`) on the other Lienzos.
+impl GuideUi {
+    /// Chooses guide `c` (Lienzo, guide) along with what is chosen now: document `active`'s
+    /// objects `sel`.
+    pub fn choose(&mut self, c: Option<(usize, usize)>, active: usize, sel: &[u64]) {
+        self.chosen = c;
+        self.sel = (active, sel.to_vec());
+    }
+    /// What is chosen now: other objects, or another document in front, let the chosen guide go
+    /// and end its rotation mode.
+    pub fn watch(&mut self, active: usize, sel: &[u64]) {
+        if self.sel.0 != active || self.sel.1 != sel {
+            self.sel = (active, sel.to_vec());
+            self.chosen = None;
+            self.turn = None;
+        }
+    }
+    /// A press on the Lienzo: anywhere but on a guide it moves (`on_guide`), the chosen guide is
+    /// let go.
+    pub fn pressed(&mut self, on_guide: bool) {
+        if !on_guide {
+            self.chosen = None;
+        }
+    }
+    /// Whether guide `at` (Lienzo, guide) shows in the editing colour: chosen while the editor
+    /// shows (`editor`), or in rotation mode (`turning`); else it shows in its own colour.
+    pub fn edited(&self, at: (usize, usize), editor: bool, turning: Option<(usize, usize)>) -> bool {
+        turning == Some(at) || (editor && self.chosen == Some(at))
+    }
+}
+
+/// Puts `new` in place of guide `index` of Lienzo `page` (it keeps its lock and its name), and
+/// with `all` in place of the same guide (`old`) on the other Lienzos.
 fn set_guide(t: &mut DocTab, page: usize, index: usize, old: Guide, new: Guide, all: bool) {
     for (pi, pg) in t.pages_mut().iter_mut().enumerate() {
         if pi == page {
             if let Some(g) = pg.guides.get_mut(index) {
-                *g = Guide { locked: g.locked, ..new };
+                *g = Guide { locked: g.locked, name: g.name, ..new };
             }
         } else if all {
             for g in pg.guides.iter_mut().filter(|g| !g.locked && g.same_line(&old)) {
-                *g = Guide { locked: false, ..new };
+                *g = Guide { locked: false, name: g.name, ..new };
+            }
+        }
+    }
+}
+
+/// Names guide `index` of Lienzo `page` (with `all`, the same guide on the other Lienzos too).
+fn name_guide(t: &mut DocTab, page: usize, index: usize, old: Guide, name: GuideName, all: bool) {
+    for (pi, pg) in t.pages_mut().iter_mut().enumerate() {
+        for (i, g) in pg.guides.iter_mut().enumerate() {
+            if (pi == page && i == index) || (all && pi != page && g.same_line(&old)) {
+                g.name = name;
             }
         }
     }
@@ -316,17 +378,36 @@ impl App {
         (g.same_line(&t.g) && !g.locked).then_some(t)
     }
 
-    /// The guide chosen in the editor while its tab shows.
-    fn editor_choice(&self) -> Option<(usize, usize)> {
-        (self.guide_ui.editor && self.left_tab == 3 && self.settings.left_open).then_some(self.guide_ui.chosen).flatten()
+    /// Chooses guide `c` (Lienzo, guide) along with the objects chosen now.
+    fn choose_guide(&mut self, c: Option<(usize, usize)>) {
+        let sel = self.docs.get(self.active).map(|t| t.sel.as_slice()).unwrap_or(&[]);
+        self.guide_ui.choose(c, self.active, sel);
     }
 
-    /// The guides of every Lienzo (and of their masters) in dashes, each across the part of the
-    /// board nearest its Lienzo; the one being edited in its own colour.
+    /// Once a frame: other objects chosen (on the Lienzo, in the layers, from a menu) or another
+    /// document let the chosen guide go and end its rotation mode, so it shows in its own colour.
+    pub(crate) fn guide_watch(&mut self) {
+        let sel = self.docs.get(self.active).map(|t| t.sel.as_slice()).unwrap_or(&[]);
+        self.guide_ui.watch(self.active, sel);
+    }
+
+    /// A guide that a press with the selection would move is under `pos` (shown and unlocked).
+    pub(crate) fn movable_guide_at(&self, pos: Pos2) -> bool {
+        self.guide_at(pos).and_then(|(p, i)| self.guide(p, i)).is_some_and(|g| !g.locked)
+    }
+
+    /// The guides' editor shows (its tab, in the open left bar).
+    fn editor_shown(&self) -> bool {
+        self.guide_ui.editor && self.left_tab == 3 && self.settings.left_open
+    }
+
+    /// The guides of every Lienzo (and of their masters) in dashes, each on its own Lienzo only;
+    /// the one being edited in the editing colour; a named one with its name beside it, in its
+    /// colour.
     pub(crate) fn paint_guides(&self, painter: &egui::Painter, view: Rect, color: Color32) {
         let Some(tab) = self.tab() else { return };
         let turning = self.turn_active().map(|t| (t.page, t.index));
-        let chosen = self.editor_choice();
+        let shown = self.editor_shown();
         let v = kurbo::Rect::new(view.left() as f64, view.top() as f64, view.right() as f64, view.bottom() as f64);
         for (pi, p) in tab.pages().iter().enumerate() {
             let a = crate::canvas::xf_to_screen(tab, view, pi);
@@ -338,13 +419,18 @@ impl App {
             let own = p.guides.iter().enumerate().map(|(i, g)| (Some(i), g));
             for (i, g) in own.chain(master.into_iter().flat_map(|m| m.guides.iter()).map(|g| (None, g))) {
                 let Some((s, e)) = guide_on_screen(a, g, zone, view) else { continue };
-                let hot = i.is_some_and(|i| turning == Some((pi, i)) || chosen == Some((pi, i)));
+                let hot = i.is_some_and(|i| self.guide_ui.edited((pi, i), shown, turning));
                 // The dashes keep their place on the page while the view scrolls.
                 let anchor = a * g.nearest(Point::ZERO);
                 let u = (e - s).normalized();
                 let along = (s.x - anchor.x as f32) * u.x + (s.y - anchor.y as f32) * u.y;
                 let off = (-along).rem_euclid(10.0);
-                painter.extend(Shape::dashed_line_with_offset(&[s, e], Stroke::new(if hot { 1.5 } else { 1.0 }, if hot { EDITING } else { color }), &[6.0], &[4.0], off));
+                let col = if hot { EDITING } else { color };
+                painter.extend(Shape::dashed_line_with_offset(&[s, e], Stroke::new(if hot { 1.5 } else { 1.0 }, col), &[6.0], &[4.0], off));
+                if let Some(galley) = name_galley(painter, g.name.as_str(), s, e, col) {
+                    let (pos, angle) = name_place(g, s, e, galley.size());
+                    painter.add(egui::epaint::TextShape::new(pos, galley, col).with_angle(angle));
+                }
             }
         }
     }
@@ -361,7 +447,7 @@ impl App {
         Some((cp, [cp + uv * HANDLE_OUT, cp - uv * HANDLE_OUT]))
     }
 
-    /// Rotation mode on the Lienzo: the guide's centre point (CorelDRAW's centre of rotation) and
+    /// Rotation mode on the Lienzo: the guide's centre point (its centre of rotation) and
     /// a rotation handle on the guide on each side of it.
     pub(crate) fn paint_guide_turn(&self, painter: &egui::Painter) {
         let Some(t) = self.turn_active() else { return };
@@ -434,7 +520,7 @@ impl App {
         }
         let all = mods.alt || self.tab().is_some_and(|t| t.doc.look.guides_all);
         let grab = self.to_page(page, pos);
-        self.guide_ui.chosen = Some((page, index));
+        self.choose_guide(Some((page, index)));
         self.drag = Drag::Guide { page, index, cur: g, grab, all, moved: false };
         true
     }
@@ -451,7 +537,7 @@ impl App {
         }
         let p = self.to_page(page, pos);
         self.guide_ui.turn = Some(Turn { page, index, g, pivot: g.nearest(p) });
-        self.guide_ui.chosen = Some((page, index));
+        self.choose_guide(Some((page, index)));
         true
     }
 
@@ -553,12 +639,13 @@ impl App {
         }
     }
 
-    /// The end of a guide's drag: a guide dropped outside the Lienzo's view (on a ruler) goes
-    /// away. True when the drag was a guide's.
+    /// The end of a guide's drag: a guide dropped outside the Lienzo's view (on a ruler), or off
+    /// its Lienzo (where it wouldn't show), goes away. True when the drag was a guide's.
     pub(crate) fn guide_release(&mut self, pos: Pos2) -> bool {
         match std::mem::replace(&mut self.drag, Drag::None) {
             Drag::Guide { page, index, cur, all, moved, .. } => {
-                if !self.canvas_rect.contains(pos) {
+                let off = self.tab().is_some_and(|t| !crosses(&cur, guide_zone(t, page)));
+                if !self.canvas_rect.contains(pos) || off {
                     let tab = &mut self.docs[self.active];
                     if !moved {
                         tab.snapshot("Mover guía");
@@ -646,7 +733,7 @@ impl App {
     pub(crate) fn open_guide_editor(&mut self, chosen: Option<(usize, usize)>) {
         self.guide_ui.editor = true;
         if chosen.is_some() {
-            self.guide_ui.chosen = chosen;
+            self.choose_guide(chosen);
         }
         self.left_tab = 3;
         self.settings.left_open = true;
@@ -686,7 +773,7 @@ impl App {
             }
         });
         if last.is_some() {
-            self.guide_ui.chosen = last;
+            self.choose_guide(last);
         }
     }
 
@@ -700,7 +787,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Líneas guía").font(crate::theme::semibold(13.0)).color(pal.ink));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Pixelmator's close button: a small circle with ×.
+                // The close button: a small circle with ×.
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
                 let fill = if resp.hovered() {
                     pal.hover
@@ -769,12 +856,13 @@ impl App {
                 let d = g.dir();
                 let dv = Vec2::new(d.x as f32, d.y as f32) * 6.5;
                 ui.painter().line_segment([c - dv, c + dv], Stroke::new(1.6, if on { pal.ink } else { pal.muted }));
-                ui.painter().text(egui::pos2(r.left() + 24.0, r.top() + 10.0), Align2::LEFT_CENTER, g.kind_name(), FontId::proportional(12.5), pal.ink);
+                let title = if g.name.is_empty() { g.kind_name() } else { g.name.as_str() };
+                ui.painter().text(egui::pos2(r.left() + 24.0, r.top() + 10.0), Align2::LEFT_CENTER, title, FontId::proportional(12.5), pal.ink);
                 ui.painter().text(egui::pos2(r.left() + 24.0, r.top() + 23.0), Align2::LEFT_CENTER, pos_text(g), FontId::proportional(11.0), pal.muted);
                 ui.painter().text(egui::pos2(r.right() - 28.0, r.center().y), Align2::RIGHT_CENTER, format!("{}°", num(g.deg())), FontId::proportional(12.0), pal.muted);
                 let lr = Rect::from_center_size(egui::pos2(r.right() - 13.0, r.center().y), Vec2::splat(13.0));
                 crate::icons::paint(ui, if g.locked { "lock" } else { "lock-open" }, lr, if g.locked { pal.ink } else { pal.faint });
-                let lresp = ui.interact(lr.expand(3.0), ui.id().with(("guide-lock", i)), Sense::click()).tip(if g.locked { "Bloqueada: clic para desbloquearla" } else { "Clic para bloquearla" });
+                let lresp = ui.interact(lr.expand(3.0), ui.scope_id().with(("guide-lock", i)), Sense::click()).tip(if g.locked { "Bloqueada: clic para desbloquearla" } else { "Clic para bloquearla" });
                 if lresp.clicked() {
                     toggle_lock = Some(i);
                 } else if resp.clicked() {
@@ -792,7 +880,27 @@ impl App {
             }
         });
         let cur = chosen.and_then(|i| pg.guides.get(i).copied());
+        let mut rename: Option<GuideName> = None;
         section(ui, &pal, "Guía elegida", None, |ui| {
+            // Its name, typed here (kept while it is typed; another guide chosen, or the name
+            // changed some other way, shows its own).
+            let key = ui.scope_id().with("guide-name");
+            let field_id = key.with("field");
+            let mut buf: (Option<(usize, usize)>, String) = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+            let now_name = cur.map(|g| g.name.as_str()).unwrap_or("");
+            let typing = ui.memory(|m| m.has_focus(field_id));
+            let which = chosen.map(|i| (page, i));
+            if buf.0 != which || (!typing && buf.1.trim() != now_name) {
+                buf = (which, now_name.to_string());
+            }
+            ui.horizontal(|ui| {
+                ui.label("Nombre");
+                let field = egui::TextEdit::singleline(&mut buf.1).id(field_id).desired_width(ui.available_width()).hint_text(if cur.is_some() { "Sin nombre" } else { "—" });
+                if ui.add_enabled(cur.is_some(), field).tip("Se ve junto a la guía, en su color").changed() {
+                    rename = Some(GuideName::new(&buf.1));
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(key, buf));
             let c = cur.map(|g| g.center()).unwrap_or(Point::ZERO);
             let (mut x, mut y, mut deg) = ((c.x - z.x) / k, (c.y - z.y) / k, cur.map(|g| g.deg()).unwrap_or(0.0));
             let suffix = format!(" {}", unit.short());
@@ -836,6 +944,11 @@ impl App {
                 _ => {}
             }
         });
+        if let (Some(name), Some(g), Some(i)) = (rename, cur, chosen) {
+            if name != g.name {
+                self.live_edit("Nombre de la guía", |t| name_guide(t, page, i, g, name, all));
+            }
+        }
         let mut look = look0;
         section(ui, &pal, "Opciones", None, |ui| {
             ui.horizontal(|ui| {
@@ -850,7 +963,14 @@ impl App {
         if look != look0 {
             self.live_edit(if look.guides_all != look0.guides_all { "Guías a todos los Lienzos" } else { "Color de las guías" }, |t| t.doc.look = look);
         }
-        self.guide_ui.chosen = chosen.map(|i| (page, i));
+        // A guide chosen in the list (not one kept from before) is chosen along with the objects
+        // chosen now.
+        let was = self.guide_ui.chosen;
+        if chosen.map(|i| (page, i)) != was && chosen.is_some() {
+            self.choose_guide(chosen.map(|i| (page, i)));
+        } else {
+            self.guide_ui.chosen = chosen.map(|i| (page, i));
+        }
         if let Some(i) = toggle_lock {
             let locked = pg.guides.get(i).is_some_and(|g| g.locked);
             self.guide_cmd(page, i, if locked { GuideCmd::Unlock } else { GuideCmd::Lock });
@@ -897,7 +1017,7 @@ impl App {
                 }
             });
             if let Some(i) = idx {
-                self.guide_ui.chosen = Some((page, i));
+                self.choose_guide(Some((page, i)));
             }
         }
     }
@@ -938,14 +1058,16 @@ fn turn_glyph(painter: &egui::Painter, c: Pos2, n: Vec2, r: f32, col: Color32) {
 }
 
 impl App {
-    /// Checks shown in pictures: PRESSCRAFT_TEST=guiderot (a guide double-clicked, then turned by
+    /// Checks shown in pictures: YADESIGN_TEST=guiderot (a guide double-clicked, then turned by
     /// a handle), =guidemenu (a guide's menu), =guideeditor (the editor, an inclined guide chosen),
     /// =guideline (a guide made from a slanted line), =guidefont (Font mode's glyphs side by side
-    /// with their guides), =guideobjmenu (the Objeto menu as drawn in the window, nothing chosen)
-    /// and =guidectx (the menu of a chosen object).
+    /// with their guides), =guideobjmenu (the Objeto menu as drawn in the window, nothing chosen),
+    /// =guidectx (the menu of a chosen object), =guidenames (named guides, one of them chosen in
+    /// the editor) and =guidedeselect (the inclined guide chosen in the editor, then a click on an
+    /// empty spot of the Lienzo).
     pub(crate) fn guide_test_step(&mut self, ctx: &egui::Context) {
-        let Ok(test) = std::env::var("PRESSCRAFT_TEST") else { return };
-        if !matches!(test.as_str(), "guiderot" | "guidemenu" | "guideeditor" | "guideline" | "guidefont" | "guideobjmenu" | "guidectx") {
+        let Ok(test) = std::env::var("YADESIGN_TEST") else { return };
+        if !matches!(test.as_str(), "guiderot" | "guidemenu" | "guideeditor" | "guideline" | "guidefont" | "guideobjmenu" | "guidectx" | "guidenames" | "guidedeselect") {
             return;
         }
         use egui::{Event, Modifiers, PointerButton};
@@ -997,7 +1119,7 @@ impl App {
                     _ => {}
                 }
                 let Some((c, hs)) = self.guide_ui.turn.and_then(|t| self.turn_points(&t)) else { return };
-                let from = ctx.data(|d| d.get_temp::<Pos2>(egui::Id::new("guide-test-handle"))).unwrap_or(hs[0]);
+                let from = ctx.data(|d| d.get_temp::<Pos2>(egui::Id::unique("guide-test-handle"))).unwrap_or(hs[0]);
                 let arc = |k: f32| {
                     let a = -(25f32.to_radians()) * k;
                     let v = from - c;
@@ -1005,7 +1127,7 @@ impl App {
                 };
                 match f {
                     60 => {
-                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("guide-test-handle"), hs[0]));
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("guide-test-handle"), hs[0]));
                         self.pending_events.push(Event::PointerMoved(hs[0]));
                     }
                     62 => self.pending_events.push(button(from, PointerButton::Primary, true)),
@@ -1026,6 +1148,32 @@ impl App {
                 }
             }
             "guideeditor" if f == 20 => self.open_guide_editor(slanted.map(|i| (page, i))),
+            "guidenames" if f == 20 => {
+                // Each guide named, and one more inclined the other way; the vertical one chosen.
+                if let Some(t) = self.tab_mut() {
+                    if let Some(p) = t.pages_mut().get_mut(page) {
+                        let (w, h) = (p.w, p.h);
+                        p.guides.push(Guide::through(Point::new(w * 0.5, h * 0.62), 125.0));
+                        let names = ["Columna", "Cabecera", "Diagonal", "Pie", "Contradiagonal"];
+                        for (g, n) in p.guides.iter_mut().zip(names) {
+                            g.name = GuideName::new(n);
+                        }
+                    }
+                    t.touch();
+                }
+                self.open_guide_editor(Some((page, 0)));
+            }
+            "guidedeselect" => {
+                let Some((w, h)) = self.tab().and_then(|t| t.pages().get(page)).map(|p| (p.w, p.h)) else { return };
+                let empty = screen(self, Point::new(w * 0.18, h * 0.975));
+                match f {
+                    20 => self.open_guide_editor(slanted.map(|i| (page, i))),
+                    40 => self.pending_events.push(Event::PointerMoved(empty)),
+                    42 => self.pending_events.push(button(empty, PointerButton::Primary, true)),
+                    43 => self.pending_events.push(button(empty, PointerButton::Primary, false)),
+                    _ => {}
+                }
+            }
             "guideobjmenu" => {
                 // Nothing chosen: «Crear guías a partir de objetos» dimmed, «Editar líneas guía» last.
                 if f == 20 {
@@ -1037,7 +1185,7 @@ impl App {
                     let model = self.menu_model();
                     if let Some((_, items)) = model.iter().find(|(t, _)| t == "Objeto") {
                         let mut chosen = None;
-                        egui::Area::new(egui::Id::new("guide-test-menu")).order(egui::Order::Foreground).fixed_pos(egui::pos2(470.0, 40.0)).show(ctx, |ui| {
+                        egui::Area::new(egui::Id::unique("guide-test-menu")).order(egui::Order::Foreground).fixed_pos(egui::pos2(470.0, 40.0)).show(ctx, |ui| {
                             egui::Frame::menu(ui.style()).show(ui, |ui| {
                                 ui.set_width(290.0);
                                 crate::menus::draw_menu_items(ui, items, &mut chosen);
@@ -1136,7 +1284,7 @@ pub fn self_checks() -> Vec<(String, bool)> {
     for _ in 0..5 {
         crate::fontmode::sync_guides(&mut font, None);
     }
-    let steady = count(&font) == first && first.iter().all(|n| *n == 3);
+    let steady = count(&font) == first && first.iter().all(|n| *n == 5);
     let before = font.font.as_deref().cloned().unwrap_or_default();
     if let Some(fp) = font.font.as_deref_mut() {
         fp.x_height = 520.0;
@@ -1149,15 +1297,147 @@ pub fn self_checks() -> Vec<(String, bool)> {
     font.pages[1].guides.push(copy);
     font.pages[1].guides.push(Guide::new(false, 77.0));
     crate::fontmode::sync_guides(&mut font, None);
-    let copies_ok = font.pages[1].guides.len() == 4 && font.pages[1].guides.iter().filter(|g| g.same_line(&copy)).count() == 1;
+    let copies_ok = font.pages[1].guides.len() == 6 && font.pages[1].guides.iter().filter(|g| g.same_line(&copy)).count() == 1;
     let was = font.font.as_deref().cloned().unwrap_or_default();
     if let Some(f) = font.font.as_deref_mut() {
         f.x_height = 0.0;
     }
     crate::fontmode::sync_guides(&mut font, Some(&was));
-    let shared_ok = font.pages[0].guides.len() == 2;
+    let shared_ok = font.pages[0].guides.len() == 4;
     out.push((format!("Font: las guías de cada glifo una sola vez al ponerlas al día {steady}, al cambiar las métricas {moved_ok}, sin copias {copies_ok} y con dos métricas a la misma altura {shared_ok} ({first:?})"), steady && moved_ok && copies_ok && shared_ok));
+    out.push(font_guide_names());
+    out.push(deselect_check());
+    out.push(name_label_check());
     out
+}
+
+/// Font mode's metric guides are named, from the top, Ascendente, Altura de mayúsculas, Altura de
+/// X, Línea base and Descendente, at their heights, each once; they follow the metrics; an older
+/// document's unnamed ones get their names.
+fn font_guide_names() -> (String, bool) {
+    let named = |p: &Page| p.guides.iter().map(|g| (g.name.as_str(), g.pos)).collect::<Vec<_>>();
+    let mut font = crate::fontmode::new_font_document("Prueba", "ABx");
+    let fp = font.font.as_deref().cloned().unwrap_or_default();
+    let (asc, h) = (fp.ascender, fp.ascender - fp.descender);
+    let want = vec![("Ascendente", 0.0), ("Altura de mayúsculas", asc - fp.cap_height), ("Altura de X", asc - fp.x_height), ("Línea base", asc), ("Descendente", h)];
+    let new_ok = font.pages.iter().all(|p| named(p) == want);
+    // An older document: its three unnamed guides (baseline, x-height, cap height) and one of the
+    // person's own, at 77.
+    for p in &mut font.pages {
+        p.guides = vec![Guide::new(false, asc), Guide::new(false, asc - fp.x_height), Guide::new(false, asc - fp.cap_height), Guide::new(false, 77.0)];
+    }
+    crate::fontmode::sync_guides(&mut font, None);
+    crate::fontmode::sync_guides(&mut font, None);
+    let mut with_own = want.clone();
+    with_own.push(("", 77.0));
+    let old_ok = font.pages.iter().all(|p| named(p) == with_own);
+    // The x-height changes: its guide follows, once, with its name.
+    let before = font.font.as_deref().cloned().unwrap_or_default();
+    if let Some(f) = font.font.as_deref_mut() {
+        f.x_height = 450.0;
+    }
+    crate::fontmode::sync_guides(&mut font, Some(&before));
+    let follows = font.pages.iter().all(|p| p.guides.iter().filter(|g| g.name.as_str() == "Altura de X").map(|g| g.pos).collect::<Vec<_>>() == vec![asc - 450.0] && p.guides.len() == 6);
+    let ok = new_ok && old_ok && follows;
+    (format!("Font: las guías Ascendente, Altura de mayúsculas, Altura de X, Línea base y Descendente con su nombre y su altura {new_ok}; las de un documento anterior reciben su nombre una sola vez {old_ok}; siguen a las métricas {follows}"), ok)
+}
+
+/// A chosen guide shows in the editing colour while the guides' editor shows; a press elsewhere
+/// on the Lienzo, other objects chosen or another document in front let it go, back to its own
+/// colour.
+fn deselect_check() -> (String, bool) {
+    let mut gu = GuideUi::default();
+    gu.choose(Some((0, 1)), 0, &[]);
+    let chosen = gu.edited((0, 1), true, None) && !gu.edited((0, 0), true, None) && !gu.edited((0, 1), false, None);
+    gu.pressed(true);
+    let pressed_on_it = gu.edited((0, 1), true, None);
+    gu.pressed(false);
+    let press_elsewhere = !gu.edited((0, 1), true, None);
+    gu.choose(Some((0, 1)), 0, &[]);
+    gu.watch(0, &[]);
+    let kept = gu.edited((0, 1), true, None);
+    gu.watch(0, &[42]);
+    let other_object = !gu.edited((0, 1), true, None);
+    gu.choose(Some((0, 1)), 0, &[42]);
+    gu.turn = Some(Turn { page: 0, index: 1, g: Guide::new(true, 10.0), pivot: Point::ZERO });
+    gu.watch(1, &[42]);
+    let other_doc = !gu.edited((0, 1), true, gu.turn.map(|t| (t.page, t.index)));
+    let ok = chosen && pressed_on_it && press_elsewhere && kept && other_object && other_doc;
+    (format!("guía elegida en el color de edición {chosen}; vuelve a su color con un clic en el Lienzo {press_elsewhere} (no en ella {pressed_on_it}), al elegir otro objeto {other_object} u otro documento {other_doc}, y no sin motivo {kept}"), ok)
+}
+
+/// A named guide's name: above a horizontal guide from its left end; on a vertical one's left,
+/// read from the bottom up; above an inclined one from its left end, read along it (leaning
+/// either way). Guides show on their Lienzo only: their stretch on screen stays on it, and one off
+/// it doesn't show.
+fn name_label_check() -> (String, bool) {
+    let mut doc = crate::sample::sample_document();
+    let (w, h) = (doc.pages[0].w, doc.pages[0].h);
+    let named = |g: Guide, n: &str| Guide { name: GuideName::new(n), ..g };
+    doc.pages[0].guides = vec![
+        named(Guide { at: w / 2.0, ..Guide::new(false, h * 0.3) }, "Horizontal"),
+        named(Guide { at: h / 2.0, ..Guide::new(true, w * 0.4) }, "Vertical"),
+        named(Guide::through(Point::new(w * 0.5, h * 0.5), 30.0), "Diagonal"),
+        named(Guide::through(Point::new(w * 0.5, h * 0.6), 120.0), "Diagonal izquierda"),
+        named(Guide::new(false, -40.0), "Fuera"),
+    ];
+    let mut tab = DocTab::new(doc, None);
+    tab.zoom = 0.5;
+    tab.pan = Vec2::ZERO;
+    let view = Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 1000.0));
+    let a = crate::canvas::xf_to_screen(&tab, view, 0);
+    let zone = guide_zone(&tab, 0);
+    let page = a.transform_rect_bbox(zone);
+    let inside = |p: Pos2| p.x as f64 >= page.x0 - 0.5 && p.x as f64 <= page.x1 + 0.5 && p.y as f64 >= page.y0 - 0.5 && p.y as f64 <= page.y1 + 0.5;
+    let size = Vec2::new(60.0, 13.0);
+    let guides = tab.pages()[0].guides.clone();
+    let mut wrong = vec![];
+    for g in &guides {
+        let Some((s, e)) = guide_on_screen(a, g, zone, view) else {
+            if g.name.as_str() != "Fuera" {
+                wrong.push(format!("{} no se ve", g.name.as_str()));
+            }
+            continue;
+        };
+        if g.name.as_str() == "Fuera" || !inside(s) || !inside(e) {
+            wrong.push(format!("{} fuera del Lienzo", g.name.as_str()));
+        }
+        let (pos, angle) = name_place(g, s, e, size);
+        let c = name_corners(pos, angle, size);
+        // The guide's height on screen where `p` is across it (y at p.x), and its x where p is
+        // (x at p.y).
+        let y_at = |p: Pos2| s.y + (e.y - s.y) * (p.x - s.x) / (e.x - s.x);
+        let good = match g.kind() {
+            0 => c.iter().all(|p| p.y < s.y - 1.0) && (c[0].x - s.x.min(e.x) - 5.0).abs() < 0.5 && angle == 0.0,
+            1 => c.iter().all(|p| p.x < s.x - 1.0) && c[1].y < c[0].y && (c[3].y - s.y.max(e.y) + 5.0).abs() < 0.5,
+            _ => {
+                let left = if s.x <= e.x { s } else { e };
+                c.iter().all(|p| p.y < y_at(*p) - 1.0) && c[1].x > c[0].x && c[3].distance(left) < 8.0
+            }
+        };
+        if !good {
+            wrong.push(format!("{} mal puesto", g.name.as_str()));
+        }
+    }
+    let off = !crosses(&guides[4], zone) && crosses(&guides[0], zone);
+    // A name never goes past its guide's stretch (in a real egui, without a window): whole on a
+    // long one, cut short on a short one, left out on a sliver.
+    let fits = {
+        let ctx = egui::Context::default();
+        let mut widths = (0.0, 0.0, false);
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                let at = |len: f32| name_galley(ui.painter(), "Altura de mayúsculas", Pos2::ZERO, Pos2::new(len, 0.0), Color32::WHITE);
+                widths = (at(400.0).map_or(0.0, |g| g.size().x), at(60.0).map_or(0.0, |g| g.size().x), at(20.0).is_none());
+            });
+            // No window takes the font textures: they are let go on purpose.
+            out.textures_delta.clear();
+        }
+        let (whole, short, sliver) = widths;
+        whole > 60.0 && short > 0.0 && short <= 50.5 && sliver
+    };
+    let ok = wrong.is_empty() && off && fits;
+    (format!("guías con nombre: sobre la horizontal, a la izquierda de la vertical de abajo arriba, sobre las inclinadas desde su izquierda; las guías solo en su Lienzo {off}; el nombre no pasa de lo que se ve de su guía {fits} ({})", if wrong.is_empty() { "bien".to_string() } else { wrong.join(", ") }), ok)
 }
 
 #[cfg(test)]

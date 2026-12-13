@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- Lápiz de píxeles: the pencil drawing a stepped line of pixels. -->
+  <mask id="k"><rect width="18" height="18" fill="#fff"/><g transform="translate(2.6 -2.6) rotate(45 9 9)" stroke="#000" stroke-width="1"><path d="M5.5 5H12.5"/><path d="M5.5 12.6H12.5"/></g></mask>
+  <g mask="url(#k)" fill="currentColor" transform="translate(2.6 -2.6) rotate(45 9 9)">
+    <path d="M6.9 4.2A1.3 1.3 0 0 1 8.2 2.9H9.8A1.3 1.3 0 0 1 11.1 4.2V12.6L9.5 16.6Q9 17.5 8.5 16.6L6.9 12.6Z"/>
+  </g>
+  <g fill="currentColor"><rect x="1" y="14.5" width="2.5" height="2.5" rx="0.3"/><rect x="4" y="14.5" width="2.5" height="2.5" rx="0.3"/><rect x="4" y="11.5" width="2.5" height="2.5" rx="0.3"/></g>
+</svg>

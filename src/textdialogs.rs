@@ -1,4 +1,4 @@
-//! The text windows (InDesign's and Affinity's): a paragraph style's options (all of the
+//! The text windows: a paragraph style's options (all of the
 //! Character and Paragraph panels', with its name, the style it's based on and the next one), a
 //! character style's options (each attribute set or left as the text has it), a note's text, the
 //! notes' options, the baseline grid, a table of contents, and finding and replacing fonts.
@@ -26,7 +26,7 @@ pub enum TextDialog {
     IndexMark { entry: String, key1: String, key2: String, main: bool },
     /// Line numbers in the margin (Revisión ▸ Numeración de renglones).
     LineNumbers(Box<LineNumbering>),
-    /// Numbered headings by level (Revisión ▸ Numeración de párrafos, LibreOffice's heading
+    /// Numbered headings by level (Revisión ▸ Numeración de párrafos, outline
     /// numbering): each level's paragraph style, its numbers, what follows them, whether the
     /// levels above go first, and where it starts.
     HeadingNumbers(Vec<HeadLevel>),
@@ -385,7 +385,7 @@ impl App {
             }
             TextDialog::Toc { spec, styles, replace } => {
                 ui.set_width(470.0);
-                // LibreOffice's kinds of index; a caption index starts with its caption style.
+                // The kinds of index; a caption index starts with its caption style.
                 row(ui, "Tipo", |ui| {
                     let before = spec.kind;
                     crate::theme::combo("index-kind").width(260.0).selected_text(spec.kind.name()).show_ui(ui, |ui| {

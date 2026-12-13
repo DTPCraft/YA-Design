@@ -1,4 +1,4 @@
-//! A self-contained PDF reader for importing PDF and Adobe Illustrator (`.ai`) artwork as
+//! A self-contained PDF reader for importing PDF and PDF-based AI (`.ai`) artwork as
 //! editable vector objects.
 //!
 //! [`parse`] reads the file structure (classic cross-reference tables and cross-reference
@@ -27,7 +27,7 @@
 //! - Text runs carry no glyph outlines; vertical writing is laid out horizontally; Type 3 fonts
 //!   are reported with the font name "Type3"; text clipping modes are ignored.
 //! - A zero line width (the PDF hairline) is reported as 0.25 pt.
-//! - CMYK JPEGs are assumed to follow Adobe's inverted-CMYK convention. JPEG 2000, CCITT fax and
+//! - CMYK JPEGs are assumed to be stored inverted, as they usually are. JPEG 2000, CCITT fax and
 //!   JBIG2 images are skipped. Annotations are not drawn.
 //! - Encrypted files are refused with the error "cifrado" unless they open with an empty user
 //!   password (standard security handler, RC4 or AES).
@@ -171,7 +171,7 @@ pub struct TextItem {
     pub soft_mask: bool,
 }
 
-/// Parses a PDF (or a PDF-compatible Illustrator file) into pages of items.
+/// Parses a PDF (or a PDF-compatible AI file) into pages of items.
 ///
 /// Errors: "no es un PDF" when no PDF structure is found, "cifrado" for encrypted files that
 /// need a password, "PDF dañado: ..." when there is no usable page tree.
@@ -2634,7 +2634,7 @@ const WIN_ANSI_80: [u16; 32] = [
 
 const MAC_ROMAN_80: &str = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»…\u{a0}ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
 
-/// Glyph names to Unicode (the Adobe Glyph List's Latin part; single letters, `uniXXXX`,
+/// Glyph names to Unicode (the standard glyph list's Latin part; single letters, `uniXXXX`,
 /// `uXXXX` and ligature names are worked out).
 const GLYPH_NAMES: &str = "space 20 exclam 21 quotedbl 22 numbersign 23 dollar 24 percent 25 ampersand 26 quotesingle 27 quoteright 2019 parenleft 28 parenright 29 asterisk 2a plus 2b comma 2c hyphen 2d minus 2212 period 2e slash 2f zero 30 one 31 two 32 three 33 four 34 five 35 six 36 seven 37 eight 38 nine 39 colon 3a semicolon 3b less 3c equal 3d greater 3e question 3f at 40 bracketleft 5b backslash 5c bracketright 5d asciicircum 5e underscore 5f grave 60 quoteleft 2018 braceleft 7b bar 7c braceright 7d asciitilde 7e exclamdown a1 cent a2 sterling a3 currency a4 yen a5 brokenbar a6 section a7 dieresis a8 copyright a9 ordfeminine aa guillemotleft ab guillemetleft ab logicalnot ac softhyphen ad registered ae macron af degree b0 plusminus b1 twosuperior b2 threesuperior b3 acute b4 mu b5 paragraph b6 periodcentered b7 cedilla b8 onesuperior b9 ordmasculine ba guillemotright bb guillemetright bb onequarter bc onehalf bd threequarters be questiondown bf Agrave c0 Aacute c1 Acircumflex c2 Atilde c3 Adieresis c4 Aring c5 AE c6 Ccedilla c7 Egrave c8 Eacute c9 Ecircumflex ca Edieresis cb Igrave cc Iacute cd Icircumflex ce Idieresis cf Eth d0 Ntilde d1 Ograve d2 Oacute d3 Ocircumflex d4 Otilde d5 Odieresis d6 multiply d7 Oslash d8 Ugrave d9 Uacute da Ucircumflex db Udieresis dc Yacute dd Thorn de germandbls df agrave e0 aacute e1 acircumflex e2 atilde e3 adieresis e4 aring e5 ae e6 ccedilla e7 egrave e8 eacute e9 ecircumflex ea edieresis eb igrave ec iacute ed icircumflex ee idieresis ef eth f0 ntilde f1 ograve f2 oacute f3 ocircumflex f4 otilde f5 odieresis f6 divide f7 oslash f8 ugrave f9 uacute fa ucircumflex fb udieresis fc yacute fd thorn fe ydieresis ff Amacron 100 amacron 101 Abreve 102 abreve 103 Aogonek 104 aogonek 105 Cacute 106 cacute 107 Ccaron 10c ccaron 10d Dcaron 10e dcaron 10f Dcroat 110 dcroat 111 Emacron 112 emacron 113 Edotaccent 116 edotaccent 117 Eogonek 118 eogonek 119 Ecaron 11a ecaron 11b Gbreve 11e gbreve 11f Idotaccent 130 dotlessi 131 Lacute 139 lacute 13a Lcaron 13d lcaron 13e Lslash 141 lslash 142 Nacute 143 nacute 144 Ncaron 147 ncaron 148 Omacron 14c omacron 14d Ohungarumlaut 150 ohungarumlaut 151 OE 152 oe 153 Racute 154 racute 155 Rcaron 158 rcaron 159 Sacute 15a sacute 15b Scedilla 15e scedilla 15f Scaron 160 scaron 161 Tcaron 164 tcaron 165 Umacron 16a umacron 16b Uring 16e uring 16f Uhungarumlaut 170 uhungarumlaut 171 Ydieresis 178 Zacute 179 zacute 17a Zdotaccent 17b zdotaccent 17c Zcaron 17d zcaron 17e florin 192 circumflex 2c6 caron 2c7 breve 2d8 dotaccent 2d9 ring 2da ogonek 2db tilde 2dc hungarumlaut 2dd Omega 3a9 pi 3c0 endash 2013 emdash 2014 quotesinglbase 201a quotedblleft 201c quotedblright 201d quotedblbase 201e dagger 2020 daggerdbl 2021 bullet 2022 ellipsis 2026 perthousand 2030 guilsinglleft 2039 guilsinglright 203a fraction 2044 Euro 20ac trademark 2122 arrowleft 2190 arrowup 2191 arrowright 2192 arrowdown 2193 partialdiff 2202 Delta 2206 product 220f summation 2211 radical 221a infinity 221e integral 222b approxequal 2248 notequal 2260 lessequal 2264 greaterequal 2265 lozenge 25ca ff fb00 fi fb01 fl fb02 ffi fb03 ffl fb04 nbspace a0 nonbreakingspace a0 figuredash 2012 minute 2032 second 2033 checkmark 2713 heart 2665";
 
@@ -3208,7 +3208,7 @@ impl<'d, 'a> Run<'d, 'a> {
     }
 
     /// The layer an optional-content entry names (an OCG, a membership dictionary's first
-    /// group, or Illustrator's layer properties with their title).
+    /// group, or the layer properties some editors write, with their title).
     fn oc_layer(&mut self, o: &Obj, depth: usize) -> Option<usize> {
         if depth > 4 {
             return None;
@@ -3577,7 +3577,7 @@ impl<'d, 'a> Run<'d, 'a> {
                         }
                     }
                 }
-                // An inverted decode (Adobe's CMYK JPEGs are read already).
+                // An inverted decode (inverted CMYK JPEGs are read already).
                 if decode.len() >= 2 && decode[0] > decode[1] {
                     for px in rgba.chunks_mut(4) {
                         for c in &mut px[..3] {

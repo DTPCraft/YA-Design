@@ -1,4 +1,4 @@
-//! Function graphs for the Math mode (MATH Keys' graphing keyboard): cartesian y = f(x), polar
+//! Function graphs for the Math mode (its Gráfica keyboard): cartesian y = f(x), polar
 //! r = f(θ), parametric x(t); y(t) and 3D surfaces z = f(x, y), drawn as vector shapes and text
 //! in the graph's own box (0, 0 at its top left, y down), clipped to it.
 

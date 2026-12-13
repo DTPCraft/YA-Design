@@ -108,8 +108,8 @@ impl App {
     }
 
     /// Alignment and distribution: of the objects to the Lienzo, to each other or to the first one
-    /// chosen, the selection as one group or each object on its own (Inkscape's «tratar la
-    /// selección como un grupo»); and of the chosen nodes.
+    /// chosen, the selection as one group or each object on its own («La selección: como un
+    /// grupo»); and of the chosen nodes.
     fn align_section(&mut self, ui: &mut egui::Ui, count: usize, nodes: bool) {
         let pal = self.pal;
         let ctx = ui.ctx().clone();

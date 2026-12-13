@@ -1,7 +1,7 @@
-//! The Print window in Pixelmator Pro's look: tabs in a capsule, every option set apart in its
+//! The Print window: tabs in a capsule, every option set apart in its
 //! own card, and the preview of each sheet beside them with the system's chevrons to move
-//! between sheets. The tabs follow the prepress print windows (TraceDraw's, CorelDRAW's): General,
-//! Color, Tramas, Imposición, Marcas and Problemas. It always fits in PressCraft's window: the
+//! between sheets. The tabs follow professional prepress print windows: General,
+//! Color, Tramas, Imposición, Marcas and Problemas. It always fits in YA! Design's window: the
 //! options scroll inside.
 
 use crate::app::App;
@@ -76,7 +76,7 @@ pub(crate) fn general(ui: &mut egui::Ui, pal: &Pal, st: &mut PrintState) {
 
 /// Salida: what the sheets carry (composite colour, grey, process separations, or process and
 /// spot plates), and every ink with its plate and screen — lineature, angle and dot shape each
-/// (the separations and the halftone screens together, as InDesign's Output and Ink Manager).
+/// (the separations and the halftone screens together).
 pub(crate) fn output(ui: &mut egui::Ui, pal: &Pal, st: &mut PrintState) {
     section(ui, pal, "Salida", None, |ui| {
         let w = ui.available_width().min(300.0);
@@ -335,7 +335,7 @@ impl App {
         let preview_w = (width - left_w - 30.0).clamp(220.0, 340.0);
         let body_h = (screen.height() - 190.0).clamp(260.0, 480.0);
         let list = issues(&self.docs[tab_i], st);
-        egui::Modal::new(egui::Id::new("presscraft-print")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(18)).corner_radius(14)).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("yadesign-print")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(18)).corner_radius(14)).show(ctx, |ui| {
             ui.set_width(width);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Imprimir").font(crate::theme::semibold(16.0)).color(pal.ink));
@@ -393,9 +393,9 @@ impl App {
                             st.preview = None;
                             st.message = "No hay nada que imprimir.".into();
                         }
-                        ui.data_mut(|d| d.insert_temp(egui::Id::new("print-sheets"), sheets_n));
+                        ui.data_mut(|d| d.insert_temp(egui::Id::unique("print-sheets"), sheets_n));
                     } else {
-                        sheets_n = ui.data(|d| d.get_temp::<usize>(egui::Id::new("print-sheets"))).unwrap_or(1);
+                        sheets_n = ui.data(|d| d.get_temp::<usize>(egui::Id::unique("print-sheets"))).unwrap_or(1);
                     }
                     let (area, _) = ui.allocate_exact_size(Vec2::new(preview_w, body_h - 40.0), Sense::hover());
                     ui.painter().rect_filled(area, 10.0, pal.pasteboard);
@@ -439,7 +439,7 @@ impl App {
             st.drawn = after;
         }
         if preview_app {
-            // TraceDraw's way: the sheets large in PressCraft's own window, with every option.
+            // The sheets large in YA! Design's own window, with every option.
             st.big = true;
             st.zoom = 0.0;
             st.pan = Vec2::ZERO;
@@ -487,7 +487,7 @@ impl App {
             }
             return false;
         }
-        let tmp = std::env::temp_dir().join(format!("PressCraft-impresion-{}.pdf", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("YA-Design-impresion-{}.pdf", std::process::id()));
         if let Err(e) = std::fs::write(&tmp, &bytes) {
             self.notify(format!("No se pudo preparar la impresión: {e}"), now);
             return false;

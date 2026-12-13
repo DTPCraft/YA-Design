@@ -1,4 +1,4 @@
-//! Tabla: the mode for tables (InDesign's, Pages' and Numbers' tables, in Pixelmator's look).
+//! Tabla: the mode for tables, in YA! Design's look.
 //! Its palette creates and removes tables, inserts and deletes rows and columns, merges and
 //! splits cells and sizes rows and columns (a height or width, the best one for what they hold,
 //! or all the same). «Crear tabla» asks for the name, columns and rows (General), the header rows
@@ -55,7 +55,7 @@ pub struct TableStyle {
 
 const LINES: [bool; 3] = [true; 3];
 
-/// The ready-made looks (Numbers' variety): plain, lines only, minimal and banded; a header in
+/// The ready-made looks: plain, lines only, minimal and banded; a header in
 /// several colours; banded rows in colour; dark.
 pub const TABLE_STYLES: [TableStyle; 16] = [
     TableStyle { name: "Básica", header_fill: 0xF2F2F7, header_color: 0x1D1D1F, stripe: None, fill: 0xFFFFFF, border: 0xD1D1D6, border_w: 0.75, color: 0x1D1D1F, rules: LINES },
@@ -376,12 +376,12 @@ impl App {
             self.cell_focus = 0;
             return;
         }
-        let edit_id = egui::Id::new(("cell-typing", id, r, c));
+        let edit_id = egui::Id::unique(("cell-typing", id, r, c));
         let accent = self.pal.accent;
         let focus_frames = self.cell_focus;
         let mut stop = false;
         let mut changed = false;
-        egui::Area::new(egui::Id::new("cell-editor")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("cell-editor")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
             egui::Frame::new().fill(Color32::WHITE).stroke(Stroke::new(2.0, accent)).corner_radius(2).show(ui, |ui| {
                 let resp = ui.add_sized(
                     rect.size().max(Vec2::new(60.0, 22.0)),
@@ -671,7 +671,7 @@ impl App {
                 t
             });
             let mut t = shown.clone();
-            let stripe_key = egui::Id::new(("table-stripe-last", target));
+            let stripe_key = egui::Id::unique(("table-stripe-last", target));
             ui.add_space(2.0);
             ui.add_enabled_ui(target.is_some(), |ui| {
                 ui.horizontal(|ui| {
@@ -812,7 +812,7 @@ impl App {
                 self.cell_object_card(ui, id, r, c, &o);
             }
         }
-        // Lines along the cells, LibreOffice's way: arrangement, style, colour, width, padding.
+        // Lines along the cells: arrangement, style, colour, width, padding.
         self.cell_lines_card(ui, id, &t0, range);
         // The look: the ready-made styles, then the document's own (a right click removes one).
         fold_section(ui, &pal, "table-style", "Estilo", true, |ui| {
@@ -867,7 +867,7 @@ impl App {
                 self.edit("Agregar estilo de tabla", |t| t.doc.table_styles.push(look));
             }
             // Brought into view when asked to.
-            let reveal = egui::Id::new("section-reveal");
+            let reveal = egui::Id::unique("section-reveal");
             if ui.data(|d| d.get_temp::<String>(reveal)).is_some_and(|t| t == "Estilo") {
                 ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                 ui.data_mut(|d| d.remove::<String>(reveal));
@@ -1108,19 +1108,19 @@ impl App {
         }
     }
 
-    /// «Trazado de celda», as LibreOffice's borders: the arrangement of lines (presets, or each
+    /// «Trazado de celda», the cells' borders: the arrangement of lines (presets, or each
     /// line of the chosen cells turned on and off in the picture), the line's style, colour and
     /// width, and the padding inside the cells — for the chosen cells or the whole table.
     fn cell_lines_card(&mut self, ui: &mut egui::Ui, id: u64, t0: &TableData, range: Option<(usize, usize, usize, usize)>) {
         let pal = self.pal;
-        let scope_id = egui::Id::new(("table-lines-scope", id));
+        let scope_id = egui::Id::unique(("table-lines-scope", id));
         let mut whole: bool = ui.data(|d| d.get_temp(scope_id)).unwrap_or(range.is_none());
         if range.is_none() {
             whole = true;
         }
         let (r0, c0, r1, c1) = if whole { (0, 0, t0.rows - 1, t0.cols - 1) } else { range.unwrap_or((0, 0, t0.rows - 1, t0.cols - 1)) };
         // The line being laid: the one the person chose last, else the table's.
-        let line_id = egui::Id::new(("table-line-tool", id));
+        let line_id = egui::Id::unique(("table-line-tool", id));
         let mut line: CellLine = ui.data(|d| d.get_temp(line_id)).unwrap_or(CellLine { width: t0.border_w.max(0.25), color: t0.border, style: t0.line_style });
         let mut change: Option<Box<dyn FnOnce(&mut TableData)>> = None;
         let mut label = "Trazado de celda";
@@ -1132,7 +1132,7 @@ impl App {
                 }
             }
             ui.label(RichText::new("Disposición de líneas").size(11.0).color(pal.muted));
-            // LibreOffice's five presets.
+            // The five presets.
             let presets: [(&str, bool, bool, bool, bool); 5] = [
                 ("Sin bordes", false, false, false, false),
                 ("Solo borde exterior", true, false, false, false),
@@ -1173,7 +1173,7 @@ impl App {
                 (4, egui::pos2(b.left(), mid.y), egui::pos2(b.right(), mid.y), multi_r),
                 (5, egui::pos2(mid.x, b.top()), egui::pos2(mid.x, b.bottom()), multi_c),
             ];
-            // The cells' corners (LibreOffice's little marks).
+            // The cells' corners (little marks).
             for q in [b.left_top(), b.right_top(), b.left_bottom(), b.right_bottom()] {
                 p.circle_filled(q, 1.5, pal.muted);
             }
@@ -1266,10 +1266,10 @@ impl App {
                 }));
                 label = "Línea de celda";
             }
-            // The padding inside the cells (LibreOffice's «Relleno»), kept equal with Sincronizar.
+            // The padding inside the cells («Márgenes internos»), kept equal with Sincronizar.
             ui.add_space(4.0);
             let pads = if whole { t0.table_pads() } else { t0.cell_pads(r0, c0) };
-            let sync_id = egui::Id::new("table-pads-sync");
+            let sync_id = egui::Id::unique("table-pads-sync");
             let mut sync: bool = ui.data(|d| d.get_temp(sync_id)).unwrap_or(pads.iter().all(|v| (v - pads[0]).abs() < 1e-6));
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Márgenes internos").size(11.0).color(pal.muted));
@@ -1471,7 +1471,7 @@ impl App {
         close
     }
 
-    /// PRESSCRAFT_TEST=tablemode: Tabla's sample: a table with a merged header, a formula, a
+    /// YADESIGN_TEST=tablemode: Tabla's sample: a table with a merged header, a formula, a
     /// picture and a graphic in cells, some cells chosen.
     pub(crate) fn test_table_mode(&mut self) {
         self.set_persona(crate::app::Persona::Table);
@@ -1486,11 +1486,12 @@ impl App {
             self.table_cell = Some((id, 2, 1));
             self.table_cell_end = Some((3, 2));
         }
-        // PRESSCRAFT_TABLE: «light» or «dark», «sel» (the Selección tool), «nocell» (the table
-        // without cells chosen), «notable» (nothing chosen), «merge» (a table with merged cells,
+        // YADESIGN_TABLE: «light» or «dark», «sel» (the Selección tool), «nocell» (the table
+        // without cells chosen), «col» (column B chosen whole), «notable» (nothing chosen),
+        // «merge» (a table with merged cells,
         // its merged cell chosen), «custom» (a style of the document's own); tablepointer.rs
         // does the rest.
-        let opts = std::env::var("PRESSCRAFT_TABLE").unwrap_or_default();
+        let opts = std::env::var("YADESIGN_TABLE").unwrap_or_default();
         let has = |k: &str| opts.split(',').any(|o| o.trim() == k);
         if has("light") || has("dark") {
             self.settings.dark = Some(has("dark"));
@@ -1531,6 +1532,18 @@ impl App {
         if has("nocell") || has("notable") {
             self.table_cell = None;
             self.table_cell_end = None;
+        }
+        // «col»: a table without merged cells (the first one's header is merged, and choosing a
+        // column there chooses it all) chosen, the whole of its column B chosen (its tab lit).
+        if has("col") {
+            let ids: Vec<u64> = self.tab().map(|t| t.doc.pages.iter().flat_map(|pg| pg.layers.iter()).flat_map(|l| l.children.iter()).map(|n| n.id).collect()).unwrap_or_default();
+            if let Some((id, rows)) = ids.into_iter().find_map(|id| self.table_of(id).filter(|x| x.0.merges.is_empty()).map(|x| (id, x.0.rows))) {
+                if let Some(tab) = self.tab_mut() {
+                    tab.sel = vec![id];
+                }
+                self.table_cell = Some((id, 0, 1));
+                self.table_cell_end = Some((rows.saturating_sub(1), 1));
+            }
         }
         if has("notable") {
             if let Some(tab) = self.tab_mut() {
@@ -1611,7 +1624,7 @@ impl App {
     }
 }
 
-/// A tile of the palette: an icon over a short name (Pixelmator's action tiles).
+/// A tile of the palette: an icon over a short name.
 fn action_tile(ui: &mut egui::Ui, pal: &crate::theme::Pal, icon: &str, label: &str, w: f32) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::new(w.max(60.0), 46.0), egui::Sense::click());
     let enabled = ui.is_enabled();
@@ -1647,7 +1660,7 @@ fn small_well(ui: &mut egui::Ui, pal: &crate::theme::Pal, c: &mut Rgba, tip: &st
     changed
 }
 
-/// A hairline between groups of options inside a section (Pixelmator's).
+/// A hairline between groups of options inside a section.
 fn hairline(ui: &mut egui::Ui, pal: &crate::theme::Pal) {
     ui.add_space(3.0);
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
@@ -1668,7 +1681,7 @@ fn hint_bubble(ui: &mut egui::Ui, pal: &crate::theme::Pal, text: &str) {
     ui.add_space(4.0);
 }
 
-/// A small picture of one of LibreOffice's line arrangements: a 2 × 2 grid with its outline
+/// A small picture of one of the line arrangements: a 2 × 2 grid with its outline
 /// and inner lines drawn or dotted.
 fn paint_arrangement(p: &egui::Painter, r: egui::Rect, pal: &crate::theme::Pal, outer: bool, ih: bool, iv: bool, keep: bool) {
     let on = Stroke::new(1.6, pal.ink);

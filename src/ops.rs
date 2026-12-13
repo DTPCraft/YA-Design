@@ -99,6 +99,82 @@ pub fn shape_outline(g: &Geom) -> kurbo::BezPath {
     out
 }
 
+/// What «Crear contornos» makes of an object (its new parts with id 0), or None when it has
+/// nothing to turn into outlines: a text its letters' outlines, a figure a path; with a contour
+/// (Silueta) a group of the paths of its steps round its own (outside ones behind it); a blend
+/// (Mezcla, or anything inside one: `in_blend`) a group of the paths of its objects and steps.
+fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
+    let own: Node = match &n.kind {
+        Kind::Text(t) => {
+            let bez = text_outline(tab, n)?;
+            let color = tab.doc.story(t.story).and_then(|s| s.paras.iter().find(|p| p.len() > 0).or(s.paras.first())).map(|p| p.fmt_at(0).color).unwrap_or(Rgba::BLACK);
+            Node::new(0, "Contornos de texto", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(&bez)), fill: Paint::Solid(color), stroke: StrokeStyle::default(), xf: Xf::default(), frame: false }))
+        }
+        Kind::Shape(s) if !matches!(s.geom, Geom::Table(_)) => {
+            if matches!(s.geom, Geom::Path(_)) && n.vfx.contour.is_none() {
+                return None;
+            }
+            let mut m = n.clone();
+            if let Kind::Shape(ms) = &mut m.kind {
+                if !matches!(ms.geom, Geom::Path(_)) {
+                    ms.geom = Geom::Path(VPath::from_bez(&shape_outline(&s.geom)));
+                }
+            }
+            m.vfx.contour = None;
+            m
+        }
+        Kind::Group if n.blend_spec.is_some() || in_blend => {
+            // The blend's objects and steps, as paths, in a group of their own.
+            let mut g = n.clone();
+            g.blend_spec = None;
+            if g.name == "Mezcla" {
+                g.name = "Grupo".into();
+            }
+            g.children = n.children.iter().map(|c| outlined(tab, c, true).unwrap_or_else(|| c.clone())).collect();
+            return Some(g);
+        }
+        _ => return None,
+    };
+    let Some(c) = n.vfx.contour.as_ref() else { return Some(own) };
+    // The contour's steps (fitted to few curves), coloured as drawn, round the object's own path.
+    let (local, a, f0, s0, w) = match &n.kind {
+        Kind::Text(t) => {
+            let fl = tab.layouts.get(&t.story).and_then(|l| l.frame(n.id))?;
+            let (letters, colour) = crate::contour::text_outline(fl);
+            (letters, t.xf.a(), colour, None, 0.0)
+        }
+        Kind::Shape(s) => {
+            let raw = s.geom.to_bez();
+            let local = if n.vfx.warps() { n.vfx.warp_path(&raw, s.local_bounds()) } else { raw };
+            (local, s.xf.a(), s.fill.main_color(), s.stroke.visible().then(|| s.stroke.paint.main_color()).flatten(), s.stroke.width)
+        }
+        _ => return Some(own),
+    };
+    let steps = crate::contour::fitted_steps(&local, c);
+    let cols = crate::contour::colours_between(f0, s0, c, steps.len());
+    let k = a.determinant().abs().sqrt();
+    let step = |i: usize| -> Node {
+        let mut p = steps[i].clone();
+        p.apply_affine(a);
+        let (f, o) = cols[i];
+        let stroke = match o {
+            Some(o) => StrokeStyle { join: Join::Round, ..StrokeStyle::solid(o, (w * k).max(0.1)) },
+            None => StrokeStyle::default(),
+        };
+        Node::new(0, &format!("Paso {}", i + 1), Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(&p)), fill: f.map(Paint::Solid).unwrap_or(Paint::None), stroke, xf: Xf::default(), frame: false }))
+    };
+    let mut g = Node::new(0, &n.name, Kind::Group);
+    g.expanded = false;
+    if c.dir == 0 {
+        g.children.extend((0..steps.len()).rev().map(step));
+        g.children.push(own);
+    } else {
+        g.children.push(own);
+        g.children.extend((0..steps.len()).map(step));
+    }
+    Some(g)
+}
+
 /// Glyph outlines of a text frame as one path in page space.
 pub(crate) fn text_outline(tab: &DocTab, n: &Node) -> Option<kurbo::BezPath> {
     let Kind::Text(t) = &n.kind else { return None };
@@ -163,7 +239,7 @@ impl App {
         }
     }
 
-    /// Saves as PressCraft's PDF (viewable anywhere, editable here). Documents opened from an
+    /// Saves as YA! Design's PDF (viewable anywhere, editable here). Documents opened from an
     /// older .presscraft file are saved as a new PDF.
     pub fn save(&mut self, as_new: bool, now: f64) {
         let Some(tab) = self.tab() else { return };
@@ -240,7 +316,7 @@ impl App {
                     let page = self.tab().map(|t| t.page).unwrap_or(0);
                     self.add_picture(page, pm, None, "Imagen pegada");
                 }
-                // Text from another app (a glyph from FontCraft, a paragraph from a browser):
+                // Text from another app (a glyph from YA! Font, a paragraph from a browser):
                 // a new text object with it, in its fonts, as design apps do.
                 None => {
                     if !self.paste_text_object() {
@@ -578,13 +654,14 @@ impl App {
     pub fn boolean(&mut self, op: crate::booleans::BoolOp, now: f64) {
         let Some(tab) = self.tab() else { return };
         let order = sel_in_order(tab);
-        let shapes: Vec<(u64, NodePath, Vec<Vec<[f64; 2]>>)> = order.iter().filter_map(|(id, p)| tab.doc.node(p).and_then(crate::booleans::node_contours).map(|c| (*id, p.clone(), c))).collect();
+        let shapes: Vec<(u64, NodePath, kurbo::BezPath)> = order.iter().filter_map(|(id, p)| tab.doc.node(p).and_then(crate::booleans::node_outline).map(|c| (*id, p.clone(), c))).collect();
         if shapes.len() < 2 {
             self.notify("Selecciona al menos dos formas.", now);
             return;
         }
-        let items: Vec<Vec<Vec<[f64; 2]>>> = shapes.iter().map(|s| s.2.clone()).collect();
-        let paths = crate::booleans::run(op, &items);
+        // Fitted back to few cubic curves (corners and straight edges kept).
+        let items: Vec<kurbo::BezPath> = shapes.iter().map(|s| s.2.clone()).collect();
+        let paths = crate::booleans::run_fit(op, &items);
         let style = tab.doc.node(&shapes[0].1).cloned();
         let ids: Vec<u64> = shapes.iter().map(|s| s.0).collect();
         let first = shapes[0].1.clone();
@@ -815,42 +892,47 @@ impl App {
 
     /// «Crear contornos»: the selection as outlines to edit node by node — text as its letters'
     /// outlines (filled in its colour), shapes (rectangles, stars, every figure, connectors) as
-    /// curves. Everything chosen stays chosen; what is neither stays as it is.
+    /// curves; an object with a contour (Silueta) a group of its own path and its steps' paths,
+    /// and a blend (Mezcla) a group of the paths of its objects and its steps. Everything chosen
+    /// stays chosen; what is neither stays as it is.
     pub fn create_outlines(&mut self) {
         let Some(tab) = self.tab() else { return };
-        let texts: Vec<(u64, kurbo::BezPath, Rgba)> = tab
-            .selected()
-            .iter()
-            .filter_map(|n| {
-                let Kind::Text(t) = &n.kind else { return None };
-                let color = tab.doc.story(t.story).and_then(|s| s.paras.iter().find(|p| p.len() > 0).or(s.paras.first())).map(|p| p.fmt_at(0).color).unwrap_or(Rgba::BLACK);
-                text_outline(tab, n).map(|b| (n.id, b, color))
-            })
-            .collect();
-        let shapes: Vec<u64> = tab.selected().iter().filter(|n| matches!(&n.kind, Kind::Shape(s) if !matches!(s.geom, Geom::Path(_) | Geom::Table(_)))).map(|n| n.id).collect();
-        if texts.is_empty() && shapes.is_empty() {
+        let chosen = tab.sel.clone();
+        let repl: Vec<(u64, Node)> = chosen.iter().filter_map(|id| tab.doc.get(*id).and_then(|n| outlined(tab, n, false)).map(|m| (*id, m))).collect();
+        if repl.is_empty() {
             return;
         }
-        let chosen = tab.sel.clone();
         self.edit("Crear contornos", |t| {
             let mut sel = vec![];
             for id in chosen {
-                if let Some((_, bez, color)) = texts.iter().find(|x| x.0 == id) {
-                    let Some(p) = t.doc.find(id) else { continue };
-                    let nid = t.doc.new_id();
-                    let node = Node::new(nid, "Contornos de texto", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(bez)), fill: Paint::Solid(*color), stroke: StrokeStyle::default(), xf: Xf::default(), frame: false }));
-                    if let Some((list, i)) = t.doc.siblings_mut(&p) {
-                        list[i] = node;
-                    }
-                    sel.push(nid);
+                let Some((_, m)) = repl.iter().find(|r| r.0 == id) else {
+                    sel.push(id);
                     continue;
+                };
+                // New parts get ids of their own; what was there keeps its own.
+                let mut m = m.clone();
+                m.walk_mut(&mut |x| {
+                    if x.id == 0 {
+                        x.id = t.doc.new_id();
+                    }
+                });
+                let Some(p) = t.doc.find(id) else { continue };
+                if let Some((list, i)) = t.doc.siblings_mut(&p) {
+                    list[i] = m.clone();
                 }
-                if shapes.contains(&id) {
-                    if let Some(Node { kind: Kind::Shape(s), .. }) = t.doc.get_mut(id) {
-                        s.geom = Geom::Path(VPath::from_bez(&shape_outline(&s.geom)));
+                // An end of a live blend stays its end.
+                if m.id != id && p.idx.len() >= 2 {
+                    let parent = NodePath { master: p.master, page: p.page, idx: p.idx[..p.idx.len() - 1].to_vec() };
+                    if let Some(Some(s)) = t.doc.node_mut(&parent).map(|g| g.blend_spec.as_deref_mut()) {
+                        if s.from == id {
+                            s.from = m.id;
+                        }
+                        if s.to == id {
+                            s.to = m.id;
+                        }
                     }
                 }
-                sel.push(id);
+                sel.push(m.id);
             }
             tidy_stories(&mut t.doc);
             t.text = None;

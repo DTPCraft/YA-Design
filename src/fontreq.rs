@@ -1,7 +1,7 @@
-//! Fonts a document uses that aren't on this computer, asked of the system the way apps compatible
-//! with RightFont do: on macOS CoreText passes the request (`CTFontManagerRequestFonts`) to the font
-//! manager listening for them (FontCraft registers a font-request source, as RightFont does), which
-//! shows its Missing Fonts window and turns them on; PressCraft's font watcher (text.rs
+//! Fonts a document uses that aren't on this computer, asked of the system the way apps that work
+//! with font managers do: on macOS CoreText passes the request (`CTFontManagerRequestFonts`) to the font
+//! manager listening for them (YA! Font registers a font-request source, as font managers do), which
+//! shows its Missing Fonts window and turns them on; YA! Design's font watcher (text.rs
 //! `watch_fonts`) then sees them and the text is set in them at once.
 
 use crate::model::*;
@@ -56,7 +56,7 @@ pub fn missing(doc: &Document, fonts: &crate::text::FontDb) -> Vec<String> {
     doc_families(doc).into_iter().filter(|f| !fonts.has_family(f)).collect()
 }
 
-/// Asks the system for these families (a font manager such as FontCraft answers).
+/// Asks the system for these families (a font manager such as YA! Font answers).
 pub fn request(families: &[String]) {
     #[cfg(target_os = "macos")]
     mac::request(families);

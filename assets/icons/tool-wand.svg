@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- Varita mágica: a wand and its sparkles. -->
+  <mask id="k"><rect width="18" height="18" fill="#fff"/><path d="M8.4 7.4 10.6 9.6" stroke="#000" stroke-width="1"/></mask>
+  <path mask="url(#k)" d="M2.6 15.4 10.6 7.4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M13.4 1.2Q13.9 4.1 16.8 4.6Q13.9 5.1 13.4 8Q12.9 5.1 10 4.6Q12.9 4.1 13.4 1.2Z" fill="currentColor"/>
+  <path d="M15.6 9.6Q15.85 11.15 17.4 11.4Q15.85 11.65 15.6 13.2Q15.35 11.65 13.8 11.4Q15.35 11.15 15.6 9.6Z" fill="currentColor"/>
+  <path d="M6.6 0.8Q6.85 2.35 8.4 2.6Q6.85 2.85 6.6 4.4Q6.35 2.85 4.8 2.6Q6.35 2.35 6.6 0.8Z" fill="currentColor"/>
+</svg>

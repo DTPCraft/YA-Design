@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+  <!-- Línea: a straight line between its two end points; it starts at the bottom left one. -->
+  <path d="M4.2 13.8 13.8 4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="3.6" cy="14.4" r="2.3"/>
+  <circle cx="14.4" cy="3.6" r="2.3"/>
+</svg>

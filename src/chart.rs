@@ -1,5 +1,5 @@
-//! Chart: charts drawn from a table of numbers, as Numbers, Keynote, Excel, LibreOffice Calc and
-//! OnlyOffice make them: columns and bars (side by side, stacked or stacked to 100 %), lines
+//! Chart: charts drawn from a table of numbers, as spreadsheets and presentation apps make
+//! them: columns and bars (side by side, stacked or stacked to 100 %), lines
 //! (straight, smooth or in steps) and areas, pie and donut, scatter and bubbles, radar, mixed
 //! charts with a second value axis, waterfall, funnel, histogram with its Pareto line, box and
 //! whisker, stock candles and treemaps. Each has a title, a legend, axes (limits, steps,
@@ -596,7 +596,7 @@ pub struct Chart {
     pub group_gap: f64,
     /// Rounded ends of the bars.
     pub bar_radius: f64,
-    /// One colour per category with a single series (Excel's «Variar colores por punto»).
+    /// One colour per category with a single series («Un color por categoría»).
     pub vary: bool,
     pub line: LineKind,
     pub line_w: f64,
@@ -1000,7 +1000,7 @@ impl Chart {
             self.series.remove(at);
         }
     }
-    /// Rows become series and series rows (Numbers' «Trazar filas como series»).
+    /// Rows become series and series rows («Intercambiar filas y columnas»).
     pub fn transpose(&mut self) {
         let n = self.rows();
         let names: Vec<String> = self.series.iter().map(|s| s.name.clone()).collect();
@@ -1543,7 +1543,7 @@ fn grow(r: &mut Option<(f64, f64)>, v: f64) {
     });
 }
 
-/// Value at a share `t` (0..1) of sorted values, between neighbours (Excel's inclusive method).
+/// Value at a share `t` (0..1) of sorted values, between neighbours (the inclusive method).
 fn quantile(v: &[f64], t: f64) -> f64 {
     if v.is_empty() {
         return 0.0;
@@ -1574,7 +1574,7 @@ impl Fit {
             _ => f64::NAN,
         }
     }
-    /// Its equation as Numbers writes it («y = 1,2x + 3»).
+    /// Its equation, written out («y = 1,2x + 3»).
     pub fn equation(&self, point: bool) -> String {
         let f = |v: f64| plain(v, if v.abs() >= 100.0 { 1 } else if v.abs() >= 1.0 { 2 } else { 4 }, false, point);
         let signed = |v: f64| if v < 0.0 { format!(" − {}", f(-v)) } else { format!(" + {}", f(v)) };

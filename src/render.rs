@@ -729,6 +729,10 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
                 None => ctx.layouts.get(&tdata.story).and_then(|l| l.frame(n.id)),
             };
             if let Some(fl) = fl {
+                // A contour (Silueta) round the letters: its outside steps behind them.
+                if let Some(c) = &n.vfx.contour {
+                    crate::contour::draw_text(target, fl, c, fx, clip, true);
+                }
                 draw_glyphs(target, fl, fx, clip);
                 // A picture placed in the text: seen through its letters.
                 if !n.children.is_empty() {
@@ -752,11 +756,15 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
                     let lb = if letters.elements().is_empty() { rect } else { kurbo::Shape::bounding_box(&letters) };
                     draw_appearance(target, &n.appearance, &letters, lb, fx, clip);
                 }
+                // The contour's inside steps, over the letters.
+                if let Some(c) = &n.vfx.contour {
+                    crate::contour::draw_text(target, fl, c, fx, clip, false);
+                }
             }
             if tdata.stroke.visible() {
                 crate::strokes::draw(target, &frame_path, &tdata.stroke, rect, fx, clip, frame_closed);
             }
-            // Lines between the columns (InDesign's column rules).
+            // Lines between the columns (column rules).
             if let Some((w, c)) = tdata.opts.col_rule.filter(|_| tdata.columns > 1) {
                 let cols = crate::compose::frame_columns(tdata);
                 let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
@@ -888,7 +896,7 @@ fn draw_appearance_mixed(target: &mut Pixmap, n: &Node, local: &kurbo::BezPath, 
     }
 }
 
-/// An object's other fills and strokes (Affinity's Appearance), in order, over its own.
+/// An object's other fills and strokes (its appearance), in order, over its own.
 fn draw_appearance(target: &mut Pixmap, list: &[crate::model::Appearance], local: &kurbo::BezPath, bbox: Rect, a: Affine, clip: Option<&Mask>) {
     if list.is_empty() {
         return;

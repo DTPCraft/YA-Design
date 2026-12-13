@@ -1,6 +1,6 @@
-//! Corel Presentation Exchange (CMX), every page in one file.
+//! CMX presentation exchange files, every page in one file.
 //!
-//! A RIFF file (`RIFF … CMX1`) laid out as CorelDRAW writes it: the `cont` header (format,
+//! A RIFF file (`RIFF … CMX1`) laid out as the format's reference files are: the `cont` header (format,
 //! precision, units, offsets of the index, info and preview), the preview (`DISP`), one `page`
 //! chunk a page holding drawing instructions (BeginPage, BeginLayer, BeginGroup, PolyCurve,
 //! DrawImage, End…), each page's reference list (`rlst`), the description tables the instructions
@@ -9,7 +9,7 @@
 //! (`LIST indx`: layers `ixlr`, master layer table `ixtl`, embedded files `ixef`, pages `ixpg`,
 //! the master index `ixmr`) and `LIST INFO`.
 //!
-//! 32-bit precision (CMX 2.0, CorelDRAW 6 and later): coordinates in 1/254000 inch and tagged
+//! 32-bit precision (CMX 2.0): coordinates in 1/254000 inch and tagged
 //! records; 16-bit (CMX 1.0): thousandths of an inch (pages up to 65 inches) and plain records.
 //! y goes up from the page centre; instructions are in drawing order (bottom first).
 //!
@@ -129,7 +129,7 @@ impl Fmt {
         }
     }
 }
-/// The halftone screen angle CorelDRAW gives outlines: 45° in millionths.
+/// The halftone screen angle the format's files give outlines: 45° in millionths.
 const SCREEN_ANGLE: [u8; 4] = [0x40, 0xa5, 0xae, 0x02];
 
 /// An instruction: its size (32-bit after -1 when long), code and body, padded to an even size.

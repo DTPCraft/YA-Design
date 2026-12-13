@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+  <!-- Zoom: a magnifying glass with a plus. -->
+  <path fill-rule="evenodd" d="M7.6 1.4A6.2 6.2 0 1 1 7.6 13.8A6.2 6.2 0 1 1 7.6 1.4ZM7.6 3.6A4 4 0 1 0 7.6 11.6A4 4 0 1 0 7.6 3.6Z"/>
+  <path d="M12.1 12.1 15.9 15.9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+  <path d="M7.6 5.4V9.8M5.4 7.6H9.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

@@ -3,19 +3,19 @@
 //! caps, joins, dashes, arrowheads), text as the outlines of its letters, pictures as images with
 //! their transparency, groups with their opacity and blend mode, content clipped to its frame,
 //! diagrams, charts, tables and packages as the paths and letters they're drawn with, and each
-//! layer as a PDF layer (an optional content group) that Illustrator, Affinity, Inkscape and
-//! Acrobat show as such. What PDF can't draw by itself goes in as a picture of that object (or of
+//! layer as a PDF layer (an optional content group) that vector editors and PDF viewers show
+//! as such. What PDF can't draw by itself goes in as a picture of that object (or of
 //! that fill) alone, at high resolution, never left out: layer effects (the shadows, glows and
 //! outlines under an object go in as a picture under its own vectors), layer masks, fading
 //! transparency, adjustment layers, and the fills that are pictures (conical, square and shaped
 //! gradients, meshes, patterns, textures, dots, procedural fills).
 //!
-//! PressCraft's own files carry the whole editable document as an attachment, written first in
+//! YA! Design's own files carry the whole editable document as an attachment, written first in
 //! the file with the same entries the picture PDF had (`fileio::pdf_document_bytes` reads it
 //! back), and the document's colour profile as their output intent.
 //!
 //! The content of every page (and of every group drawn on its own) starts by turning PDF's
-//! bottom-up space into PressCraft's top-down one, so coordinates are the page's own; groups and
+//! bottom-up space into YA! Design's top-down one, so coordinates are the page's own; groups and
 //! masks are drawn with a matrix that undoes that turn, so each starts in the page's default
 //! space and its gradients line up wherever it is drawn.
 
@@ -802,7 +802,7 @@ impl<'a> Em<'a> {
         format!("{} {} {} {}", num(b.x0), num(self.h - b.y1), num(b.x1), num(self.h - b.y0))
     }
 
-    /// What `inner` paints as a transparency group of its own (isolated, as PressCraft draws a
+    /// What `inner` paints as a transparency group of its own (isolated, as YA! Design draws a
     /// layer on its own before laying it on what's under it); None when it paints nothing.
     fn form(&mut self, inner: Ops) -> Option<(String, Rect)> {
         let b = inner.bounds?.inflate(1.0, 1.0);
@@ -1807,11 +1807,27 @@ impl<'a> Em<'a> {
             None => tab.layouts.get(&t.story).and_then(|l| l.frame(n.id)),
         };
         if let Some(fl) = fl {
+            // A contour round the letters: outside steps behind them, inside ones over them.
+            let contour = n.vfx.contour.as_ref().map(|c| (c.dir == 0, crate::contour::text_page_steps(fl, c, fx)));
+            if let Some((true, steps)) = &contour {
+                for (p, f, _) in steps {
+                    if let Some(f) = f {
+                        self.solid(out, p, *f, Rule::EvenOdd);
+                    }
+                }
+            }
             self.letters(out, fl, fx);
             if !n.appearance.is_empty() {
                 let letters = crate::render::glyph_outline(fl);
                 let lb = bbox_of(&letters).unwrap_or(rect);
                 self.appearance(out, &n.appearance, &letters, lb, fx);
+            }
+            if let Some((false, steps)) = &contour {
+                for (p, f, _) in steps {
+                    if let Some(f) = f {
+                        self.solid(out, p, *f, Rule::EvenOdd);
+                    }
+                }
             }
         }
         if t.stroke.visible() {
@@ -2029,7 +2045,7 @@ impl<'a> Em<'a> {
     /// A PDF layer (optional content group) in this page's resources; returns its name there
     /// and its object.
     fn ocg(&mut self, name: &str) -> (String, usize) {
-        let id = self.w.add(format!("<< /Type /OCG /Name {} /Usage << /CreatorInfo << /Creator (PressCraft) /Subtype /Artwork >> >> >>", text_string(name)));
+        let id = self.w.add(format!("<< /Type /OCG /Name {} /Usage << /CreatorInfo << /Creator (YA! Design) /Subtype /Artwork >> >> >>", text_string(name)));
         let n = format!("oc{}", self.res.props.len() + 1);
         self.res.props.push((n.clone(), id));
         (n, id)
@@ -2160,7 +2176,7 @@ fn write_page(w: &mut Writer, tab: &DocTab, fonts: &FontDb, i: usize, parent: us
 }
 
 /// A vector PDF 1.7 of `pages` (indices into the document's pages), optionally carrying
-/// PressCraft's editable document as an embedded file (`data`) and the printing condition it's
+/// YA! Design's editable document as an embedded file (`data`) and the printing condition it's
 /// made for (a colour profile's name, bytes and channels: the output intent).
 pub(crate) fn vector_pdf(tab: &DocTab, fonts: &FontDb, pages: &[usize], data: Option<&[u8]>, intent: Option<(&str, &[u8], u8)>) -> Vec<u8> {
     vector_pdf_as(tab, fonts, pages, data, intent, PdfKind::Standard)
@@ -2192,11 +2208,11 @@ pub(crate) fn vector_pdf_as(tab: &DocTab, fonts: &FontDb, pages: &[usize], data:
         }
         (_, d) => d,
     };
-    // The editable document goes first, so PressCraft finds it at once (fileio.rs reads it
+    // The editable document goes first, so YA! Design finds it at once (fileio.rs reads it
     // back): an attachment any PDF reader lists, marked with `PDF_DATA_KEY`.
     let attached = data.map(|d| {
         let (spec, file) = (w.reserve(), w.reserve());
-        w.set(spec, format!("<< /Type /Filespec /F (Documento PressCraft.presscraft) /UF (Documento PressCraft.presscraft) /Desc (Documento editable de PressCraft) /AFRelationship /Source /EF << /F {file} 0 R >> >>"));
+        w.set(spec, format!("<< /Type /Filespec /F (Documento YA! Design.presscraft) /UF (Documento YA! Design.presscraft) /Desc (Documento editable de YA! Design) /AFRelationship /Source /EF << /F {file} 0 R >> >>"));
         let mut body = format!("<< /Type /EmbeddedFile /Subtype /application#2Fx-presscraft {} /Params << /Size {} >> /Length {} >>\nstream\n", crate::export::PDF_DATA_KEY, d.len(), d.len()).into_bytes();
         body.extend_from_slice(d);
         body.extend_from_slice(b"\nendstream");
@@ -2224,7 +2240,7 @@ pub(crate) fn vector_pdf_as(tab: &DocTab, fonts: &FontDb, pages: &[usize], data:
         PdfKind::A3b => " /Trapped /False",
         PdfKind::Standard => "",
     };
-    w.set(info, format!("<< /Producer (PressCraft) /Creator (PressCraft) /Title {} /CreationDate ({date}) /ModDate ({date}){marks} >>", text_string(&doc.title)));
+    w.set(info, format!("<< /Producer (YA! Design) /Creator (YA! Design) /Title {} /CreationDate ({date}) /ModDate ({date}){marks} >>", text_string(&doc.title)));
     let mut extra = String::new();
     // The layers: listed top first (as the Layers panel shows them), page by page when there
     // are several; hidden ones are in the file, off.
@@ -2234,14 +2250,14 @@ pub(crate) fn vector_pdf_as(tab: &DocTab, fonts: &FontDb, pages: &[usize], data:
         let order = if layers.len() == 1 { top_first(&layers[0].1) } else { layers.iter().filter(|(_, v)| !v.is_empty()).map(|(label, v)| format!("[{} {}]", text_string(label), top_first(v))).collect::<Vec<_>>().join(" ") };
         let _ = write!(
             extra,
-            " /OCProperties << /OCGs [{}] /D << /Name (PressCraft) /Order [{order}] /ON [{}] /OFF [{}] >> >>",
+            " /OCProperties << /OCGs [{}] /D << /Name (YA! Design) /Order [{order}] /ON [{}] /OFF [{}] >> >>",
             refs(all.iter().map(|x| x.0)),
             refs(all.iter().filter(|x| x.1).map(|x| x.0)),
             refs(all.iter().filter(|x| !x.1).map(|x| x.0))
         );
     }
     if let Some((spec, file)) = attached {
-        let _ = write!(extra, " /Names << /EmbeddedFiles << /Names [(Documento PressCraft.presscraft) {spec} 0 R] >> >> /AF [{spec} 0 R] /PressCraft << /Version 1 /Document {file} 0 R >>");
+        let _ = write!(extra, " /Names << /EmbeddedFiles << /Names [(Documento YA! Design.presscraft) {spec} 0 R] >> >> /AF [{spec} 0 R] /PressCraft << /Version 1 /Document {file} 0 R >>");
     }
     if let Some((name, profile, n)) = intent {
         let id = text_string(name);
@@ -2305,7 +2321,7 @@ fn xmp(title: &str, kind: PdfKind, date: &str) -> String {
         PdfKind::Standard => "",
     };
     format!(
-        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\" xmlns:pdfxid=\"http://www.npes.org/pdfx/ns/id/\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n<dc:format>application/pdf</dc:format>\n<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>\n<xmp:CreateDate>{date}</xmp:CreateDate>\n<xmp:ModifyDate>{date}</xmp:ModifyDate>\n<xmp:MetadataDate>{date}</xmp:MetadataDate>\n<xmp:CreatorTool>PressCraft</xmp:CreatorTool>\n<pdf:Producer>PressCraft</pdf:Producer>\n<pdf:Trapped>False</pdf:Trapped>\n<xmpMM:DocumentID>uuid:{id}</xmpMM:DocumentID>\n<xmpMM:InstanceID>uuid:{id}</xmpMM:InstanceID>\n<xmpMM:VersionID>1</xmpMM:VersionID>\n<xmpMM:RenditionClass>default</xmpMM:RenditionClass>\n{conformance}\n</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>",
+        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\" xmlns:pdfxid=\"http://www.npes.org/pdfx/ns/id/\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n<dc:format>application/pdf</dc:format>\n<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>\n<xmp:CreateDate>{date}</xmp:CreateDate>\n<xmp:ModifyDate>{date}</xmp:ModifyDate>\n<xmp:MetadataDate>{date}</xmp:MetadataDate>\n<xmp:CreatorTool>YA! Design</xmp:CreatorTool>\n<pdf:Producer>YA! Design</pdf:Producer>\n<pdf:Trapped>False</pdf:Trapped>\n<xmpMM:DocumentID>uuid:{id}</xmpMM:DocumentID>\n<xmpMM:InstanceID>uuid:{id}</xmpMM:InstanceID>\n<xmpMM:VersionID>1</xmpMM:VersionID>\n<xmpMM:RenditionClass>default</xmpMM:RenditionClass>\n{conformance}\n</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>",
         esc(title)
     )
 }
@@ -2471,12 +2487,12 @@ mod tests {
         assert!(content.contains("1 0.667 0 rg"), "the hidden layer's content is in the file");
         // The editable document is carried exactly, and the app's own reader opens it again.
         assert_eq!(crate::fileio::pdf_document_bytes(&pdf).as_deref(), Some(&data[..]));
-        let back = crate::fileio::load_pdf_document(&path).expect("PressCraft opens it again");
+        let back = crate::fileio::load_pdf_document(&path).expect("YA! Design opens it again");
         let again = crate::fileio::document_from_bytes(&data).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&again).unwrap());
         assert_eq!(back.pages[0].layers.len(), 2);
         assert!(crate::fileio::open_any(&path).is_ok());
-        // Without the document it isn't a PressCraft file.
+        // Without the document it isn't a YA! Design file.
         let plain = vector_pdf(&tab, &fonts, &[0], None, None);
         assert!(crate::fileio::pdf_document_bytes(&plain).is_none());
     }

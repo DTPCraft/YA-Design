@@ -1,4 +1,4 @@
-//! Files: PressCraft documents — a PDF any viewer opens that carries the editable document (a zip
+//! Files: YA! Design documents — a PDF any viewer opens that carries the editable document (a zip
 //! holding document.json) as an attachment; older .presscraft files are that zip alone — opening
 //! and placing pictures (PNG, JPEG) and SVG drawings, file pickers, and pictures on the clipboard.
 //! Exports (and writing the PDF) are in `export.rs`.
@@ -83,7 +83,7 @@ pub fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     Ok(doc)
 }
 
-/// What older documents hold that PressCraft no longer has: connector lines (from the connector
+/// What older documents hold that YA! Design no longer has: connector lines (from the connector
 /// tool, now gone) become ordinary lines along the same route.
 pub fn upgrade_legacy(v: &mut serde_json::Value) {
     use serde_json::Value;
@@ -124,7 +124,7 @@ pub fn upgrade_legacy(v: &mut serde_json::Value) {
     }
 }
 
-/// An older PressCraft document (.presscraft, the zip alone).
+/// An older YA! Design document (.presscraft, the zip alone).
 pub fn load_document(path: &Path) -> Result<Document, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     document_from_bytes(&bytes)
@@ -137,8 +137,8 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     hay[from..].windows(needle.len()).position(|w| w == needle).map(|i| i + from)
 }
 
-/// The editable document a PressCraft PDF carries: the attachment marked with
-/// `PDF_DATA_KEY`, or, if another program rewrote the file, the PressCraft zip found inside it.
+/// The editable document a YA! Design PDF carries: the attachment marked with
+/// `PDF_DATA_KEY`, or, if another program rewrote the file, the YA! Design zip found inside it.
 pub fn pdf_document_bytes(pdf: &[u8]) -> Option<Vec<u8>> {
     if let Some(m) = find(pdf, crate::export::PDF_DATA_KEY.as_bytes(), 0) {
         let start = pdf[..m].windows(2).rposition(|w| w == b"<<").unwrap_or(m);
@@ -171,7 +171,7 @@ pub fn pdf_document_bytes(pdf: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
-/// A PDF: one saved by PressCraft opens again as it was; any other (and Illustrator's files)
+/// A PDF: one saved by YA! Design opens again as it was; any other (and PDF-based AI files)
 /// opens with its objects editable (foreign.rs).
 pub fn load_pdf_document(path: &Path) -> Result<Document, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -269,7 +269,7 @@ pub fn open_any_with(path: &Path, fonts: Option<&crate::text::FontDb>) -> Result
     match ext.as_str() {
         "pdf" => load_pdf_document(path),
         "presscraft" => load_document(path),
-        // Other programs' drawings: Illustrator, VectorCraft, TraceDraw (and CorelDRAW's note).
+        // Other programs' drawings: AI, VECTORCRAFT, TDRAW (and a note for CDR, CDT, CMX).
         "ai" | "vectorcraft" | "tdraw" | "cdr" | "cdt" | "cmx" => {
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             crate::foreign::open_foreign(path, &bytes, &stem)
@@ -290,7 +290,7 @@ fn is_svg_font(bytes: &[u8]) -> bool {
 }
 
 /// A document from an SVG drawing (its bytes): its shapes, its texts as editable text and its
-/// layers (Inkscape's, Illustrator's) as layers.
+/// layers (as vector editors mark them) as layers.
 pub fn svg_document(data: &[u8], stem: &str, fonts: Option<&crate::text::FontDb>) -> Result<Document, String> {
     {
         {
@@ -318,7 +318,7 @@ pub fn svg_document(data: &[u8], stem: &str, fonts: Option<&crate::text::FontDb>
             // Its texts as editable text (their ids kept: their stories point at them).
             let texts: Vec<(Option<String>, Node)> = s.texts.iter().map(|t| (t.layer.clone(), crate::svgtext::text_node(&mut doc, t))).collect();
             let mut next = doc.next_id + 1;
-            // Its layers (Inkscape's, Illustrator's) as layers; the rest in the first one.
+            // Its layers (as vector editors mark them) as layers; the rest in the first one.
             let mut base = doc.pages[0].layers.first().cloned().unwrap_or_else(|| Node::new(0, "Capa 1", Kind::Group));
             base.children.clear();
             let mut named: Vec<(String, Node)> = vec![];
@@ -561,7 +561,7 @@ pub fn read_svg_data(data: &[u8]) -> Result<SvgImport, String> {
 pub type FileAnswer = std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<PathBuf>>>>>;
 
 /// «Abrir»: documents and pictures. On macOS the window is a sheet that leaves the app running:
-/// a window held modal inside a frame let the system hand PressCraft an event while it was busy
+/// a window held modal inside a frame let the system hand YA! Design an event while it was busy
 /// drawing (dragging in the window, say), and the app closed.
 pub fn ask_open() -> FileAnswer {
     #[cfg(target_os = "macos")]
@@ -569,11 +569,11 @@ pub fn ask_open() -> FileAnswer {
         let d = rfd::AsyncFileDialog::new()
             .set_title("Abrir")
             .add_filter("Documentos e imágenes", &with_pictures(&["pdf", "presscraft", "ai", "vectorcraft", "tdraw", "cdr", "png", "jpg", "jpeg", "svg", "gif", "bmp", "tif", "tiff", "webp", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md", "svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg", "ttf", "otf", "ttc", "otc", "woff", "woff2", "eot", "pfa", "pfb", "ufoz"]))
-            .add_filter("Documentos de PressCraft (PDF)", &["pdf", "presscraft"])
-            .add_filter("Textos (Word, LibreOffice, RTF, TXT)", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"])
+            .add_filter("Documentos de YA! Design (PDF)", &["pdf", "presscraft"])
+            .add_filter("Textos (DOCX, ODT, RTF, TXT)", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"])
             .add_filter("Imágenes", crate::imgformats::READ_EXTS)
             .add_filter("SVG", &["svg"])
-            .add_filter("Illustrator, VectorCraft, TraceDraw, CorelDRAW", &["ai", "vectorcraft", "tdraw", "cdr"])
+            .add_filter("Dibujos vectoriales (AI, VECTORCRAFT, TDRAW, CDR)", &["ai", "vectorcraft", "tdraw", "cdr"])
             .add_filter("Otros programas de dibujo (EMF, WMF, DXF, EPS, ODG, SVGZ)", &["svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg"])
             .add_filter("Fuentes (TTF, OTF, WOFF, WOFF2, EOT, SVG, Type 1, UFO)", &["ttf", "otf", "ttc", "otc", "woff", "woff2", "eot", "svg", "pfa", "pfb", "ufoz"]);
         Box::pin(async move { d.pick_files().await.map(|v| v.into_iter().map(|h| h.path().to_path_buf()).collect()) })
@@ -602,17 +602,17 @@ pub fn ask_data() -> FileAnswer {
     }
 }
 
-/// «Importar estilos de texto»: a word processor's file or a PressCraft document.
+/// «Importar estilos de texto»: a word processor's file or a YA! Design document.
 pub fn ask_text_styles() -> FileAnswer {
     #[cfg(target_os = "macos")]
     {
-        let d = rfd::AsyncFileDialog::new().set_title("Importar estilos de texto").add_filter("Textos y documentos de PressCraft", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "pdf", "presscraft"]);
+        let d = rfd::AsyncFileDialog::new().set_title("Importar estilos de texto").add_filter("Textos y documentos de YA! Design", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "pdf", "presscraft"]);
         Box::pin(async move { d.pick_file().await.map(|h| vec![h.path().to_path_buf()]) })
     }
     #[cfg(not(target_os = "macos"))]
     {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let r = rfd::FileDialog::new().set_title("Importar estilos de texto").add_filter("Textos y documentos de PressCraft", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "pdf", "presscraft"]).pick_file().map(|p| vec![p]);
+        let r = rfd::FileDialog::new().set_title("Importar estilos de texto").add_filter("Textos y documentos de YA! Design", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "pdf", "presscraft"]).pick_file().map(|p| vec![p]);
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let r: Option<Vec<PathBuf>> = None;
         Box::pin(std::future::ready(r))
@@ -639,11 +639,11 @@ pub fn pick_open() -> Option<Vec<PathBuf>> {
     rfd::FileDialog::new()
         .set_title("Abrir")
         .add_filter("Documentos e imágenes", &with_pictures(&["pdf", "presscraft", "ai", "vectorcraft", "tdraw", "cdr", "png", "jpg", "jpeg", "svg", "gif", "bmp", "tif", "tiff", "webp", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md", "svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg", "ttf", "otf", "ttc", "otc", "woff", "woff2", "eot", "pfa", "pfb", "ufoz"]))
-        .add_filter("Documentos de PressCraft (PDF)", &["pdf", "presscraft"])
-        .add_filter("Textos (Word, LibreOffice, RTF, TXT)", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"])
+        .add_filter("Documentos de YA! Design (PDF)", &["pdf", "presscraft"])
+        .add_filter("Textos (DOCX, ODT, RTF, TXT)", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"])
         .add_filter("Imágenes", crate::imgformats::READ_EXTS)
         .add_filter("SVG", &["svg"])
-        .add_filter("Illustrator, VectorCraft, TraceDraw, CorelDRAW", &["ai", "vectorcraft", "tdraw", "cdr"])
+        .add_filter("Dibujos vectoriales (AI, VECTORCRAFT, TDRAW, CDR)", &["ai", "vectorcraft", "tdraw", "cdr"])
             .add_filter("Otros programas de dibujo (EMF, WMF, DXF, EPS, ODG, SVGZ)", &["svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg"])
             .add_filter("Fuentes (TTF, OTF, WOFF, WOFF2, EOT, SVG, Type 1, UFO)", &["ttf", "otf", "ttc", "otc", "woff", "woff2", "eot", "svg", "pfa", "pfb", "ufoz"])
         .pick_files()
@@ -660,10 +660,10 @@ pub fn pick_place() -> Option<PathBuf> {
     rfd::FileDialog::new().set_title("Colocar").add_filter("Imágenes, SVG y textos", &with_pictures(&["png", "jpg", "jpeg", "svg", "gif", "bmp", "tif", "tiff", "webp", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"])).pick_file()
 }
 
-/// Where to save a document (PressCraft's PDF).
+/// Where to save a document (YA! Design's PDF).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn pick_save_document(name: &str) -> Option<PathBuf> {
-    let mut p = rfd::FileDialog::new().set_title("Guardar").set_file_name(format!("{name}.pdf")).add_filter("PDF de PressCraft (editable)", &["pdf"]).save_file()?;
+    let mut p = rfd::FileDialog::new().set_title("Guardar").set_file_name(format!("{name}.pdf")).add_filter("PDF de YA! Design (editable)", &["pdf"]).save_file()?;
     if !p.extension().map(|e| e.eq_ignore_ascii_case("pdf")).unwrap_or(false) {
         p.set_extension("pdf");
     }
@@ -673,7 +673,7 @@ pub fn pick_save_document(name: &str) -> Option<PathBuf> {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn pick_save(name: &str, ext: &str) -> Option<PathBuf> {
     let label = match ext {
-        "presscraft" => "Documento de PressCraft",
+        "presscraft" => "Documento de YA! Design",
         "pdf" => "PDF",
         "png" => "PNG",
         "jpg" => "JPEG",

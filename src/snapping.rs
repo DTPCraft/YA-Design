@@ -1,5 +1,5 @@
-//! Snapping, with every kind of target Inkscape offers, chosen in the magnet's list (Pixelmator's
-//! look): the boxes of objects (edges, corners, edge midpoints, centres), their paths (anywhere on
+//! Snapping, with every kind of target professional vector editors offer, chosen in the magnet's
+//! list: the boxes of objects (edges, corners, edge midpoints, centres), their paths (anywhere on
 //! them, where they cross, corner and smooth nodes, midpoints of straight stretches, the centre of
 //! each shape), other points (the centre of turn, text baselines and anchors), the Lienzo
 //! (borders, margins, guides, the grid's crossings and lines), alignment with other points (also
@@ -55,7 +55,8 @@ pub struct SnapOpts {
     pub show: bool,
     /// How near it has to come to snap, in screen points.
     pub radius: f32,
-    /// The magnet's list shows every kind (Avanzado) or the four groups (Sencillo).
+    /// The magnet's list shows the blocks with every kind (Avanzado) or the blocks alone
+    /// (Sencillo).
     pub advanced: bool,
 }
 
@@ -146,13 +147,10 @@ impl SnapOpts {
         item("Puntos enteros (píxeles)", "Lo que no se ajusta a nada cae en puntos enteros, o en los píxeles de un documento de píxeles", 7),
         item("Mostrar el ajuste", "Señala el punto o la línea donde se ajusta y qué es", 7),
     ];
-    /// The simple list: four groups of options, each turned on or off at once.
-    pub const SIMPLE: [(&'static str, &'static str, &'static [usize]); 4] = [
-        ("Cajas de los objetos", "Los bordes, esquinas, puntos medios y centros de la caja de cada objeto", &[0, 1, 2, 3]),
-        ("Nodos y trazados", "Los trazados, sus cruces, sus nodos, sus puntos medios y otros puntos de los objetos", &[4, 5, 6, 7, 8, 9, 10, 11, 22, 23]),
-        ("Lienzo, márgenes, guías y cuadrícula", "Los bordes y el centro del Lienzo, sus márgenes y columnas, las guías y la cuadrícula", &[12, 13, 14, 15, 16]),
-        ("Alineación y distribución", "En línea con otros objetos, a distancias iguales, y líneas perpendiculares o tangentes", &[17, 18, 19, 20, 21]),
-    ];
+    /// The blocks: the groups (but the last, empty one), each with a checkbox that turns all its
+    /// kinds on or off at once; the simple list shows them alone, the advanced one with their
+    /// kinds.
+    pub const BLOCKS: usize = 8;
     fn slot(&mut self, i: usize) -> &mut bool {
         match i {
             0 => &mut self.bounds,
@@ -194,33 +192,67 @@ impl SnapOpts {
         let v = self.slot(i);
         *v = !*v;
     }
-    /// A group of the simple list is on when any of its options is.
-    pub fn group_on(&self, g: usize) -> bool {
-        Self::SIMPLE[g].2.iter().any(|i| self.get(*i))
-    }
-    pub fn set_group(&mut self, g: usize, on: bool) {
-        for i in Self::SIMPLE[g].2 {
-            self.set(*i, on);
-        }
-        // Turned on as a group, the rarely wanted ones stay as they were chosen in the advanced
-        // list: only the usual ones come on.
-        if on && g == 0 {
-            self.mids = false;
-        }
-        if on && g == 1 {
-            self.line_mids = false;
-            self.obj_mids = false;
-            self.rot_centers = false;
-            self.baselines = false;
-            self.masks = false;
-            self.clips = false;
-        }
-        if on && g == 3 {
-            self.align_self = false;
-            self.perp = false;
-            self.tangent = false;
+    /// Block `g`: all its kinds snap (`Some(true)`), none (`Some(false)`) or some (`None`).
+    pub fn block(&self, g: usize) -> Option<bool> {
+        let kinds: Vec<bool> = (0..Self::ITEMS.len()).filter(|i| Self::ITEMS[*i].group == g).map(|i| self.get(i)).collect();
+        match kinds.iter().filter(|on| **on).count() {
+            0 => Some(false),
+            n if n == kinds.len() => Some(true),
+            _ => None,
         }
     }
+    /// Turns every kind of block `g` on or off.
+    pub fn set_block(&mut self, g: usize, on: bool) {
+        for i in (0..Self::ITEMS.len()).filter(|i| Self::ITEMS[*i].group == g) {
+            self.set(i, on);
+        }
+    }
+    /// A block's pop-up help: its kinds, in a sentence.
+    pub fn block_help(g: usize) -> String {
+        let names: Vec<String> = Self::ITEMS
+            .iter()
+            .filter(|it| it.group == g)
+            .enumerate()
+            .map(|(k, it)| {
+                let mut c = it.name.chars();
+                match c.next() {
+                    Some(f) if k > 0 => f.to_lowercase().chain(c).collect(),
+                    _ => it.name.to_string(),
+                }
+            })
+            .collect();
+        match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} y {last}", rest.join(", ")),
+            _ => names.concat(),
+        }
+    }
+}
+
+/// The checks of --selftest: the magnet's blocks are the eight groups, in order, each kind in one
+/// of them; a block's checkbox turns all its kinds on or off at once (no other block's), and shows
+/// partly on while only some of them are.
+pub fn self_checks() -> Vec<(String, bool)> {
+    let names = ["Cajas", "Nodos y trazados", "Otros puntos", "Lienzo", "Alineación y distribución", "Líneas", "Máscaras y recortes", "Precisión"];
+    let n = SnapOpts::ITEMS.len();
+    let blocks = SnapOpts::GROUPS[..SnapOpts::BLOCKS] == names[..] && SnapOpts::ITEMS.iter().all(|it| it.group < SnapOpts::BLOCKS) && (0..SnapOpts::BLOCKS).all(|g| SnapOpts::ITEMS.iter().any(|it| it.group == g));
+    let mut switches = true;
+    for g in 0..SnapOpts::BLOCKS {
+        for start in [SnapOpts::default(), SnapOpts::none()] {
+            for on in [true, false] {
+                let mut o = start;
+                o.set_block(g, on);
+                let own = (0..n).filter(|i| SnapOpts::ITEMS[*i].group == g).all(|i| o.get(i) == on);
+                let others = (0..n).filter(|i| SnapOpts::ITEMS[*i].group != g).all(|i| o.get(i) == start.get(i));
+                switches &= own && others && o.block(g) == Some(on) && o.radius == start.radius && o.advanced == start.advanced;
+            }
+        }
+    }
+    // The usual start: Cajas partly on (not the edges' midpoints), Lienzo all on, Otros puntos off.
+    let d = SnapOpts::default();
+    let mixed = d.block(0).is_none() && d.block(3) == Some(true) && d.block(2) == Some(false);
+    let help = SnapOpts::block_help(3) == "Bordes del Lienzo, márgenes, guías, cuadrícula y líneas de la cuadrícula";
+    let ok = blocks && switches && mixed && help;
+    vec![(format!("ajuste por bloques: los ocho bloques con todas las clases {blocks}; cada casilla enciende y apaga todas las suyas y solo las suyas {switches}; a medias cuando solo algunas lo están {mixed}; su ayuda las nombra {help}"), ok)]
 }
 
 /// What a snap landed on (shown beside the point).

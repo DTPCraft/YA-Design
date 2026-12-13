@@ -176,7 +176,7 @@ pub fn export(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) -> Re
             }
             Ok(pages.len())
         }
-        // AI has been a PDF with the drawing since Illustrator 9: the same vector PDF, named .ai,
+        // AI has been a PDF with the drawing since its version 9: the same vector PDF, named .ai,
         // every Lienzo in it.
         ExportKind::Ai => {
             let data = if st.keep_editing { Some(crate::fileio::document_bytes(&tab.doc)?) } else { None };
@@ -209,9 +209,9 @@ pub fn export(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) -> Re
     }
 }
 
-/// Saves a document in PressCraft's own format: a vector PDF any viewer and design app opens with
+/// Saves a document in YA! Design's own format: a vector PDF any viewer and design app opens with
 /// its objects editable (pdfwrite.rs), carrying the whole editable document as an attachment
-/// PressCraft reads back.
+/// YA! Design reads back.
 pub fn save_native(tab: &DocTab, fonts: &FontDb, path: &Path) -> Result<(), String> {
     let data = crate::fileio::document_bytes(&tab.doc)?;
     let pages: Vec<usize> = (0..tab.doc.pages.len()).collect();
@@ -231,7 +231,7 @@ pub fn save_native(tab: &DocTab, fonts: &FontDb, path: &Path) -> Result<(), Stri
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-/// The key that marks the editable document inside a PressCraft PDF.
+/// The key that marks the editable document inside a YA! Design PDF.
 pub const PDF_DATA_KEY: &str = "/PressCraftDocument true";
 
 /// The colour profile a document's PDFs carry as their output intent (its name, bytes and number
@@ -264,7 +264,7 @@ fn pdf_text(s: &str) -> String {
 }
 
 /// A PDF whose pages are JPEG pictures (width and height in points, pixel size, JPEG data),
-/// optionally carrying PressCraft's editable document as an embedded file and the printing
+/// optionally carrying YA! Design's editable document as an embedded file and the printing
 /// condition it's made for (a CMYK profile's name and bytes: the PDF's output intent).
 pub(crate) fn pdf(title: &str, pages: &[(f64, f64, u32, u32, Vec<u8>)], data: Option<&[u8]>, intent: Option<(&str, &[u8], u8)>) -> Vec<u8> {
     let mut out: Vec<u8> = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
@@ -281,7 +281,7 @@ pub(crate) fn pdf(title: &str, pages: &[(f64, f64, u32, u32, Vec<u8>)], data: Op
     };
     let mut extra = String::new();
     if data.is_some() {
-        extra.push_str(&format!(" /Names << /EmbeddedFiles << /Names [(Documento PressCraft.presscraft) {spec} 0 R] >> >> /AF [{spec} 0 R] /PressCraft << /Version 1 /Document {file} 0 R >>"));
+        extra.push_str(&format!(" /Names << /EmbeddedFiles << /Names [(Documento YA! Design.presscraft) {spec} 0 R] >> >> /AF [{spec} 0 R] /PressCraft << /Version 1 /Document {file} 0 R >>"));
     }
     if let Some((name, _, _)) = intent {
         let id = pdf_text(name);
@@ -292,7 +292,7 @@ pub(crate) fn pdf(title: &str, pages: &[(f64, f64, u32, u32, Vec<u8>)], data: Op
     let kids: Vec<String> = (0..n).map(|k| format!("{} 0 R", page_obj(k))).collect();
     obj(&mut out, &mut offsets, format!("2 0 obj\n<< /Type /Pages /Kids [{}] /Count {} >>\nendobj\n", kids.join(" "), n).as_bytes());
     let safe: String = title.chars().map(|c| if c == '(' || c == ')' || c == '\\' || !c.is_ascii() { ' ' } else { c }).collect();
-    obj(&mut out, &mut offsets, format!("3 0 obj\n<< /Producer (PressCraft) /Creator (PressCraft) /Title ({safe}) >>\nendobj\n").as_bytes());
+    obj(&mut out, &mut offsets, format!("3 0 obj\n<< /Producer (YA! Design) /Creator (YA! Design) /Title ({safe}) >>\nendobj\n").as_bytes());
     for (k, (w, h, pw, ph, data)) in pages.iter().enumerate() {
         let (po, co, io) = (page_obj(k), page_obj(k) + 1, page_obj(k) + 2);
         obj(&mut out, &mut offsets, format!("{po} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.3} {h:.3}] /Resources << /XObject << /Im0 {io} 0 R >> >> /Contents {co} 0 R >>\nendobj\n").as_bytes());
@@ -304,7 +304,7 @@ pub(crate) fn pdf(title: &str, pages: &[(f64, f64, u32, u32, Vec<u8>)], data: Op
         obj(&mut out, &mut offsets, &img);
     }
     if let Some(d) = data {
-        obj(&mut out, &mut offsets, format!("{spec} 0 obj\n<< /Type /Filespec /F (Documento PressCraft.presscraft) /UF (Documento PressCraft.presscraft) /Desc (Documento editable de PressCraft) /AFRelationship /Source /EF << /F {file} 0 R >> >>\nendobj\n").as_bytes());
+        obj(&mut out, &mut offsets, format!("{spec} 0 obj\n<< /Type /Filespec /F (Documento YA! Design.presscraft) /UF (Documento YA! Design.presscraft) /Desc (Documento editable de YA! Design) /AFRelationship /Source /EF << /F {file} 0 R >> >>\nendobj\n").as_bytes());
         let mut body = format!("{file} 0 obj\n<< /Type /EmbeddedFile /Subtype /application#2Fx-presscraft {PDF_DATA_KEY} /Params << /Size {} >> /Length {} >>\nstream\n", d.len(), d.len()).into_bytes();
         body.extend_from_slice(d);
         body.extend_from_slice(b"\nendstream\nendobj\n");
@@ -515,6 +515,20 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
         Kind::Text(t) => {
             let Some(fl) = tab.layouts.get(&t.story).and_then(|l| l.frame(n.id)) else { return };
             out.push_str(&format!("<g id=\"{}\"{style}>", xml(&n.name)));
+            // A contour round the letters: outside steps behind them, inside ones over them.
+            let contour = n.vfx.contour.as_ref().map(|c| (c.dir == 0, crate::contour::text_page_steps(fl, c, t.xf.a())));
+            let contour_svg = |steps: &Vec<(kurbo::BezPath, Option<Rgba>, Option<Rgba>)>| -> String {
+                steps
+                    .iter()
+                    .filter_map(|(p, f, _)| {
+                        let (h, a) = svg_color((*f)?);
+                        Some(format!("<path d=\"{}\" fill=\"{h}\" fill-opacity=\"{a:.3}\" fill-rule=\"evenodd\"/>", bez_d(p)))
+                    })
+                    .collect()
+            };
+            if let Some((true, steps)) = &contour {
+                out.push_str(&contour_svg(steps));
+            }
             for g in &fl.glyphs {
                 let Some(p) = g.font.glyph_path(g.gid) else { continue };
                 let mut b = kurbo::BezPath::new();
@@ -537,6 +551,9 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
                 let letters = crate::render::glyph_outline(fl);
                 let lb = if letters.elements().is_empty() { kurbo::Rect::new(0.0, 0.0, t.w, t.h) } else { kurbo::Shape::bounding_box(&letters) };
                 svg_appearance(n, &bez_d(&letters), lb, t.xf.a(), out, defs, next);
+            }
+            if let Some((false, steps)) = &contour {
+                out.push_str(&contour_svg(steps));
             }
             out.push_str("</g>");
         }
@@ -749,7 +766,7 @@ pub fn package(tab: &DocTab, fonts: &FontDb, dir: &Path) -> Result<PathBuf, Stri
     st.kind = ExportKind::Pdf;
     st.keep_editing = false;
     export(tab, fonts, &st, &folder.join(format!("{name} — impresión.pdf")))?;
-    let mut report = format!("Paquete de «{name}» preparado por PressCraft\n\nLienzos: {}\n\nImágenes:\n", tab.doc.pages.len());
+    let mut report = format!("Paquete de «{name}» preparado por YA! Design\n\nLienzos: {}\n\nImágenes:\n", tab.doc.pages.len());
     let mut k = 0;
     tab.doc.all_nodes(&mut |n| {
         if let Kind::Pixel(p) = &n.kind {

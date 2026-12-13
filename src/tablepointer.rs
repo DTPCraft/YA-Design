@@ -1,5 +1,5 @@
-//! Board's pointers on a chosen table, Numbers' way: light grey tabs over its columns (A, B, C…)
-//! and beside its rows (1, 2, 3…), tinted where cells are chosen — a click chooses the column or
+//! Board's pointers on a chosen table: a light, thin bar of tabs over its columns (A, B, C…) and
+//! beside its rows (1, 2, 3…), tinted where cells are chosen — a click chooses the column or
 //! row, ⇧ or a drag over them more, and the line between two tabs dragged widens a column or
 //! heightens a row; over a tab, its arrow opens a menu that inserts, deletes, sorts and fits. The
 //! round handle at the top-left corner chooses the whole table (dragged, it moves it), «=» under
@@ -34,19 +34,22 @@ pub(crate) enum TableSpot {
     RowMenu(usize),
 }
 
-/// Sizes on screen (points): the column tabs' height; the corner handle's radius; the «=» and
-/// «||» handles' radius and how far out their middle is; a tab's arrow, its radius and how far
-/// in from the tab's end its middle is.
-const TAB_H: f64 = 18.0;
-const KNOB_R: f32 = 5.0;
+/// Sizes on screen (points): the column tabs' height; the round of the tabs' outer corners and
+/// how far in from the tabs' edges their separators stop; the corner handle's radius; the «=» and
+/// «||» handles' reach (their disc is a point smaller) and how far out their middle is; a tab's
+/// arrow, its radius and how far in from the tab's end its middle is.
+const TAB_H: f64 = 15.0;
+const ROUND: f64 = 4.0;
+const TICK_IN: f64 = 4.0;
+const KNOB_R: f32 = 4.0;
 const GROW_R: f64 = 7.5;
 const GROW_OUT: f64 = 11.0;
-const ARROW_R: f64 = 6.0;
-const ARROW_IN: f64 = 9.0;
+const ARROW_R: f64 = 5.0;
+const ARROW_IN: f64 = 7.5;
 
 /// The row tabs' width on screen: room for the last row's number and the arrow.
 fn row_tab_w(rows: usize) -> f64 {
-    (20.0 + 6.0 * rows.max(1).to_string().len() as f64).max(30.0)
+    (16.0 + 5.5 * rows.max(1).to_string().len() as f64).max(24.0)
 }
 
 /// A tab's menu, open: its table, columns or rows, the one whose arrow was clicked, the first and
@@ -471,10 +474,13 @@ impl App {
         })
     }
 
-    /// The chosen table's tabs (those of the chosen cells tinted with the accent, whole columns
-    /// and rows in it), the arrow of the tab under the pointer, the corner's round handle, «=»
-    /// and «||», and the line under the pointer or being dragged.
+    /// The chosen table's tabs: a light bar over its columns and beside its rows, rounded at its
+    /// outer corners, small grey letters and numbers between short separators. Those of the
+    /// chosen cells are tinted with the accent and lettered in it (bolder when whole columns or
+    /// rows are chosen); the one under the pointer goes a shade darker and shows its arrow. Then
+    /// the corner's round handle, «=» and «||», and the line under the pointer or being dragged.
     pub(crate) fn paint_table_tabs(&self, painter: &egui::Painter, view: egui::Rect) {
+        use std::f64::consts::PI;
         let Some((id, xf, page, k)) = self.chosen_table() else { return };
         let Some((full, _, _)) = self.table_of(id) else { return };
         let t = full.shown();
@@ -492,15 +498,33 @@ impl App {
         };
         let px = |v: f64| v / k;
         let (th, rw) = (px(TAB_H), px(row_tab_w(t.rows)));
-        let quad = |a: Point, b: Point| -> Vec<Pos2> {
-            if upright {
-                let r = egui::Rect::from_two_pos(to(a), to(b)).round_to_pixels(ppp);
-                vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()]
-            } else {
-                vec![to(a), to(Point::new(b.x, a.y)), to(b), to(Point::new(a.x, b.y))]
+        // Screen points per table unit across and down; a table x (y) moved to the nearest edge
+        // between two pixels, when upright.
+        let (kx, ky) = if upright { (co[0], co[3]) } else { (k, k) };
+        let snap_x = |x: f64| if upright { ((co[0] * x + co[4]).round_to_pixels(ppp) - co[4]) / co[0] } else { x };
+        let snap_y = |y: f64| if upright { ((co[3] * y + co[5]).round_to_pixels(ppp) - co[5]) / co[3] } else { y };
+        // A rounded corner: a quarter circle about c, of r on screen, from the angle a0 on (y down).
+        let arc = |pts: &mut Vec<Pos2>, c: Point, r: f64, a0: f64| {
+            for i in 0..=6 {
+                let a = a0 + i as f64 * PI / 12.0;
+                pts.push(to(Point::new(c.x + r / kx * a.cos(), c.y + r / ky * a.sin())));
             }
         };
-        // A hairline from a to b (on a pixel's middle when upright).
+        // The area from a to b, on pixels, its corners (top-left, top-right, bottom-right,
+        // bottom-left) rounded by r on screen.
+        let area = |a: Point, b: Point, r: [f64; 4]| -> Vec<Pos2> {
+            let (a, b) = (Point::new(snap_x(a.x), snap_y(a.y)), Point::new(snap_x(b.x), snap_y(b.y)));
+            let mut pts = Vec::with_capacity(28);
+            for (i, (p, dx, dy, a0)) in [(a, 1.0, 1.0, PI), (Point::new(b.x, a.y), -1.0, 1.0, 1.5 * PI), (b, -1.0, -1.0, 0.0), (Point::new(a.x, b.y), 1.0, -1.0, 0.5 * PI)].into_iter().enumerate() {
+                if r[i] > 0.0 {
+                    arc(&mut pts, Point::new(p.x + dx * r[i] / kx, p.y + dy * r[i] / ky), r[i], a0);
+                } else {
+                    pts.push(to(p));
+                }
+            }
+            pts
+        };
+        // A hairline — one pixel of the screen — from a to b (on a pixel's middle when upright).
         let hair = |a: Point, b: Point, c: Color32| {
             let (mut p, mut q) = (to(a), to(b));
             if upright {
@@ -512,10 +536,10 @@ impl App {
                     q.y = p.y;
                 }
             }
-            painter.line_segment([p, q], Stroke::new(1.0, c));
+            painter.line_segment([p, q], Stroke::new(1.0 / ppp, c));
         };
-        let label = |at: Point, s: &str, c: Color32| {
-            let font = egui::FontId::proportional(10.0);
+        let label = |at: Point, s: &str, c: Color32, bold: bool| {
+            let font = if bold { crate::theme::semibold(9.0) } else { egui::FontId::proportional(9.0) };
             let g = painter.layout_no_wrap(s.to_string(), font, c);
             let center = to(at);
             let pos = center - g.size() / 2.0;
@@ -525,104 +549,153 @@ impl App {
                 painter.add(egui::epaint::TextShape::new(pos, g, c).with_angle_and_anchor(angle, egui::Align2::CENTER_CENTER));
             }
         };
-        // Numbers' light grey in both looks (they sit on the page), the chosen ones in the accent.
-        let (base, edge, ink) = if pal.dark {
-            (Color32::from_rgb(0xD6, 0xD6, 0xDB), Color32::from_rgb(0xB0, 0xB0, 0xB6), Color32::from_rgb(0x5C, 0x5C, 0x61))
+        // Light greys in both looks (they sit on the page), a touch deeper in the dark one: the
+        // tabs, their outer edge, the separators, the letters, the handles' rings; the chosen tabs
+        // quietly tinted with the accent and lettered in it.
+        let rgb = Color32::from_rgb;
+        let (base, edge, tick, ink, ring, ring_soft) = if pal.dark {
+            (rgb(0xE4, 0xE4, 0xE9), rgb(0xC8, 0xC8, 0xCE), rgb(0xBC, 0xBC, 0xC2), rgb(0x6A, 0x6A, 0x70), rgb(0x94, 0x94, 0x9A), rgb(0xBE, 0xBE, 0xC4))
         } else {
-            (Color32::from_rgb(0xE8, 0xE8, 0xEC), Color32::from_rgb(0xCF, 0xCF, 0xD4), Color32::from_rgb(0x86, 0x86, 0x8B))
+            (rgb(0xF3, 0xF3, 0xF6), rgb(0xDC, 0xDC, 0xE1), rgb(0xD0, 0xD0, 0xD6), rgb(0x8A, 0x8A, 0x8F), rgb(0xAC, 0xAC, 0xB2), rgb(0xD4, 0xD4, 0xD9))
         };
         let mix = |a: Color32, b: Color32, f: f32| {
             let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * f).round() as u8;
             Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
         };
-        let tint = mix(base, pal.accent, 0.24);
-        let tint_ink = mix(pal.accent, Color32::BLACK, 0.15);
+        let (whole_tint, part_tint) = (mix(base, pal.accent, 0.15), mix(base, pal.accent, 0.06));
+        let sel_ink = if pal.dark { mix(pal.accent, Color32::BLACK, 0.12) } else { pal.accent };
+        let shadow = Color32::from_black_alpha(18);
         let range = self.cell_range().filter(|x| x.0 == id).map(|x| (x.1, x.2, x.3, x.4));
         let whole_cols = range.is_some_and(|(r0, _, r1, _)| r0 == 0 && r1 + 1 >= full.rows);
         let whole_rows = range.is_some_and(|(_, c0, _, c1)| c0 == 0 && c1 + 1 >= full.cols);
+        // The tabs of the chosen cells — not every row's when whole columns are chosen (nor every
+        // column's for whole rows): that says nothing.
+        let col_on = |c: usize| range.is_some_and(|(_, c0, _, c1)| c >= c0 && c <= c1) && (whole_cols || !whole_rows);
+        let row_on = |r: usize| range.is_some_and(|(r0, _, r1, _)| r >= r0 && r <= r1) && (whole_rows || !whole_cols);
+        // A tab's fill, letters and weight: chosen (whole or in part), under the pointer.
+        let look = |chosen: bool, whole: bool, over: bool| {
+            let fill = match (chosen, whole) {
+                (true, true) => whole_tint,
+                (true, false) => part_tint,
+                _ => base,
+            };
+            (if over { mix(fill, Color32::BLACK, 0.05) } else { fill }, if chosen { sel_ink } else { ink }, chosen && whole)
+        };
         // What the pointer is over (nothing while dragging), and the menu open on this table.
         let hover = painter.ctx().input(|i| i.pointer.hover_pos());
         let hot = if matches!(self.drag, Drag::None) { hover.and_then(|h| self.table_spot(h)).filter(|s| s.0 == id).map(|s| s.1) } else { None };
         let menu = tab_menu().filter(|m| m.table == id);
-        // A tab's arrow: a small disc with a chevron pointing down.
-        let arrow = |c: Point, on: bool| {
+        // A tab's arrow: a small chevron, on a soft disc under the pointer, white on the accent
+        // while its menu is open.
+        let arrow = |c: Point, over: bool, open: bool, ink: Color32, fill: Color32| {
             let p = to(c);
-            painter.circle_filled(p, ARROW_R as f32, if on { pal.accent } else { Color32::from_black_alpha(26) });
-            crate::theme::chevron(painter, p + Vec2::new(0.0, 0.5), 5.5, crate::theme::Dir::Down, if on { Color32::WHITE } else { ink });
+            if open {
+                painter.circle_filled(p, ARROW_R as f32, pal.accent);
+            } else if over {
+                painter.circle_filled(p, ARROW_R as f32, mix(fill, Color32::BLACK, 0.09));
+            }
+            crate::theme::chevron(painter, p + Vec2::new(0.0, 0.5), 5.0, crate::theme::Dir::Down, if open { Color32::WHITE } else { ink });
         };
+        // The bar's outer corners: the round's top-left over the corner handle, top-right at the
+        // last column, bottom-left at the last row (smaller on tabs too small for it).
+        let (x0, y0, x1, y1, x2, y2) = (snap_x(-rw), snap_y(-th), snap_x(0.0), snap_y(0.0), snap_x(t.w), snap_y(t.h));
+        let r_cols = ROUND.min((x2 - snap_x(t.col_x(t.cols.saturating_sub(1)))) * kx / 2.0).min(TAB_H / 2.0).max(0.0);
+        let r_rows = ROUND.min((y2 - snap_y(t.row_y(t.rows.saturating_sub(1)))) * ky / 2.0).min((x1 - x0) * kx / 2.0).max(0.0);
         // The column tabs.
         for c in 0..t.cols {
-            let (x0, x1) = (t.col_x(c), t.col_x(c + 1));
-            let chosen = range.is_some_and(|(_, c0, _, c1)| c >= c0 && c <= c1);
-            let (fill, text) = match (chosen, whole_cols) {
-                (true, true) => (pal.accent, Color32::WHITE),
-                (true, false) => (tint, tint_ink),
-                _ => (base, ink),
-            };
-            painter.add(egui::Shape::convex_polygon(quad(Point::new(x0, -th), Point::new(x1, 0.0)), fill, Stroke::NONE));
-            let shows_arrow = matches!(hot, Some(TableSpot::ColTab(i) | TableSpot::ColMenu(i)) if i == c) || menu.is_some_and(|m| m.cols && m.index == c);
-            let narrow = (x1 - x0) * k < 2.0 * (ARROW_IN + ARROW_R) + 14.0;
-            let lx = if shows_arrow && narrow { (x0 + x1 - px(ARROW_IN + ARROW_R)) / 2.0 } else { (x0 + x1) / 2.0 };
-            label(Point::new(lx, -th / 2.0), &crate::formulas::col_name(c), text);
+            let (a, b) = (t.col_x(c), t.col_x(c + 1));
+            let open = menu.is_some_and(|m| m.cols && m.index == c);
+            let over = matches!(hot, Some(TableSpot::ColTab(i) | TableSpot::ColMenu(i)) if i == c);
+            let (fill, text, bold) = look(col_on(c), whole_cols, over || open);
+            painter.add(egui::Shape::convex_polygon(area(Point::new(a, -th), Point::new(b, 0.0), [0.0, if c + 1 == t.cols { r_cols } else { 0.0 }, 0.0, 0.0]), fill, Stroke::NONE));
+            let shows_arrow = over || open;
+            let narrow = (b - a) * k < 2.0 * (ARROW_IN + ARROW_R) + 14.0;
+            let lx = if shows_arrow && narrow { (a + b - px(ARROW_IN + ARROW_R)) / 2.0 } else { (a + b) / 2.0 };
+            label(Point::new(lx, -th / 2.0), &crate::formulas::col_name(c), text, bold);
             if shows_arrow {
-                arrow(Point::new(x1 - px(ARROW_IN), -th / 2.0), matches!(hot, Some(TableSpot::ColMenu(i)) if i == c) || menu.is_some_and(|m| m.cols && m.index == c));
+                arrow(Point::new(b - px(ARROW_IN), -th / 2.0), matches!(hot, Some(TableSpot::ColMenu(i)) if i == c), open, text, fill);
             }
         }
         // The row tabs.
         for r in 0..t.rows {
-            let (y0, y1) = (t.row_y(r), t.row_y(r + 1));
-            let chosen = range.is_some_and(|(r0, _, r1, _)| r >= r0 && r <= r1);
-            let (fill, text) = match (chosen, whole_rows) {
-                (true, true) => (pal.accent, Color32::WHITE),
-                (true, false) => (tint, tint_ink),
-                _ => (base, ink),
-            };
-            painter.add(egui::Shape::convex_polygon(quad(Point::new(-rw, y0), Point::new(0.0, y1)), fill, Stroke::NONE));
-            let shows_arrow = matches!(hot, Some(TableSpot::RowTab(i) | TableSpot::RowMenu(i)) if i == r) || menu.is_some_and(|m| !m.cols && m.index == r);
+            let (a, b) = (t.row_y(r), t.row_y(r + 1));
+            let open = menu.is_some_and(|m| !m.cols && m.index == r);
+            let over = matches!(hot, Some(TableSpot::RowTab(i) | TableSpot::RowMenu(i)) if i == r);
+            let (fill, text, bold) = look(row_on(r), whole_rows, over || open);
+            painter.add(egui::Shape::convex_polygon(area(Point::new(-rw, a), Point::new(0.0, b), [0.0, 0.0, 0.0, if r + 1 == t.rows { r_rows } else { 0.0 }]), fill, Stroke::NONE));
+            let shows_arrow = over || open;
             let lx = if shows_arrow { (-rw - px(ARROW_IN + ARROW_R)) / 2.0 } else { -rw / 2.0 };
-            if (y1 - y0) * k >= 9.0 {
-                label(Point::new(lx, (y0 + y1) / 2.0), &(r + 1).to_string(), text);
+            if (b - a) * k >= 9.0 {
+                label(Point::new(lx, (a + b) / 2.0), &(r + 1).to_string(), text, bold);
             }
             if shows_arrow {
-                arrow(Point::new(-px(ARROW_IN), (y0 + y1) / 2.0), matches!(hot, Some(TableSpot::RowMenu(i)) if i == r) || menu.is_some_and(|m| !m.cols && m.index == r));
+                arrow(Point::new(-px(ARROW_IN), (a + b) / 2.0), matches!(hot, Some(TableSpot::RowMenu(i)) if i == r), open, text, fill);
             }
         }
         // The corner where they meet.
-        painter.add(egui::Shape::convex_polygon(quad(Point::new(-rw, -th), Point::new(0.0, 0.0)), base, Stroke::NONE));
-        // Hairlines between the tabs and round them.
-        for c in 1..t.cols {
-            hair(Point::new(t.col_x(c), -th), Point::new(t.col_x(c), 0.0), edge);
+        painter.add(egui::Shape::convex_polygon(area(Point::new(-rw, -th), Point::ORIGIN, [ROUND, 0.0, 0.0, 0.0]), base, Stroke::NONE));
+        // Short separators between the tabs (none inside a run of chosen ones), the first ones
+        // after the corner.
+        let tin = px(TICK_IN);
+        for c in 0..t.cols {
+            if c == 0 || !(col_on(c - 1) && col_on(c)) {
+                hair(Point::new(t.col_x(c), -th + tin), Point::new(t.col_x(c), -tin), tick);
+            }
         }
-        for r in 1..t.rows {
-            hair(Point::new(-rw, t.row_y(r)), Point::new(0.0, t.row_y(r)), edge);
+        for r in 0..t.rows {
+            if (r == 0 || !(row_on(r - 1) && row_on(r))) && (t.row_y(r + 1) - t.row_y(r)) * k >= 2.0 * TICK_IN {
+                hair(Point::new(-rw + tin, t.row_y(r)), Point::new(-tin, t.row_y(r)), tick);
+            }
         }
-        hair(Point::new(-rw, -th), Point::new(t.w, -th), edge);
-        hair(Point::new(t.w, -th), Point::new(t.w, 0.0), edge);
-        hair(Point::new(-rw, -th), Point::new(-rw, t.h), edge);
-        hair(Point::new(-rw, t.h), Point::new(0.0, t.h), edge);
-        hair(Point::new(-rw, 0.0), Point::new(t.w, 0.0), edge);
-        hair(Point::new(0.0, -th), Point::new(0.0, t.h), edge);
-        // The round handle: the whole table.
+        // The bar's outer edge: a hairline just inside it, from the last row round to the last
+        // column (along the table its own edge does).
+        let half = 0.5 / ppp as f64;
+        let (ex, ey) = (half / kx, half / ky);
+        let mut outline = vec![to(Point::new(x1, y2 - ey))];
+        for (p, dx, dy, r, a0) in [(Point::new(x0, y2), 1.0, -1.0, r_rows, 0.5 * PI), (Point::new(x0, y0), 1.0, 1.0, ROUND, PI), (Point::new(x2, y0), -1.0, 1.0, r_cols, 1.5 * PI)] {
+            if r > half {
+                arc(&mut outline, Point::new(p.x + dx * r / kx, p.y + dy * r / ky), r - half, a0);
+            } else {
+                outline.push(to(Point::new(p.x + dx * ex, p.y + dy * ey)));
+            }
+        }
+        outline.push(to(Point::new(x2 - ex, y1)));
+        painter.add(egui::Shape::line(outline, Stroke::new(1.0 / ppp, edge)));
+        // The round handle: the whole table — white with a grey ring, the accent with a white dot
+        // under the pointer or while it moves the table.
         let knob = to(Point::new(-rw / 2.0, -th / 2.0));
         let knob_hot = hot == Some(TableSpot::Corner) || matches!(&self.drag, Drag::MoveSel { orig, .. } if orig.len() == 1 && orig[0].0 == id && range.is_none());
-        painter.circle_filled(knob, KNOB_R, if knob_hot { pal.accent } else { Color32::WHITE });
-        painter.circle_stroke(knob, KNOB_R, Stroke::new(1.0, if knob_hot { pal.accent } else { ink }));
-        // «=» under the row tabs, «||» after the column tabs.
+        painter.circle_filled(knob + Vec2::new(0.0, 0.5), KNOB_R + 1.0, shadow);
+        if knob_hot {
+            painter.circle_filled(knob, KNOB_R + 0.5, pal.accent);
+            painter.circle_filled(knob, 1.5, Color32::WHITE);
+        } else {
+            painter.circle_filled(knob, KNOB_R, Color32::WHITE);
+            painter.circle_stroke(knob, KNOB_R - 0.5, Stroke::new(1.0, ring));
+        }
+        // «=» under the row tabs, «||» after the column tabs: white discs with a soft shadow and
+        // two short bars, the accent under the pointer or while dragged.
         let grow = |c: Point, across: bool, on: bool| {
-            let p = to(c);
-            let col = if on { pal.accent } else { ink };
-            painter.circle_filled(p, GROW_R as f32, Color32::WHITE);
-            painter.circle_stroke(p, GROW_R as f32, Stroke::new(1.0, if on { pal.accent } else { edge }));
-            for d in [-1.6f32, 1.6] {
-                let (a, b) = if across { (p + Vec2::new(-3.2, d), p + Vec2::new(3.2, d)) } else { (p + Vec2::new(d, -3.2), p + Vec2::new(d, 3.2)) };
-                painter.line_segment([a, b], Stroke::new(1.2, col));
+            let mut p = to(c);
+            if upright {
+                p = p.round_to_pixels(ppp);
+            }
+            let r = GROW_R as f32 - 1.0;
+            painter.circle_filled(p + Vec2::new(0.0, 0.5), r + 1.0, shadow);
+            painter.circle_filled(p, r, if on { pal.accent } else { Color32::WHITE });
+            if !on {
+                painter.circle_stroke(p, r - 0.5 / ppp, Stroke::new(1.0 / ppp, ring_soft));
+            }
+            for d in [-1.5f32, 1.5] {
+                let (a, b) = if across { (Vec2::new(-3.0, d - 0.5), Vec2::new(3.0, d + 0.5)) } else { (Vec2::new(d - 0.5, -3.0), Vec2::new(d + 0.5, 3.0)) };
+                painter.rect_filled(egui::Rect::from_min_max(p + a, p + b), 0.0, if on { Color32::WHITE } else { ink });
             }
         };
         let growing = |cols: bool| matches!(&self.drag, Drag::TableGrow { table, cols: c, .. } if *table == id && *c == cols);
         grow(Point::new(-rw / 2.0, t.h + px(GROW_OUT)), true, hot == Some(TableSpot::GrowRows) || growing(false));
         grow(Point::new(t.w + px(GROW_OUT), -th / 2.0), false, hot == Some(TableSpot::GrowCols) || growing(true));
         // The line being dragged or under the pointer: along the tab and through the table, but
-        // not across merged cells (there's no line there).
+        // not across merged cells (there's no line there); between two pixels when upright.
         let line = match &self.drag {
             Drag::TableLine { table, cols, index, .. } if *table == id => Some((*cols, *index)),
             _ => hot.and_then(|s| match s {
@@ -634,7 +707,7 @@ impl App {
         if let Some((cols, i)) = line {
             let s = Stroke::new(2.0, pal.accent);
             if cols {
-                let x = t.col_x(i + 1);
+                let x = snap_x(t.col_x(i + 1));
                 painter.line_segment([to(Point::new(x, -th)), to(Point::new(x, 0.0))], s);
                 for r in 0..t.rows {
                     if i + 1 >= t.cols || t.anchor(r, i) != t.anchor(r, i + 1) {
@@ -642,7 +715,7 @@ impl App {
                     }
                 }
             } else {
-                let y = t.row_y(i + 1);
+                let y = snap_y(t.row_y(i + 1));
                 painter.line_segment([to(Point::new(-rw, y)), to(Point::new(0.0, y))], s);
                 for c in 0..t.cols {
                     if i + 1 >= t.rows || t.anchor(i, c) != t.anchor(i + 1, c) {
@@ -657,7 +730,7 @@ impl App {
     /// delete them, sort the table by the column and fit them to what they hold — what can't act
     /// now is dimmed.
     pub(crate) fn table_tab_menu(&mut self, ctx: &egui::Context) {
-        if self.frame_no == 75 && std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("tablemode") {
+        if self.frame_no == 75 && std::env::var("YADESIGN_TEST").as_deref() == Ok("tablemode") {
             self.test_table_extras(ctx);
         }
         let Some(m) = tab_menu() else { return };
@@ -676,7 +749,7 @@ impl App {
         let n = to - from + 1;
         let mut open = true;
         let mut act: Option<u8> = None;
-        egui::Popup::new(egui::Id::new("table-tab-menu"), ctx.clone(), m.at, egui::LayerId::background())
+        egui::Popup::new(egui::Id::unique("table-tab-menu"), ctx.clone(), m.at, egui::LayerId::background())
             .kind(egui::PopupKind::Menu)
             .layout(egui::Layout::top_down_justified(egui::Align::Min))
             .style(egui::containers::menu::menu_style)
@@ -788,15 +861,15 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=tablemode with PRESSCRAFT_TABLE: a section in view («props», «estilo»,
+    /// YADESIGN_TEST=tablemode with YADESIGN_TABLE: a section in view («props», «estilo»,
     /// «pos»), a column's menu open («menu») and the Lienzo zoomed («zoom2.4»), once the palette
     /// is drawn.
     fn test_table_extras(&mut self, ctx: &egui::Context) {
-        let opts = std::env::var("PRESSCRAFT_TABLE").unwrap_or_default();
+        let opts = std::env::var("YADESIGN_TABLE").unwrap_or_default();
         let has = |k: &str| opts.split(',').any(|o| o.trim() == k);
         for (k, title) in [("props", "Propiedades de celda"), ("estilo", "Estilo"), ("pos", "Posición y tamaño")] {
             if has(k) {
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new("section-reveal"), title.to_string()));
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("section-reveal"), title.to_string()));
             }
         }
         // «zoom2.4»: that zoom, round the table's top-left corner.

@@ -1,8 +1,8 @@
-//! Texto ▸ Revisión's spelling tools (LibreOffice's and OnlyOffice's, in Pixelmator's look):
+//! Texto ▸ Revisión's spelling tools, in YA! Design's look:
 //! spelling with suggestions, automatic checking (a wavy line under the words not in the
 //! dictionary, only on the Lienzo), synonyms, the text's language, autocorrect while typing and
-//! autotext. The dictionaries are the Hunspell ones installed with LibreOffice, ONLYOFFICE or the
-//! system, or put in PressCraft's own folder (spell.rs finds them).
+//! autotext. The dictionaries are the Hunspell ones installed with office suites or the
+//! system, or put in YA! Design's own folder (spell.rs finds them).
 
 use crate::app::App;
 use crate::dialogs_ui::{primary, secondary};
@@ -128,7 +128,7 @@ pub fn action(app: &mut App, k: u8, now: f64) {
                 Some(d) => app.dialog = Some(Dialog::Review(Box::new(d))),
                 None => {
                     if app.review.checker().dictionaries().is_empty() {
-                        app.notify("No hay diccionarios: instala LibreOffice u ONLYOFFICE, o pon diccionarios Hunspell (.aff y .dic) en la carpeta de PressCraft.", now);
+                        app.notify("No hay diccionarios: instala diccionarios Hunspell (.aff y .dic) o ponlos en la carpeta de YA! Design.", now);
                     } else {
                         app.notify("La revisión ortográfica ha terminado: no hay errores.", now);
                     }
@@ -261,7 +261,7 @@ impl App {
         let mut close = escape;
         let mut next: Option<Option<ReviewDialog>> = None;
         match d {
-            ReviewDialog::Spelling { story, para, range, word, sugg, replace, lang, done } => {
+            ReviewDialog::Spelling { story, para, range, word, sugg, replace, lang: _, done } => {
                 ui.set_width(470.0);
                 if *done {
                     ui.label("La revisión ortográfica ha terminado.");

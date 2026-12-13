@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- Lienzo: a page with the handles that size it. -->
+  <mask id="k"><rect width="18" height="18" fill="#fff"/><g fill="#000"><circle cx="3.6" cy="2.6" r="2.7"/><circle cx="14.4" cy="2.6" r="2.7"/><circle cx="3.6" cy="15.4" r="2.7"/><circle cx="14.4" cy="15.4" r="2.7"/></g></mask>
+  <rect mask="url(#k)" x="3.6" y="2.6" width="10.8" height="12.8" rx="0.8" fill="currentColor"/>
+  <g fill="currentColor"><circle cx="3.6" cy="2.6" r="1.6"/><circle cx="14.4" cy="2.6" r="1.6"/><circle cx="3.6" cy="15.4" r="1.6"/><circle cx="14.4" cy="15.4" r="1.6"/></g>
+</svg>

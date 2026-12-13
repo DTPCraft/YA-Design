@@ -1,5 +1,5 @@
-//! The person's own shapes, Pixelmator Pro's way: shapes drawn on the canvas are kept in
-//! libraries of their own (saved with PressCraft's settings, so every document has them), shown
+//! The person's own shapes: shapes drawn on the canvas are kept in
+//! libraries of their own (saved with YA! Design's settings, so every document has them), shown
 //! in «Formas y figuras» after its collections and drawn like any other shape: dragged out to any
 //! size (⇧ keeps their proportions), then edited as curves.
 
@@ -163,7 +163,7 @@ impl App {
     pub(crate) fn libraries_card(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|i| i.time);
         let has_shapes = self.tab().map(|t| t.selected().iter().any(|n| matches!(n.kind, Kind::Shape(_) | Kind::Group))).unwrap_or(false);
-        let key = egui::Id::new("shape-lib-current");
+        let key = egui::Id::unique("shape-lib-current");
         let mut cur: usize = ui.data(|d| d.get_temp(key)).unwrap_or(0);
         let n = self.settings.shape_libs.len();
         cur = cur.min(n.saturating_sub(1));

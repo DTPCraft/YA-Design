@@ -1,5 +1,5 @@
-//! Text from word processors in PressCraft (InDesign's and Affinity's Place and Open): RTF, DOCX,
-//! ODT, flat ODT and plain text, read by docimport.rs, come in with their styles as PressCraft's
+//! Text from word processors in YA! Design (placed or opened, as layout apps do): RTF, DOCX,
+//! ODT, flat ODT and plain text, read by docimport.rs, come in with their styles as YA! Design's
 //! paragraph and character styles (the style each is based on and the next one kept), their
 //! direct formatting as overrides, lists with their levels, tables, pictures, footnotes and
 //! endnotes, page and column breaks, page-number fields, the page size and margins, and the
@@ -40,7 +40,7 @@ pub struct ImportState {
     pub name: String,
     pub ext: String,
     pub doc: ImpDoc,
-    /// Styles from a PressCraft document (Importar estilos de texto from a .pdf or .presscraft).
+    /// Styles from a YA! Design document (Importar estilos de texto from a .pdf or .presscraft).
     pub pc_styles: Option<(Vec<ParaStyle>, Vec<CharStyle>)>,
     pub mode: ImportMode,
     /// Styles and formatting kept (else plain text in the document's body style).
@@ -60,13 +60,13 @@ impl ImportState {
     }
 }
 
-/// Is this a text file PressCraft imports?
+/// Is this a text file YA! Design imports?
 pub fn is_text_file(p: &Path) -> bool {
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     EXTENSIONS.contains(&ext.as_str())
 }
 
-/// What a file brings, in PressCraft's terms.
+/// What a file brings, in YA! Design's terms.
 #[derive(Default)]
 pub struct Mapped {
     /// Styles to add, and those that redefine the document's (by the name they replace).
@@ -132,7 +132,7 @@ fn style_name(bold: bool, italic: bool) -> String {
     .into()
 }
 
-/// A format as the reader's terms see it (for a PressCraft style the file's text leans on).
+/// A format as the reader's terms see it (for a YA! Design style the file's text leans on).
 fn imp_of(f: &CharFmt) -> ImpChar {
     let l = f.style.to_lowercase();
     ImpChar {
@@ -157,7 +157,7 @@ fn to_char(c: &ImpChar, base: &CharFmt, fonts: &FontDb) -> CharFmt {
                 f.style = sty;
             }
             None => {
-                // Not installed: the name stays (FontCraft can bring it), its style by name.
+                // Not installed: the name stays (YA! Font can bring it), its style by name.
                 f.family = name;
                 f.style = style_name(bold, italic);
             }
@@ -237,7 +237,7 @@ fn to_para(p: &ImpPara, base: &ParaFmt, size: f64) -> ParaFmt {
     }
     if let Some(l) = p.line {
         f.leading = match l {
-            // Word's single line is the font's, about 1.2 times its size: PressCraft's auto.
+            // A word processor's single line is the font's, about 1.2 times its size: YA! Design's auto.
             ImpLine::Multiple(m) => Leading::Auto((m * 120.0).clamp(50.0, 1000.0)),
             ImpLine::Exact(v) => Leading::Fixed(v.max(1.0)),
             ImpLine::AtLeast(v) => Leading::Fixed(v.max(size * 1.2)),
@@ -281,7 +281,7 @@ fn to_para(p: &ImpPara, base: &ParaFmt, size: f64) -> ParaFmt {
     f
 }
 
-/// A list as PressCraft's: its kind, look and level; the text's left edge and the mark's room.
+/// A list as YA! Design's: its kind, look and level; the text's left edge and the mark's room.
 fn apply_list(l: &ImpList, f: &mut ParaFmt) {
     match &l.kind {
         ImpListKind::Bullet(b) if b.trim().is_empty() => {
@@ -346,13 +346,13 @@ fn shown_name(s: &ImpStyle) -> String {
 }
 
 struct StyleTable {
-    /// Reader's paragraph style id → PressCraft name, its formats, and its reader attributes.
+    /// Reader's paragraph style id → YA! Design name, its formats, and its reader attributes.
     para: HashMap<String, (String, CharFmt, ParaFmt, ImpChar)>,
-    /// Reader's character style id → PressCraft name and its attributes (resolved).
+    /// Reader's character style id → YA! Design name and its attributes (resolved).
     chars: HashMap<String, (String, ImpChar)>,
 }
 
-/// Turns a read document into PressCraft paragraphs, styles, notes and objects.
+/// Turns a read document into YA! Design paragraphs, styles, notes and objects.
 pub fn map_doc(imp: &ImpDoc, o: &MapOpts, fonts: &FontDb, existing_p: &[ParaStyle], existing_c: &[CharStyle]) -> Mapped {
     let mut out = Mapped { warnings: imp.warnings.clone(), ..Default::default() };
     let by_id: HashMap<&str, &ImpStyle> = imp.styles.iter().map(|s| (s.id.as_str(), s)).collect();
@@ -589,7 +589,7 @@ struct ParaCtx<'a> {
 }
 
 impl ParaCtx<'_> {
-    /// One paragraph read: one or more PressCraft paragraphs (a page break inside it splits it;
+    /// One paragraph read: one or more YA! Design paragraphs (a page break inside it splits it;
     /// a picture alone makes its own anchored paragraph).
     fn map_para(&self, p: &ImpParagraph, out: &mut Mapped, notes_made: &mut HashMap<usize, u32>, last_list: &mut HashMap<u32, String>, pending_page: &mut bool) -> (Vec<Para>, Vec<(usize, Anchored)>) {
         let o = self.o;
@@ -742,7 +742,7 @@ impl ParaCtx<'_> {
         (paras, objs)
     }
 
-    /// A table read as PressCraft's: its cells' text, merged cells, header rows and column widths.
+    /// A table read as YA! Design's: its cells' text, merged cells, header rows and column widths.
     fn table(&self, t: &ImpTable) -> TableData {
         let rows = t.rows.len().max(1);
         // The grid: each cell where it starts, spans marking the places they cover.
@@ -824,7 +824,7 @@ impl App {
     pub fn start_text_import(&mut self, path: &Path, mode: ImportMode, now: f64) {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        // Styles from another PressCraft document.
+        // Styles from another YA! Design document.
         if mode == ImportMode::Styles && matches!(ext.as_str(), "pdf" | "presscraft") {
             match crate::fileio::open_any(path) {
                 Ok(d) => {
@@ -940,7 +940,7 @@ impl App {
     }
 
     pub fn run_import(&mut self, st: &ImportState, now: f64) {
-        // Styles from a PressCraft document: added or meeting the document's as chosen.
+        // Styles from a YA! Design document: added or meeting the document's as chosen.
         if let Some((ps, cs)) = &st.pc_styles {
             let (ps, cs, conflict) = (ps.clone(), cs.clone(), st.conflict);
             let mut n = 0;
@@ -1105,7 +1105,7 @@ pub fn document_from(imp: &ImpDoc, stem: &str, opts_for: &dyn Fn(&Document) -> M
         profile: None,
         transparent: false,
     });
-    // The file's margins (top, right, bottom, left) as PressCraft's (top, inside, bottom,
+    // The file's margins (top, right, bottom, left) as YA! Design's (top, inside, bottom,
     // outside).
     let [t, r, b, l] = page.margins;
     for pg in doc.pages.iter_mut().chain(doc.masters.iter_mut()) {
@@ -1334,7 +1334,7 @@ mod tests {
         }
     }
 
-    /// The real files (from LibreOffice and by hand) open as Form documents: their styles, notes,
+    /// The real files (from an office suite and by hand) open as Form documents: their styles, notes,
     /// page break, table, picture and footer with the page number, all set without overflow.
     #[test]
     fn real_files_open_as_form_documents() {

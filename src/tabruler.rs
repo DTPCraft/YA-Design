@@ -1,5 +1,5 @@
-//! The tab ruler (InDesign's Tabs panel snapped to the frame, CorelDRAW's ruler while editing
-//! text), in Pixelmator's look: while a paragraph is typed in a text frame, a ruler sits on the
+//! The tab ruler (a tabs panel snapped to the frame, a ruler while editing
+//! text), in YA! Design's look: while a paragraph is typed in a text frame, a ruler sits on the
 //! frame's top edge, as wide as the column the caret is in, with the paragraph's indents and tab
 //! stops.
 //! - A click on the ruler sets a tab stop of the chosen kind there (left, centred, right or on
@@ -95,7 +95,7 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=tabruler: typing in the sample's first text frame, its first paragraph
+    /// YADESIGN_TEST=tabruler: typing in the sample's first text frame, its first paragraph
     /// with a first-line indent and three tabs (one with a dotted leader).
     pub(crate) fn test_tab_ruler(&mut self) {
         let Some(tab) = self.tab_mut() else { return };
@@ -177,7 +177,7 @@ impl App {
         if pos.y > frame_bottom || x1 < view.left() || x0 > view.right() || top > view.bottom() {
             return;
         }
-        let id = egui::Id::new(("tab-ruler", te.node));
+        let id = egui::Id::unique(("tab-ruler", te.node));
         let mut st: RulerState = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
         // The tab chosen goes when the paragraph has fewer.
         if st.sel.is_some_and(|i| i >= pf.tabs.len()) {
@@ -219,7 +219,7 @@ impl App {
                         ui.set_min_height(bar_h);
                         for (kind, tip) in [(TabAlign::Left, "Tabulación izquierda"), (TabAlign::Center, "Tabulación centrada"), (TabAlign::Right, "Tabulación derecha"), (TabAlign::Decimal, "Tabulación decimal")] {
                             // A click chooses the kind; dragged onto the ruler, it drops a new tab
-                            // of that kind where it's let go (Pages' and Word's tab buttons).
+                            // of that kind where it's let go (as word processors' tab buttons do).
                             let (r, resp) = ui.allocate_exact_size(Vec2::new(22.0, 20.0), Sense::click_and_drag());
                             if resp.drag_started() {
                                 st.carry = Some(kind);
@@ -531,8 +531,8 @@ impl App {
         if snapshot.is_some() && st.grab.is_some() {
             st.snapped = true;
         }
-        if std::env::var_os("PRESSCRAFT_DEBUG_CURSOR").is_some() {
-            eprintln!("PRESSCRAFT_CURSOR {:?} grab {:?}", ctx.output(|o| o.cursor_icon), st.grab);
+        if std::env::var_os("YADESIGN_DEBUG_CURSOR").is_some() {
+            eprintln!("YADESIGN_CURSOR {:?} grab {:?}", ctx.output(|o| o.cursor_icon), st.grab);
         }
         ctx.data_mut(|d| d.insert_temp(id, st));
         if let Some(label) = snapshot {

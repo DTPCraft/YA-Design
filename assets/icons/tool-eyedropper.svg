@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- Cuentagotas: a dropper; it takes the colour at its tip, at the bottom left. -->
+  <g fill="currentColor" transform="rotate(45 9 9)">
+    <path d="M6.3 3.9A2.7 2.7 0 0 1 11.7 3.9V6.2H6.3Z"/>
+    <rect x="5.1" y="7.1" width="7.8" height="2.2" rx="1.1"/>
+    <path d="M7.4 10.2H10.6V15.1L9.5 18.4Q9 19.3 8.5 18.4L7.4 15.1Z"/>
+  </g>
+</svg>

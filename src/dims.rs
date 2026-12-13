@@ -1,4 +1,4 @@
-//! Cotas (dimension lines, TraceDraw's and CorelDRAW's): a live object that measures between
+//! Cotas (dimension lines): a live object that measures between
 //! two points (aligned, horizontal or vertical), a segment or an angle, with extension lines,
 //! arrowheads and its value as text; points taken on objects follow them when they move. Also the
 //! distances shown between the objects being moved and their neighbours.

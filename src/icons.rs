@@ -1,6 +1,8 @@
-//! Interface icons: the Lucide line icons the ArtCraft apps use (assets/icons, ISC licence),
+//! Interface icons: the Lucide line icons (assets/icons, ISC licence),
 //! drawn from their SVG files with resvg at the size and screen density they are shown at, white,
-//! and tinted when painted (like template images on macOS). Also PressCraft's own app icon.
+//! and tinted when painted (like template images on macOS). Also YA! Design's own app icon.
+//! The tools bar's icons are the app's own solid silhouettes (assets/icons/tool-*.svg); some
+//! tools' icons are also their pointer on the Lienzo (`paint_pointer`).
 
 use eframe::egui::{self, Color32, Pos2, Rect, TextureHandle, Ui};
 use std::cell::RefCell;
@@ -8,7 +10,7 @@ use std::collections::HashMap;
 
 include!(concat!(env!("OUT_DIR"), "/icons_table.rs"));
 
-pub const APP_ICON_SVG: &str = include_str!("../assets/presscraft-icon.svg");
+pub const APP_ICON_SVG: &str = include_str!("../assets/yadesign-icon.svg");
 
 thread_local! {
     static CACHE: RefCell<HashMap<(String, u32), Option<TextureHandle>>> = RefCell::new(HashMap::new());
@@ -70,8 +72,9 @@ fn texture(ctx: &egui::Context, name: &str, px: u32) -> Option<TextureHandle> {
     if let Some(t) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return t;
     }
-    let made = if let Some(kind) = crate::model::ShapeKind::from_icon(name) {
-        shape_icon(kind, px).map(|data| {
+    let shape = crate::model::ShapeKind::from_icon(name).map(|k| (k, false)).or_else(|| name.strip_prefix("tool-").and_then(crate::model::ShapeKind::from_icon).map(|k| (k, true)));
+    let made = if let Some((kind, filled)) = shape {
+        shape_icon(kind, px, filled).map(|data| {
             let img = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], &data);
             ctx.load_texture(format!("icon-{name}-{px}"), img, egui::TextureOptions::LINEAR)
         })
@@ -85,9 +88,22 @@ fn texture(ctx: &egui::Context, name: &str, px: u32) -> Option<TextureHandle> {
     made
 }
 
+/// A shape tool's icon in the tools bar and its lists: the shape filled (`tool-` and the shape's
+/// icon), in the family of the other tools' icons; the Layers panel keeps the outline.
+pub fn tool_shape_icon(kind: crate::model::ShapeKind) -> &'static str {
+    static NAMES: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| crate::model::ShapeKind::ALL.iter().map(|k| &*Box::leak(format!("tool-{}", k.icon()).into_boxed_str())).collect());
+    NAMES[kind.idx()]
+}
+
 /// A shape tool's icon: the shape's own outline, drawn as a line icon in Lucide's proportions
 /// (a 24-unit box with a margin and a 1.8-unit line), so the icon is always the shape it makes.
-fn shape_icon(kind: crate::model::ShapeKind, px: u32) -> Option<Vec<u8>> {
+/// `filled` (the tools bar): the shape as a solid silhouette on the 18-unit grid of the tools'
+/// icons, its inner lines (a cube's edges, a cylinder's top, the marks inside a flowchart shape)
+/// cut out of it; the spiral, which doesn't close, as a heavier line.
+fn shape_icon(kind: crate::model::ShapeKind, px: u32, filled: bool) -> Option<Vec<u8>> {
+    if filled {
+        return filled_shape_icon(kind, px);
+    }
     use crate::model::ShapeKind as K;
     let a = match kind {
         K::Spiral => 2.4,
@@ -117,8 +133,132 @@ fn shape_icon(kind: crate::model::ShapeKind, px: u32) -> Option<Vec<u8>> {
     Some(pm.data().to_vec())
 }
 
+fn filled_shape_icon(kind: crate::model::ShapeKind, px: u32) -> Option<Vec<u8>> {
+    use crate::model::ShapeKind as K;
+    let a = match kind {
+        K::Spiral => 2.4,
+        K::Cog => 8.0,
+        K::Cloud => 6.0,
+        K::Burst => 10.0,
+        k => k.default_param(),
+    };
+    let u = px as f64 / 18.0;
+    // The same boxes as the outlines', in 18 units: wide shapes stay wide, the rest squarish.
+    let (w, h) = match kind {
+        K::Arrow | K::DoubleArrow | K::FlowProcess | K::FlowTerminator | K::FlowData | K::FlowDocument | K::FlowPredefined | K::FlowManualInput | K::FlowPreparation | K::FlowDelay | K::FlowManualOp | K::FlowDisplay => (15.0, 11.0),
+        K::Callout | K::CalloutRound | K::CalloutCloud | K::Cloud => (15.0, 12.5),
+        K::FlowDatabase => (11.5, 15.0),
+        _ => (14.0, 14.0),
+    };
+    let m = kurbo::Affine::scale(u) * kurbo::Affine::translate(((18.0 - w) / 2.0, (18.0 - h) / 2.0)) * kurbo::Affine::scale_non_uniform(w, h);
+    let mut p = kind.unit_path(a);
+    p.apply_affine(m);
+    let sp = crate::render::to_skia_path(&p)?;
+    let mut pm = tiny_skia::Pixmap::new(px, px)?;
+    let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
+    paint.set_color(tiny_skia::Color::WHITE);
+    let id = tiny_skia::Transform::identity();
+    if !kind.closed() {
+        let stroke = tiny_skia::Stroke { width: (2.0 * u) as f32, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+        pm.stroke_path(&sp, &paint, &stroke, id, None);
+        return Some(pm.data().to_vec());
+    }
+    // Filled as the Lienzo fills it; then the outlines inside the first one (the shape's inner
+    // lines and holes, not its separate pieces such as the sun's rays) are cut out as thin gaps.
+    pm.fill_path(&sp, &paint, tiny_skia::FillRule::Winding, id, None);
+    let mut inner: Vec<kurbo::BezPath> = vec![];
+    for el in p.elements() {
+        if matches!(el, kurbo::PathEl::MoveTo(_)) {
+            inner.push(kurbo::BezPath::new());
+        }
+        if let Some(last) = inner.last_mut() {
+            last.push(*el);
+        }
+    }
+    let clear = tiny_skia::Paint { anti_alias: true, blend_mode: tiny_skia::BlendMode::Clear, ..Default::default() };
+    let gap = tiny_skia::Stroke { width: (1.1 * u) as f32, line_cap: tiny_skia::LineCap::Round, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+    let Some(outer) = inner.first().cloned() else { return Some(pm.data().to_vec()) };
+    let ob = kurbo::Shape::bounding_box(&outer).inflate(0.01, 0.01);
+    for b in inner.iter().skip(1) {
+        let bb = kurbo::Shape::bounding_box(b);
+        let inside = ob.contains(bb.origin()) && ob.contains(kurbo::Point::new(bb.x1, bb.y1)) && kurbo::Shape::winding(&outer, bb.center()) != 0;
+        if !inside {
+            continue;
+        }
+        if let Some(q) = crate::render::to_skia_path(b) {
+            pm.stroke_path(&q, &clear, &gap, id, None);
+        }
+    }
+    Some(pm.data().to_vec())
+}
+
 pub fn exists(name: &str) -> bool {
-    ICONS.iter().any(|(n, _)| *n == name) || PACK_ICONS.iter().any(|(n, _)| *n == name) || crate::model::ShapeKind::from_icon(name).is_some()
+    ICONS.iter().any(|(n, _)| *n == name) || PACK_ICONS.iter().any(|(n, _)| *n == name) || crate::model::ShapeKind::from_icon(name).is_some() || name.strip_prefix("tool-").and_then(crate::model::ShapeKind::from_icon).is_some()
+}
+
+/// The size of a tool's icon as its pointer on the Lienzo (points: the tools bar's size, so it is
+/// as sharp) and the width of the light edge round it.
+const POINTER_PT: f32 = 18.0;
+const POINTER_EDGE: f32 = 1.5;
+
+/// Icon `name` as a pointer: dark, with a light edge round it so it shows on light and dark
+/// colours alike, the point `tip` (in the icon's 18 units) on `at`, on whole pixels.
+pub fn paint_pointer(p: &egui::Painter, ctx: &egui::Context, name: &str, at: Pos2, tip: egui::Vec2) {
+    let ppp = ctx.pixels_per_point();
+    let px = (POINTER_PT * ppp).round().clamp(8.0, 128.0) as u32;
+    let Some((tex, pad)) = pointer_texture(ctx, name, px) else { return };
+    let unit = px as f32 / 18.0 / ppp;
+    let min = at - tip * unit - egui::Vec2::splat(pad as f32 / ppp);
+    let min = Pos2::new((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp);
+    let rect = Rect::from_min_size(min, egui::Vec2::splat((px + 2 * pad) as f32 / ppp));
+    p.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+}
+
+/// The pointer's picture, `px` wide plus the room its edge takes on each side (returned too):
+/// the icon in near-black over the same shape grown by the edge, in white.
+fn pointer_texture(ctx: &egui::Context, name: &str, px: u32) -> Option<(TextureHandle, u32)> {
+    let edge = POINTER_EDGE * px as f32 / POINTER_PT;
+    let pad = edge.ceil() as u32 + 1;
+    let key = (format!("pointer:{name}"), px);
+    if let Some(t) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return t.map(|t| (t, pad));
+    }
+    let made = svg_source(name).and_then(|svg| rasterize(&svg, px)).map(|icon| {
+        let n = (px + 2 * pad) as usize;
+        let mut a = vec![0f32; n * n];
+        for (i, c) in icon.pixels().iter().enumerate() {
+            let (x, y) = (i % px as usize + pad as usize, i / px as usize + pad as usize);
+            a[y * n + x] = c.alpha() as f32 / 255.0;
+        }
+        // The edge: the icon grown by a round brush `edge` pixels wide.
+        let reach = edge.ceil() as i32 + 1;
+        let mut out = vec![0u8; n * n * 4];
+        for y in 0..n as i32 {
+            for x in 0..n as i32 {
+                let mut halo = 0f32;
+                for dy in -reach..=reach {
+                    for dx in -reach..=reach {
+                        let (sx, sy) = (x + dx, y + dy);
+                        if sx < 0 || sy < 0 || sx >= n as i32 || sy >= n as i32 {
+                            continue;
+                        }
+                        let cover = (edge + 0.5 - ((dx * dx + dy * dy) as f32).sqrt()).clamp(0.0, 1.0);
+                        halo = halo.max(a[sy as usize * n + sx as usize] * cover);
+                    }
+                }
+                let i = y as usize * n + x as usize;
+                let ink = a[i];
+                let all = halo.max(ink);
+                // Premultiplied: near-black where the icon is, white in the edge round it.
+                let v = (28.0 * ink + 255.0 * (all - ink)).round().clamp(0.0, 255.0) as u8;
+                out[i * 4..i * 4 + 4].copy_from_slice(&[v, v, v, (all * 255.0).round() as u8]);
+            }
+        }
+        let img = egui::ColorImage::from_rgba_premultiplied([n, n], &out);
+        ctx.load_texture(format!("pointer-{name}-{px}"), img, egui::TextureOptions::LINEAR)
+    });
+    CACHE.with(|c| c.borrow_mut().insert(key, made.clone()));
+    made.map(|t| (t, pad))
 }
 
 /// Paints icon `name` filling `rect`, tinted with `color`.
@@ -134,7 +274,7 @@ pub fn paint_with(p: &egui::Painter, ctx: &egui::Context, name: &str, rect: Rect
     }
 }
 
-/// PressCraft's icon as a texture (About window, start screen).
+/// YA! Design's icon as a texture (About window, start screen).
 pub fn app_icon(ctx: &egui::Context, px: u32) -> Option<TextureHandle> {
     let key = ("__app".to_string(), px);
     if let Some(t) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
@@ -142,7 +282,7 @@ pub fn app_icon(ctx: &egui::Context, px: u32) -> Option<TextureHandle> {
     }
     let made = rasterize(APP_ICON_SVG, px).map(|pm| {
         let img = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pm.data());
-        ctx.load_texture("presscraft-icon", img, egui::TextureOptions::LINEAR)
+        ctx.load_texture("yadesign-icon", img, egui::TextureOptions::LINEAR)
     });
     CACHE.with(|c| c.borrow_mut().insert(key, made.clone()));
     made
@@ -171,19 +311,19 @@ fn ios_icon_rgb(px: u32) -> Result<Vec<u8>, String> {
 }
 
 /// The app's icon at every size the installers use (`--write-icons <folder>`):
-/// `presscraft-<n>.png` from 16 to 1024 pixels (Linux's icon theme), `presscraft.icns` (the Mac),
-/// `presscraft.ico` from 16 to 256 (Windows: the small sizes as 32-bit bitmaps, which every
-/// Windows tool reads, and 256 as PNG) and `presscraft-ios-1024.png` (iPhone and iPad: kept as
-/// packaging/ipados/AppIcon-1024.png, since GitHub's iOS build has no PressCraft to draw it).
+/// `yadesign-<n>.png` from 16 to 1024 pixels (Linux's icon theme), `yadesign.icns` (the Mac),
+/// `yadesign.ico` from 16 to 256 (Windows: the small sizes as 32-bit bitmaps, which every
+/// Windows tool reads, and 256 as PNG) and `yadesign-ios-1024.png` (iPhone and iPad: kept as
+/// packaging/ipados/AppIcon-1024.png, since GitHub's iOS build has no YA! Design to draw it).
 pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     use image::ImageEncoder as _;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     for px in [16, 32, 48, 64, 128, 256, 512, 1024] {
-        std::fs::write(dir.join(format!("presscraft-{px}.png")), icon_png(px)?).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(format!("yadesign-{px}.png")), icon_png(px)?).map_err(|e| e.to_string())?;
     }
     let mut ios = vec![];
     image::codecs::png::PngEncoder::new(&mut ios).write_image(&ios_icon_rgb(1024)?, 1024, 1024, image::ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("presscraft-ios-1024.png"), ios).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("yadesign-ios-1024.png"), ios).map_err(|e| e.to_string())?;
     let sizes = [16u32, 24, 32, 48, 64, 128, 256];
     let mut images: Vec<Vec<u8>> = vec![];
     for &px in &sizes {
@@ -230,7 +370,7 @@ pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     for data in &images {
         ico.extend(data);
     }
-    std::fs::write(dir.join("presscraft.ico"), ico).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("yadesign.ico"), ico).map_err(|e| e.to_string())?;
     // The Mac's .icns, written here because `iconutil` refuses every icon set on macOS 26: one PNG
     // per size, each under the code the Mac reads it by (16 to 512 points at 1× and 2×).
     let mut entries = vec![];
@@ -243,7 +383,7 @@ pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     let mut icns = b"icns".to_vec();
     icns.extend((entries.len() as u32 + 8).to_be_bytes());
     icns.extend(entries);
-    std::fs::write(dir.join("presscraft.icns"), icns).map_err(|e| e.to_string())
+    std::fs::write(dir.join("yadesign.icns"), icns).map_err(|e| e.to_string())
 }
 
 /// The window icon (straight RGBA).
@@ -257,8 +397,8 @@ pub fn window_icon() -> egui::IconData {
 #[cfg(test)]
 mod tests {
     /// packaging/ipados/AppIcon-1024.png (the iPhone and iPad icon) is the app's current icon.
-    /// After changing assets/presscraft-icon.svg, write it again: `PressCraft --write-icons
-    /// <carpeta>` and copy its presscraft-ios-1024.png there.
+    /// After changing assets/yadesign-icon.svg, write it again: `YADesign --write-icons
+    /// <carpeta>` and copy its yadesign-ios-1024.png there.
     #[test]
     fn ios_icon_is_the_current_one() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/ipados/AppIcon-1024.png");

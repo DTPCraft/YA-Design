@@ -1,6 +1,5 @@
-//! The Character and Paragraph panels, with the best of Affinity's (Character, Paragraph and
-//! Typography panels) and InDesign's (Character, Paragraph, OpenType, Justification,
-//! Hyphenation, Tabs, Paragraph Rules and Shading, Keep Options), in PressCraft's look: rows of a
+//! The Character and Paragraph panels (character, paragraph, OpenType typography, justification,
+//! hyphenation, tabs, paragraph rules and shading, keep options), in YA! Design's look: rows of a
 //! name and its field across the card, groups that fold. A change goes only where it changed, so
 //! a selection of mixed sizes keeps them when its colour changes.
 
@@ -163,8 +162,7 @@ impl App {
             crate::theme::checkbox(ui, &mut v.strike, "Tachado");
             crate::theme::checkbox(ui, &mut v.nobreak, "No separar").tip("Nunca se parte al final de una línea");
         });
-        // OpenType (Affinity's Typography, InDesign's OpenType menu): what the font offers is
-        // listed with its stylistic sets.
+        // OpenType: what the font offers is listed with its stylistic sets.
         let font = self.fonts.face(&cf.family, &cf.style);
         fold_section(ui, &pal, "char-ot", "Tipografía (OpenType)", false, |ui| {
             let has = |t: &[u8; 4]| font.as_ref().map(|f| f.has_feature(t)).unwrap_or(true);
@@ -205,7 +203,7 @@ impl App {
                 });
             }
         });
-        // InDesign's Underline and Strikethrough Options.
+        // Underline and strikethrough options.
         fold_section(ui, &pal, "char-lines", "Subrayado y tachado", false, |ui| {
             for (title, o) in [("Subrayado", &mut v.under), ("Tachado", &mut v.strike_opts)] {
                 ui.label(RichText::new(title).size(11.0).color(pal.muted));
@@ -229,7 +227,7 @@ impl App {
         });
         // The font row, drawn last into its place: its family and style lists are the panel's
         // last controls, so nothing under them answers for them (Accessibility's hit test, which
-        // font managers such as FontCraft use to pick a style, goes by that order).
+        // font managers such as YA! Font use to pick a style, goes by that order).
         ui.scope_builder(egui::UiBuilder::new().max_rect(font_row).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             picked = self.font_picker(ui, &cf);
         });
@@ -261,7 +259,7 @@ impl App {
         let pal = self.pal;
         let char_styles: Vec<String> = self.tab().map(|t| t.doc.char_styles.iter().map(|c| c.name.clone()).collect()).unwrap_or_default();
         // Alignment: the four usual ones, then how a justified paragraph's last line goes and
-        // the spine (InDesign's nine).
+        // the spine (nine in all).
         ui.horizontal(|ui| {
             for (icon, a, tip) in [("text-align-start", Align::Left, "Izquierda"), ("text-align-center", Align::Center, "Centro"), ("text-align-end", Align::Right, "Derecha"), ("text-align-justify", Align::Justify, "Justificar")] {
                 let on = v.align == a || (a == Align::Justify && matches!(v.align, Align::JustifyAll | Align::JustifyCenter | Align::JustifyRight));
@@ -464,7 +462,7 @@ impl App {
                     num(ui, &mut s.pad[3], 0.0..=100.0, "");
                 });
             }
-            // InDesign's Paragraph Border: each side its own weight.
+            // Paragraph border: each side its own weight.
             let mut on = v.border.is_some();
             if crate::theme::checkbox(ui, &mut on, "Borde").changed() {
                 v.border = on.then(ParaBorder::default);
@@ -508,7 +506,7 @@ impl App {
             let w = ui.available_width();
             crate::theme::segmented(ui, &pal, &mut v.grid, &[(GridAlign::None, "No alinear"), (GridAlign::All, "Todas las líneas"), (GridAlign::First, "Solo la primera")], w);
         });
-        // InDesign's Nested Styles (Affinity's Initial Words): character styles on the start.
+        // Nested styles: character styles on the start.
         fold_section(ui, &pal, "para-nested", "Estilos anidados", false, |ui| {
             if char_styles.is_empty() {
                 small_label(ui, &pal, "Crea un estilo de carácter para usarlo aquí.");
@@ -551,7 +549,7 @@ impl App {
                 v.nested.push(NestedStyle { style: char_styles.first().cloned().unwrap_or_default(), count: 1, unit: NestUnit::Words, through: true });
             }
         });
-        // InDesign's GREP Styles: a character style on what a pattern finds.
+        // GREP styles: a character style on what a pattern finds.
         fold_section(ui, &pal, "para-grep", "Estilos GREP", false, |ui| {
             let mut del = None;
             for (i, gs) in v.grep.iter_mut().enumerate() {

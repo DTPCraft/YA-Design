@@ -390,7 +390,7 @@ impl App {
         let stroke_r = Rect::from_min_size(rect.min + Vec2::new(size * 0.7, size * 0.25), Vec2::splat(size));
         let order = if self.color_target == ColorTarget::Fill { [(stroke_r, false), (fill_r, true)] } else { [(fill_r, true), (stroke_r, false)] };
         for (r, is_fill) in order {
-            let resp = ui.interact(r, ui.id().with(("chip", is_fill)), Sense::click_and_drag()).tip(if is_fill { "Relleno (arrástralo a un objeto para aplicarlo)" } else { "Trazo (arrástralo a un objeto para aplicarlo)" });
+            let resp = ui.interact(r, ui.scope_id().with(("chip", is_fill)), Sense::click_and_drag()).tip(if is_fill { "Relleno (arrástralo a un objeto para aplicarlo)" } else { "Trazo (arrástralo a un objeto para aplicarlo)" });
             // Dragged onto any object of the canvas, it gives it this fill or stroke.
             crate::dropstyle::source(&resp, if is_fill { crate::dropstyle::StyleDrop::Fill(shown_fill.clone()) } else { crate::dropstyle::StyleDrop::Stroke(shown_stroke.clone()) });
             if is_fill {
@@ -416,7 +416,7 @@ impl App {
         let bg_r = Rect::from_min_size(rect.min + Vec2::new(12.0, 8.0), Vec2::splat(18.0));
         crate::theme::paint_chip(ui.painter(), bg_r, &Paint::Solid(self.bg), 3.0);
         crate::theme::paint_chip(ui.painter(), fg_r, &Paint::Solid(self.fg), 3.0);
-        let resp = ui.interact(rect, ui.id().with("fgbg"), Sense::click()).tip("Color principal y secundario (X los intercambia, D restablece)");
+        let resp = ui.interact(rect, ui.scope_id().with("fgbg"), Sense::click()).tip("Color principal y secundario (X los intercambia, D restablece)");
         if resp.clicked() {
             self.show_panel(0);
         }
@@ -614,11 +614,11 @@ impl App {
         if !self.modes_open {
             return;
         }
-        let bar = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new("modes-bar-rect"))).unwrap_or(Rect::from_min_size(egui::pos2(12.0, 36.0), Vec2::splat(1.0)));
+        let bar = ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique("modes-bar-rect"))).unwrap_or(Rect::from_min_size(egui::pos2(12.0, 36.0), Vec2::splat(1.0)));
         let pal = self.pal;
         let visible = self.settings.visible_modes();
         let mut toggle: Option<Persona> = None;
-        let area = egui::Area::new(egui::Id::new("modes-popover")).order(egui::Order::Foreground).fixed_pos(bar.left_bottom() + Vec2::new(-2.0, 10.0)).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("modes-popover")).order(egui::Order::Foreground).fixed_pos(bar.left_bottom() + Vec2::new(-2.0, 10.0)).show(ctx, |ui| {
             egui::Frame::popup(&ctx.global_style()).corner_radius(12).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                 ui.set_width(340.0);
                 ui.label(RichText::new("Modos").font(crate::theme::semibold(14.0)).color(pal.ink)).tip("Elige qué modos muestra la barra; siempre van en este orden.");

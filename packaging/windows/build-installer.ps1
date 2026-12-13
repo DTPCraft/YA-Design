@@ -1,5 +1,5 @@
-﻿# PressCraft for Windows: builds it for x64 and for ARM64 and makes one installer that installs the
-# right one on each PC: target\dist\PressCraft-<version>-Windows-Setup.exe.
+﻿# YA! Design for Windows: builds it for x64 and for ARM64 and makes one installer that installs the
+# right one on each PC: target\dist\YA-Design-<version>-Windows-Setup.exe.
 #
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1           builds first
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1 -NoBuild  uses the programs already built
@@ -23,7 +23,7 @@ if (-not $NoBuild) {
     }
 }
 foreach ($t in $Targets) {
-    if (-not (Test-Path "target\$t\release\PressCraft.exe")) { throw "Falta target\$t\release\PressCraft.exe: compílalo primero (sin -NoBuild)." }
+    if (-not (Test-Path "target\$t\release\YADesign.exe")) { throw "Falta target\$t\release\YADesign.exe: compílalo primero (sin -NoBuild)." }
 }
 
 # Both programs carry Microsoft's C runtime inside (.cargo/config.toml: +crt-static). One that asks
@@ -31,18 +31,18 @@ foreach ($t in $Targets) {
 # as many ARM64 PCs are: «no se encontró VCRUNTIME140.dll».
 . (Join-Path $PSScriptRoot 'pe-imports.ps1')
 foreach ($t in $Targets) {
-    $exe = Join-Path $App "target\$t\release\PressCraft.exe"
+    $exe = Join-Path $App "target\$t\release\YADesign.exe"
     $needs = @(Get-VcRuntimeImports $exe)
     if ($needs.Count -gt 0) { throw "$exe pide $($needs -join ', '), que muchos PC (sobre todo ARM64) no tienen: compílalo con el runtime de C dentro (.cargo/config.toml)." }
     Write-Host "${t}: no necesita el Visual C++ Redistributable."
 }
 
-# The icon, drawn by PressCraft itself. The x64 build runs on every 64-bit PC (on ARM64 ones,
-# emulated). PressCraft is a window program, so Start-Process waits for it explicitly.
+# The icon, drawn by YA! Design itself. The x64 build runs on every 64-bit PC (on ARM64 ones,
+# emulated). YA! Design is a window program, so Start-Process waits for it explicitly.
 $Icons = Join-Path $App 'target\dist\windows\icons'
 New-Item -ItemType Directory -Force $Icons | Out-Null
-$p = Start-Process -FilePath (Join-Path $App 'target\x86_64-pc-windows-msvc\release\PressCraft.exe') -ArgumentList '--write-icons', "`"$Icons`"" -Wait -PassThru -NoNewWindow
-if ($p.ExitCode -ne 0 -or -not (Test-Path "$Icons\presscraft.ico")) { throw 'No se pudieron escribir los iconos.' }
+$p = Start-Process -FilePath (Join-Path $App 'target\x86_64-pc-windows-msvc\release\YADesign.exe') -ArgumentList '--write-icons', "`"$Icons`"" -Wait -PassThru -NoNewWindow
+if ($p.ExitCode -ne 0 -or -not (Test-Path "$Icons\yadesign.ico")) { throw 'No se pudieron escribir los iconos.' }
 
 # Inno Setup's compiler (ISCC.exe), whatever version installed it and wherever: «Inno Setup 6»,
 # «Inno Setup 7» or any later folder, found on the PATH, where its installer recorded it in
@@ -54,7 +54,7 @@ if ($p.ExitCode -ne 0 -or -not (Test-Path "$Icons\presscraft.ico")) { throw 'No 
 # a version of 0.0.0.0 means «not said», never «too old».
 $MinVersion = [version]'6.3'
 # Where this script installs it itself when nothing else can (a folder of the user's).
-$OwnInno = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup (PressCraft)'
+$OwnInno = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup (YA! Design)'
 $Looked = New-Object System.Collections.Generic.List[string]
 
 # A version written as text («6.7.3», «6.7.3.0»), or $null when it isn't there or is all zeros.
@@ -163,7 +163,7 @@ function Install-InnoSetup {
         # The latest version its makers published; if GitHub doesn't answer, the one known to work.
         $url = $null
         try {
-            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/jrsoftware/issrc/releases/latest' -Headers @{ 'User-Agent' = 'PressCraft-build' }
+            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/jrsoftware/issrc/releases/latest' -Headers @{ 'User-Agent' = 'YA-Design-build' }
             $url = ($release.assets | Where-Object { $_.name -match '^innosetup-[\d.]+\.exe$' } | Select-Object -First 1).browser_download_url
         } catch {
             Write-Warning "No se pudo preguntar a GitHub por la última versión de Inno Setup: $($_.Exception.Message)"
@@ -191,7 +191,7 @@ if (-not $Iscc) {
     }
 }
 
-& $Iscc "/DAppVersion=$Version" (Join-Path $App 'packaging\windows\PressCraft.iss')
+& $Iscc "/DAppVersion=$Version" (Join-Path $App 'packaging\windows\yadesign.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup no pudo crear el instalador.' }
-$Setup = Join-Path $App "target\dist\PressCraft-$Version-Windows-Setup.exe"
+$Setup = Join-Path $App "target\dist\YA-Design-$Version-Windows-Setup.exe"
 Write-Host "Listo: $Setup ($([math]::Round((Get-Item $Setup).Length / 1MB, 1)) MB)"

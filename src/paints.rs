@@ -632,7 +632,7 @@ pub fn pattern_tile(pf: &PatternFill, k: f64) -> Pixmap {
             let h = s / 2.0;
             let k = 0.552_284_8f32;
             let mut st = tiny_skia::PathBuilder::new();
-            let mut quarter = |st: &mut tiny_skia::PathBuilder, cx: f32, cy: f32, r: f32, a0: f32| {
+            let quarter = |st: &mut tiny_skia::PathBuilder, cx: f32, cy: f32, r: f32, a0: f32| {
                 let (s0, c0) = a0.sin_cos();
                 let (s1, c1) = (a0 + std::f32::consts::FRAC_PI_2).sin_cos();
                 st.move_to(cx + r * c0, cy + r * s0);

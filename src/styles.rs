@@ -1,13 +1,13 @@
 //! Estilo and Símbolos.
 //!
-//! Estilo shows what the selection is made of, whatever it is (Affinity's Appearance and
-//! Illustrator's Appearance panel, in Pixelmator's cards): artistic or paragraph text with its
+//! Estilo shows what the selection is made of, whatever it is (an appearance panel, in
+//! YA! Design's cards): artistic or paragraph text with its
 //! character and paragraph options, its fills and strokes (every kind of fill; width, dashes,
 //! arrowheads and markers, variable width, brushes and motifs), its effects, and the styles saved
-//! in the document (Illustrator's graphic styles, Affinity's styles), applied with a click.
+//! in the document (graphic styles), applied with a click.
 //!
 //! Símbolos keeps objects once in the document and places them as instances that follow them
-//! when they change (Illustrator's and Affinity's symbols). Patterns for fills and motifs for
+//! when they change. Patterns for fills and motifs for
 //! lines are made from the selection the same way.
 
 use crate::app::App;

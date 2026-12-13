@@ -1,21 +1,26 @@
-# Subir PressCraft a GitHub con GitHub Desktop
+# Subir YA! Design a GitHub con GitHub Desktop
 
-Estas instrucciones publican PressCraft en tu cuenta de GitHub usando la app **GitHub Desktop**
+Estas instrucciones publican YA! Design en tu cuenta de GitHub usando la app **GitHub Desktop**
 (ya está instalada en este Mac). GitHub Desktop solo está en inglés, así que los botones aparecen
 aquí con su nombre en inglés y su traducción.
 
+**Si ya está publicado** (la carpeta `app` ya es un repositorio enlazado con GitHub, llamado
+`YA-Design`): no hace falta repetir los pasos 1 a 6. Para enviar los cambios, ve al paso 8; si
+GitHub Desktop no encuentra la carpeta porque se movió o cambió de nombre, mira «Problemas
+frecuentes».
+
 ## Antes de empezar
 
-**Qué se sube.** Solo la carpeta `app` (dentro de *Documentos ▸ Craft Anything ▸ PressCraft*): el
-código, los iconos, el README, la hoja de ruta y el flujo que compila PressCraft para cada sistema.
-Son unos 300 archivos y menos de 3 MB.
+**Qué se sube.** Solo la carpeta `app` (dentro de *Documentos ▸ Craft Anything ▸ YA! Design*): el
+código, los iconos, el README, la hoja de ruta y el flujo que compila YA! Design para cada sistema.
+Son unos 800 archivos y unos 11 MB.
 
 **Qué no se sube.** El archivo `.gitignore` de la carpeta deja fuera:
 
 - `target`: las compilaciones, de varios gigas.
 - `shots`: las capturas de las pruebas.
-- `research`: las capturas de Pixelmator Pro, Affinity y otras apps, que no son tuyas.
-- Los archivos `.DS_Store` del Finder.
+- `research`: las notas y capturas de consulta, que no son tuyas.
+- Los archivos `.DS_Store` que crea macOS en cada carpeta.
 
 Tampoco se sube nada de fuera de `app`, como los registros de Craft Anything.
 
@@ -46,9 +51,10 @@ Cada cambio que publicas lleva un nombre y un correo. Para no mostrar tu correo 
 ## 3. Convertir la carpeta `app` en un repositorio
 
 1. Menú **File ▸ Add Local Repository…** (Añadir repositorio local).
-2. Pulsa **Choose…** y elige la carpeta **app** (*Documentos ▸ Craft Anything ▸ PressCraft ▸ app*).
-3. Aparecerá *«This directory does not appear to be a Git repository»* (esta carpeta aún no es un
-   repositorio). Es lo normal: pulsa el enlace **create a repository** (crear un repositorio).
+2. Pulsa **Choose…** y elige la carpeta **app** (*Documentos ▸ Craft Anything ▸ YA! Design ▸ app*).
+3. Si aparece *«This directory does not appear to be a Git repository»* (esta carpeta aún no es un
+   repositorio), pulsa el enlace **create a repository** (crear un repositorio). Si no aparece, la
+   carpeta ya es un repositorio: pasa al paso 6.
 
 ## 4. Crear el repositorio
 
@@ -57,8 +63,8 @@ En el cuadro **Create a New Repository**:
 | Campo | Qué poner |
 | --- | --- |
 | **Name** | Déjalo como está («app»). El nombre que verá todo el mundo se pone en el paso 6. Si lo cambias aquí, se crearía otra carpeta vacía. |
-| **Description** | `Ilustración, maquetación y fotografía en una sola app (Draw, Form y Pixel)` |
-| **Local Path** | Déjalo como está (la carpeta *PressCraft*). |
+| **Description** | `YA! Design: ilustración, maquetación y fotografía en una sola app` |
+| **Local Path** | Déjalo como está (la carpeta *YA! Design*). |
 | **Initialize this repository with a README** | Desmarcado: ya hay uno. |
 | **Git Ignore** | **None** (ninguno): ya hay uno. |
 | **License** | La que hayas elegido, o **None** para decidirlo después. |
@@ -70,7 +76,7 @@ archivos.
 
 Abre la pestaña **History** (historial) y pulsa **Initial commit**. En la lista deben aparecer
 `.github/workflows/build.yml`, `Cargo.toml`, `Cargo.lock`, `README.md`, `ROADMAP.md`, `build.rs` y
-las carpetas `assets`, `mobile`, `packaging` (los instaladores) y `src`.
+las carpetas `assets`, `mobile`, `packaging` (los instaladores), `src` y `vendor`.
 
 En esa lista **no deben aparecer** `target`, `shots` ni `research`. Si aparecen, no publiques todavía:
 el archivo `.gitignore` no está en la carpeta. En el Finder, pulsa ⇧⌘. para ver los archivos ocultos
@@ -79,7 +85,7 @@ y comprueba que está dentro de `app`.
 ## 6. Publicar en GitHub
 
 1. Pulsa **Publish repository** (publicar repositorio), en la barra de arriba.
-2. En **Name**, cambia «app» por **PressCraft**.
+2. En **Name**, cambia «app» por **YA-Design** (GitHub no admite «!» ni espacios en el nombre).
 3. **Description**: la misma del paso 4.
 4. **Keep this code private** (mantener el código privado):
    - marcado: solo tú (y quien invites) lo ve;
@@ -93,28 +99,28 @@ Al terminar, **Repository ▸ View on GitHub** abre la página del repositorio e
 
 ## 7. Las compilaciones automáticas
 
-Cada vez que publicas cambios, GitHub compila PressCraft solo, con el flujo «Compilar», y crea
+Cada vez que publicas cambios, GitHub compila YA! Design solo, con el flujo «Compilar», y crea
 **un instalador universal por sistema**: cada uno lleva las dos versiones de su sistema e instala
 la del procesador del equipo.
 
 | Trabajo | Instalador | Para |
 | --- | --- | --- |
-| macOS (Apple Silicon e Intel) · .dmg | `PressCraft-<versión>-macOS.dmg` | todos los Mac con macOS 10.15 o posterior |
-| Windows (x64 y ARM64) · instalador | `PressCraft-<versión>-Windows-Setup.exe` | PC con Windows 10 u 11 de 64 bits, Intel, AMD o ARM |
-| Linux (x64 y ARM64) · .deb | `presscraft_<versión>_all.deb` | Debian, Ubuntu y derivados, en PC o en ARM |
-| Android (ARM64 y x64) · .apk | `PressCraft-<versión>-Android.apk` | teléfonos, tabletas, Chromebooks y emuladores |
-| iPhone y iPad · .ipa | `PressCraft-<versión>-iOS.ipa` | iPhone y iPad con iOS o iPadOS 15 o posterior |
+| macOS (Apple Silicon e Intel) · .dmg | `YA-Design-<versión>-macOS.dmg` | todos los Mac con macOS 10.15 o posterior |
+| Windows (x64 y ARM64) · instalador | `YA-Design-<versión>-Windows-Setup.exe` | PC con Windows 10 u 11 de 64 bits, Intel, AMD o ARM |
+| Linux (x64 y ARM64) · .deb | `yadesign_<versión>_all.deb` | Debian, Ubuntu y derivados, en PC o en ARM |
+| Android (ARM64 y x64) · .apk | `YA-Design-<versión>-Android.apk` | teléfonos, tabletas, Chromebooks y emuladores |
+| iPhone y iPad · .ipa | `YA-Design-<versión>-iOS.ipa` | iPhone y iPad con iOS o iPadOS 15 o posterior |
 
 Cada trabajo también **prueba su instalador**: lo instala, comprueba que eligió el programa del
-procesador del equipo, que PressCraft arranca y, en Windows y Linux, que se desinstala sin dejar
+procesador del equipo, que YA! Design arranca y, en Windows y Linux, que se desinstala sin dejar
 nada. El .deb se prueba además en un equipo ARM64 emulado. El .ipa se abre y se revisa por dentro
-(programa para iPhone y iPad, versión, iconos y firma).
+(programa para iPhone y iPad, nombre, versión, iconos y firma).
 
 1. En la página del repositorio, abre la pestaña **Actions**.
 2. Pulsa la ejecución más reciente de **Compilar**. La primera tarda entre 20 y 40 minutos; las
    siguientes, menos, porque GitHub guarda lo ya compilado.
-3. Al acabar, el apartado **Artifacts** del final tiene un archivo por sistema: **PressCraft-macOS**,
-   **PressCraft-Windows**, **PressCraft-Linux**, **PressCraft-iOS** y **PressCraft-Android**. Cada
+3. Al acabar, el apartado **Artifacts** del final tiene un archivo por sistema: **YA-Design-macOS**,
+   **YA-Design-Windows**, **YA-Design-Linux**, **YA-Design-iOS** y **YA-Design-Android**. Cada
    uno es un .zip con el instalador dentro.
 4. Para compilar sin publicar nada nuevo: **Actions ▸ Compilar ▸ Run workflow**.
 
@@ -132,11 +138,10 @@ cada instalador la primera vez (los avisos de macOS y de Windows): README.md, ap
 
 ## 8. Publicar los cambios siguientes
 
-Cuando PressCraft cambie (por ejemplo, después de una nueva ronda en Craft Anything):
+Cuando YA! Design cambie (por ejemplo, después de una nueva ronda en Craft Anything):
 
 1. Abre GitHub Desktop: en **Changes** (cambios) verás los archivos modificados.
-2. Abajo a la izquierda, escribe un resumen corto del cambio, por ejemplo `Barra de herramientas a
-   la izquierda`.
+2. Abajo a la izquierda, escribe un resumen corto del cambio, por ejemplo `Nuevo nombre: YA! Design`.
 3. Pulsa **Commit to main** (guardar el cambio).
 4. Pulsa **Push origin** (enviarlo a GitHub). Se compila de nuevo solo.
 
@@ -155,15 +160,16 @@ instaladores en la página del repositorio (**Releases**), con su número de ver
    **Create Tag**.
 3. Pulsa **Push origin**: envía la etiqueta.
 
-GitHub compila todo y, si todo sale bien, crea la versión **PressCraft 0.3.0** en **Releases** con
+GitHub compila todo y, si todo sale bien, crea la versión **YA! Design 0.3.0** en **Releases** con
 los cinco instaladores (también el .ipa de iPhone y iPad). En un repositorio privado solo la ven
 las personas con acceso a él.
 
 ## El paquete de Android y su firma
 
-La compilación de Android produce un solo archivo, **PressCraft-<versión>-Android.apk**, que sirve
+La compilación de Android produce un solo archivo, **YA-Design-<versión>-Android.apk**, que sirve
 para teléfonos y tabletas (ARM64) y para emuladores y Chromebooks (x64). Android solo instala
-paquetes firmados.
+paquetes firmados. Su identificador es `app.yadesign`: si tenías instalada la app con su nombre
+anterior, Android la trata como otra app (se puede desinstalar la vieja).
 
 **Sin hacer nada:** cada compilación crea una clave de prueba. El paquete se instala para probarlo,
 pero cada versión lleva una clave distinta. Para actualizar, desinstala la anterior.
@@ -191,19 +197,22 @@ En la página del repositorio:
 
 ## Problemas frecuentes
 
-- **«A repository with this name already exists»**: ya tienes un repositorio llamado PressCraft
+- **GitHub Desktop dice que no encuentra el repositorio** («Can't find…»): la carpeta se movió o se
+  renombró (ahora está en *Documentos ▸ Craft Anything ▸ YA! Design ▸ app*). Pulsa **Locate…** y
+  elige esa carpeta `app`.
+- **El repositorio aún tiene el nombre anterior en GitHub**: en su página, **Settings ▸ General ▸
+  Repository name**, escribe `YA-Design` y pulsa **Rename**. GitHub redirige la dirección antigua;
+  en GitHub Desktop, **Repository ▸ Repository Settings… ▸ Remote** debe terminar en
+  `YA-Design.git`. La descripción se cambia en la página principal del repositorio (rueda junto a
+  **About**).
+- **«A repository with this name already exists»**: ya tienes un repositorio llamado YA-Design
   en GitHub. Elige otro nombre o borra el antiguo en su página (**Settings ▸ Delete this repository**).
 - **«Authentication failed»** al publicar: cierra sesión y vuelve a entrar en **Settings… ▸
   Accounts**.
-- **Archivos de más de 100 MB**: GitHub los rechaza. PressCraft no tiene ninguno; si aparece alguno,
-  probablemente se coló algo de `target`. Revisa el paso 5.
-- **Android: «Did not expect a `[workspace]`»**: ocurría en la primera versión publicada y ya está
-  corregido. Envía los cambios (**Commit to main ▸ Push origin**) y se compilará de nuevo.
+- **Archivos de más de 100 MB**: GitHub los rechaza. YA! Design no tiene ninguno (el mayor ocupa
+  menos de 0,5 MB); si aparece alguno, probablemente se coló algo de `target`. Revisa el paso 5.
 - **«The configuration 'macos-14-…' is not supported»**: GitHub retira las versiones antiguas de
   macOS. Las compilaciones para Mac, iPhone y iPad ya piden la versión vigente (`macos-latest`).
   Envía los cambios y se compilará de nuevo.
-- **Linux ARM64 «Waiting for a runner»**: ocurría porque los equipos ARM de GitHub no siempre están
-  disponibles en repositorios privados. Ahora las dos versiones de Linux se compilan en el mismo
-  equipo y la de ARM64 se prueba en un equipo emulado, así que no hay que esperar a ninguno.
 - **«Publicar la versión» falla con «already exists»**: ya hay una versión con esa etiqueta. Usa un
   número nuevo (paso 9).

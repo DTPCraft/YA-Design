@@ -1,4 +1,4 @@
-//! PressCraft's look: the same family as FontCraft (the person's font manager) — the system font,
+//! YA! Design's look: the same family as YA! Font (the person's font manager) — the system font,
 //! macOS colours for the light and dark look, floating rounded cards with a soft shadow and a
 //! hairline edge, neutral grey selections — and the controls a creative app needs (icon buttons,
 //! segmented controls, compact number fields, colour chips) drawn to Apple's guidelines.
@@ -19,7 +19,7 @@ pub struct Pal {
     /// The floating cards (tools, studio panels).
     pub card: Color32,
     pub hover: Color32,
-    /// Selected rows and tools: neutral grey, as Finder and FontCraft show their selection.
+    /// Selected rows and tools: neutral grey, as YA! Font shows its selection.
     pub sel: Color32,
     pub field: Color32,
     /// Behind the pages.
@@ -52,7 +52,7 @@ impl Pal {
                 hover: mix(panel, Color32::WHITE, 0.10),
                 sel: mix(panel, Color32::WHITE, 0.17),
                 field: Color32::from_rgb(0x1F, 0x1F, 0x22),
-                // Pixelmator Pro's canvas: as dark as the window, so the lighter cards float on it.
+                // The canvas: as dark as the window, so the lighter cards float on it.
                 pasteboard: Color32::from_rgb(0x1A, 0x1A, 0x1B),
                 warn: Color32::from_rgb(0xE8, 0x9A, 0x5A),
                 ok: Color32::from_rgb(0x32, 0xD1, 0x5A),
@@ -73,7 +73,7 @@ impl Pal {
                 hover: Color32::from_rgb(0xEA, 0xEA, 0xEE),
                 sel: Color32::from_rgb(0xDE, 0xDE, 0xE3),
                 field: Color32::WHITE,
-                // Pixelmator Pro's light canvas: a pale grey under the white cards.
+                // The light canvas: a pale grey under the white cards.
                 pasteboard: Color32::from_rgb(0xE2, 0xE2, 0xE7),
                 warn: Color32::from_rgb(0xC0, 0x6A, 0x2B),
                 ok: Color32::from_rgb(0x1E, 0x9E, 0x45),
@@ -126,7 +126,7 @@ impl Pal {
     }
 }
 
-/// The system's interface font (San Francisco on macOS, read in place), as FontCraft uses it; a
+/// The system's interface font (San Francisco on macOS, read in place), as YA! Font uses it; a
 /// semibold cut for titles through the font's weight axis.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -232,7 +232,7 @@ struct NoteBook {
 fn note_book<R>(ctx: &egui::Context, f: impl FnOnce(&mut NoteBook) -> R) -> R {
     let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| {
-        let b = d.get_temp_mut_or_default::<NoteBook>(egui::Id::new("theme-notes"));
+        let b = d.get_temp_mut_or_default::<NoteBook>(egui::Id::unique("theme-notes"));
         if b.pass != pass {
             let now = std::mem::take(&mut b.now);
             b.kept.extend(now);
@@ -278,7 +278,7 @@ pub fn note(ui: &Ui, text: impl Into<String>) {
 
 pub const CARD_RADIUS: u8 = 12;
 
-/// FontCraft's floating card: soft shadow, fill and hairline edge.
+/// YA! Font's floating card: soft shadow, fill and hairline edge.
 pub fn paint_card(ui: &Ui, rect: Rect, pal: &Pal) {
     let p = ui.painter();
     let shadow = Shadow { offset: [0, 2], blur: 14, spread: 0, color: Color32::from_black_alpha(if pal.dark { 90 } else { 26 }) };
@@ -381,9 +381,9 @@ pub fn combo(id: impl std::hash::Hash + std::fmt::Debug) -> egui::ComboBox<'stat
     egui::ComboBox::from_id_salt(id).icon(combo_icon)
 }
 
-/// The track of a group of related controls, the way Affinity groups its personas and view
-/// options: a capsule a little darker than the bar, with a hairline edge. Every group of
-/// controls in PressCraft uses it.
+/// The track of a group of related controls (the modes, the view options): a capsule a little
+/// darker than the bar, with a hairline edge. Every group of
+/// controls in YA! Design uses it.
 pub fn capsule_track(p: &egui::Painter, r: Rect, pal: &Pal) {
     let radius = CornerRadius::same((r.height() / 2.0).round() as u8);
     let fill = if pal.dark { Color32::from_rgb(0x16, 0x16, 0x17) } else { Color32::from_rgb(0xE6, 0xE6, 0xEA) };
@@ -392,8 +392,8 @@ pub fn capsule_track(p: &egui::Painter, r: Rect, pal: &Pal) {
     p.rect_stroke(r, radius, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
 }
 
-/// The chosen item inside a capsule track: the accent (the chosen mode, as Affinity marks its
-/// persona) or a raised neutral knob (the chosen view and other options).
+/// The chosen item inside a capsule track: the accent (the chosen mode) or a raised neutral
+/// knob (the chosen view and other options).
 pub fn capsule_knob(p: &egui::Painter, r: Rect, pal: &Pal, accent: bool) {
     let radius = CornerRadius::same((r.height() / 2.0).round() as u8);
     if accent {
@@ -410,7 +410,7 @@ pub fn capsule_divider(p: &egui::Painter, x: f32, r: Rect, pal: &Pal) {
     p.line_segment([Pos2::new(x, r.top() + 6.0), Pos2::new(x, r.bottom() - 6.0)], Stroke::new(1.0, c));
 }
 
-/// The anchor of a resize (Pixelmator's): a small page with its eight reference points round it
+/// The anchor of a resize: a small page with its eight reference points round it
 /// and its centre; the chosen one filled, arrows from it to where the page grows. True when it
 /// changed. `anchor` is (column, row), each 0..=2.
 pub fn anchor_picker(ui: &mut Ui, pal: &Pal, anchor: &mut (u8, u8)) -> bool {
@@ -425,7 +425,7 @@ pub fn anchor_picker(ui: &mut Ui, pal: &Pal, anchor: &mut (u8, u8)) -> bool {
         for col in 0..3u8 {
             let c = egui::pos2(page.left() + page.width() * col as f32 / 2.0, page.top() + page.height() * row as f32 / 2.0);
             let hit = Rect::from_center_size(c, Vec2::splat(16.0));
-            let resp = ui.interact(hit, ui.id().with(("anchor", col, row)), Sense::click());
+            let resp = ui.interact(hit, ui.scope_id().with(("anchor", col, row)), Sense::click());
             let on = *anchor == (col, row);
             if on {
                 ui.painter().circle_filled(c, 5.0, pal.accent);
@@ -442,8 +442,8 @@ pub fn anchor_picker(ui: &mut Ui, pal: &Pal, anchor: &mut (u8, u8)) -> bool {
     changed
 }
 
-/// macOS segmented control in PressCraft's grouping style: options side by side in a capsule
-/// track (Affinity's), the chosen one raised.
+/// macOS segmented control in YA! Design's grouping style: options side by side in a capsule
+/// track, the chosen one raised.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, pal: &Pal, value: &mut T, options: &[(T, &str)], width: f32) -> bool {
     let h = 24.0;
     let n = options.len().max(1) as f32;
@@ -481,7 +481,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, pal: &Pal, value: &mut T, opt
     changed
 }
 
-/// What the overflow check (PRESSCRAFT_TEST=overflow) is looking at: the mode and what's open.
+/// What the overflow check (YADESIGN_TEST=overflow) is looking at: the mode and what's open.
 pub static OVERFLOW_AT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// Cards, palettes and windows whose content ran past their right edge: where, which, and by
 /// how many points (the most seen).
@@ -505,14 +505,14 @@ pub fn note_overflow(what: &str, over: f32) {
     }
 }
 
-/// A group of options set apart as Pixelmator Pro does in its tool options: a rounded card a
+/// A group of options set apart in the tool options: a rounded card a
 /// shade lighter than the panel, its title (and, when given, a checkbox that turns it on and off)
 /// at the top. Returns what `add` returns, or None when the checkbox is off (the content is then
 /// hidden).
 pub fn section<R>(ui: &mut Ui, pal: &Pal, title: &str, switch: Option<&mut bool>, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
-    let key = ui.id().with(("section-open", title));
+    let key = ui.scope_id().with(("section-open", title));
     let mut open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(true);
-    let reveal_key = egui::Id::new("section-reveal");
+    let reveal_key = egui::Id::unique("section-reveal");
     let reveal = ui.data(|d| d.get_temp::<String>(reveal_key)).is_some_and(|t| t == title);
     if reveal {
         open = true;
@@ -577,7 +577,7 @@ pub fn section_frame(pal: &Pal) -> egui::Frame {
 /// A section card whose title row folds it (the system's chevron at the right, pointing down
 /// when open), remembered under `id`. Returns what `add` returns while it is open.
 pub fn fold_section<R>(ui: &mut Ui, pal: &Pal, id: &str, title: &str, default_open: bool, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
-    let key = ui.id().with(("fold", id));
+    let key = ui.scope_id().with(("fold", id));
     let mut open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(default_open);
     ui.add_space(3.0);
     section_frame(pal)
@@ -610,12 +610,6 @@ pub fn fold_section<R>(ui: &mut Ui, pal: &Pal, id: &str, title: &str, default_op
         .inner
 }
 
-/// An on/off option without a name of its own (the name is beside it): the app's checkbox — on/off
-/// options are always checkboxes, never sliding switches (the person's rule).
-pub fn toggle(ui: &mut Ui, _pal: &Pal, on: &mut bool) -> Response {
-    ui.add(Check::new(on, ""))
-}
-
 /// The checkbox drawn in a given place (over a row that answers clicks of its own: a section's
 /// title row, which has one at most).
 pub fn toggle_in(ui: &mut Ui, pal: &Pal, r: Rect, on: &mut bool) -> Response {
@@ -639,17 +633,23 @@ pub const CHECK_SIZE: f32 = 14.0;
 pub struct Check<'a> {
     on: &'a mut bool,
     text: egui::WidgetText,
+    mixed: bool,
 }
 
 impl<'a> Check<'a> {
     pub fn new(on: &'a mut bool, text: impl Into<egui::WidgetText>) -> Self {
-        Check { on, text: text.into() }
+        Check { on, text: text.into(), mixed: false }
+    }
+    /// Partly on (a dash instead of the tick): some of what it stands for is on and some isn't.
+    pub fn mixed(mut self, mixed: bool) -> Self {
+        self.mixed = mixed;
+        self
     }
 }
 
 impl egui::Widget for Check<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
-        let Check { on, text } = self;
+        let Check { on, text, mixed } = self;
         let gap = 6.0;
         let galley = (!text.is_empty()).then(|| text.into_galley(ui, None, (ui.available_width() - CHECK_SIZE - gap).max(10.0), egui::TextStyle::Body));
         let text_size = galley.as_ref().map(|g| g.size()).unwrap_or(Vec2::ZERO);
@@ -665,7 +665,14 @@ impl egui::Widget for Check<'_> {
         if ui.is_rect_visible(rect) {
             let pal = Pal::new(ui.visuals().dark_mode);
             let square = Rect::from_center_size(Pos2::new(rect.left() + CHECK_SIZE / 2.0, rect.center().y), Vec2::splat(CHECK_SIZE));
-            paint_check(ui, &pal, square, *on, &resp);
+            paint_check(ui, &pal, square, *on || mixed, &resp);
+            if mixed && !*on {
+                // The tick gives way to a dash.
+                let fill = if resp.is_pointer_button_down_on() { mix(pal.accent, Color32::BLACK, 0.18) } else { pal.accent };
+                ui.painter().rect_filled(square.shrink(2.0), CornerRadius::same(2), fill);
+                let y = square.center().y;
+                ui.painter().line_segment([Pos2::new(square.left() + 4.0, y), Pos2::new(square.right() - 4.0, y)], Stroke::new(1.8, Color32::WHITE));
+            }
             if let Some(g) = galley {
                 let pos = Pos2::new(square.right() + gap, rect.center().y - g.size().y / 2.0);
                 ui.painter().galley(pos, g, ui.visuals().text_color());
@@ -702,7 +709,7 @@ fn paint_check(ui: &Ui, pal: &Pal, r: Rect, on: bool, resp: &Response) {
     }
 }
 
-/// A section title inside a card, FontCraft's style: small, muted, sentence case.
+/// A section title inside a card, YA! Font's style: small, muted, sentence case.
 pub fn section_title(ui: &mut Ui, pal: &Pal, title: &str) {
     ui.add_space(2.0);
     ui.label(egui::RichText::new(title).font(semibold(11.5)).color(pal.muted));
@@ -722,10 +729,10 @@ pub fn section_title_tip(ui: &mut Ui, pal: &Pal, title: &str, tip: &str) {
 
 /// A collapsible section header; returns whether it is open.
 pub fn fold_header(ui: &mut Ui, pal: &Pal, id: &str, title: &str, default_open: bool) -> bool {
-    let key = ui.id().with(("fold", id));
+    let key = ui.scope_id().with(("fold", id));
     let mut open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(default_open);
     let w = ui.available_width();
-    // Sections are set apart by a hairline, as Pixelmator Pro's tool options are.
+    // Sections are set apart by a hairline.
     ui.add_space(3.0);
     let (line, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), Sense::hover());
     ui.painter().line_segment([line.left_center(), line.right_center()], Stroke::new(1.0, pal.line));
@@ -761,7 +768,7 @@ pub fn slider64(ui: &mut Ui, label: &str, v: &mut f64, range: std::ops::RangeInc
     pslider(ui, label, v, range, suffix, 1, false)
 }
 
-/// Every slider of PressCraft, drawn as Pixelmator Pro draws its sliders: the name at the left
+/// Every slider of YA! Design: the name at the left
 /// and the value at the right on one line (drag the value, or double-click it to type one), and
 /// below, the card's whole width for a thin track filled up to a round white knob. A click on the
 /// track sets the value there; `log` spaces it logarithmically (zoom). Returns the track's
@@ -1015,7 +1022,7 @@ pub fn step_for(integral: bool, lo: f64, hi: f64, mods: egui::Modifiers) -> f64 
     base * k
 }
 
-/// The stepper of a number field, as the Mac's (Pixelmator's fields): with the pointer over the
+/// The stepper of a number field, as the Mac's: with the pointer over the
 /// field, a little ▲ ▼ shows inside its right edge; a click on ▲ adds a step, on ▼ takes one
 /// (held down, it keeps going), ⇧ makes the step ten times larger and ⌥ ten times smaller. The
 /// field still drags, takes typing and steps with the arrow keys. Returns the field's response,

@@ -1,5 +1,5 @@
 //! Vector export (Archivo › Exportar): EPS, PS, CDR, CMX, WMF, EMF, DXF and PLT, written from
-//! PressCraft's own SVG of each page (`export::svg_page`).
+//! YA! Design's own SVG of each page (`export::svg_page`).
 //!
 //! The SVG is resolved by usvg (absolute transforms, inherited styles, units with 1 pt = 1 unit)
 //! and turned into a list of drawing items in page space (points, y down): paths with their fill
@@ -19,16 +19,16 @@ use resvg::usvg;
 // =============================================================================================
 // What the caller sees
 
-/// The vector formats written here (Illustrator's AI is a PDF and is written elsewhere).
+/// The vector formats written here (AI is a PDF and is written elsewhere).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VecFormat {
     /// Encapsulated PostScript, one page.
     Eps,
     /// PostScript, every page.
     Ps,
-    /// CorelDRAW drawing, every page.
+    /// CDR drawing, every page.
     Cdr,
-    /// Corel Presentation Exchange, every page.
+    /// CMX presentation exchange, every page.
     Cmx,
     /// Windows Metafile with the Aldus placeable header, one page.
     Wmf,
@@ -91,7 +91,7 @@ pub enum BoundsMode {
 }
 
 /// What becomes of transparency (opacity, transparent gradients and pictures, blend modes),
-/// which none of these formats has, except CorelDRAW's uniform transparency.
+/// which none of these formats has, except CDR's uniform transparency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transparency {
     /// Colours blended over white as if opaque (exact over white paper; an approximation over
@@ -103,14 +103,14 @@ pub enum Transparency {
     Rasterize,
 }
 
-/// The CorelDRAW file version written.
+/// The CDR file version written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CdrVersion {
-    /// CorelDRAW X3 (version 13): a plain RIFF file (opens in CorelDRAW X3 and later).
+    /// CDR X3 (version 13): a plain RIFF file (the oldest of the three, so the most widely read).
     X3,
-    /// CorelDRAW X4 (version 14): RIFF data in a ZIP container (content/riffData.cdr).
+    /// CDR X4 (version 14): RIFF data in a ZIP container (content/riffData.cdr).
     X4,
-    /// CorelDRAW X5 (version 15): RIFF data in a ZIP container (content/riffData.cdr).
+    /// CDR X5 (version 15): RIFF data in a ZIP container (content/riffData.cdr).
     X5,
 }
 
@@ -175,8 +175,8 @@ pub struct VecOptions {
     /// CDR: the file version.
     pub cdr_version: CdrVersion,
 
-    /// CMX: precision. `true`: 32-bit coordinates in 0.1 µm (CorelDRAW 6 and later); `false`:
-    /// 16-bit coordinates in thousandths of an inch (CorelDRAW 5; pages up to 65 inches).
+    /// CMX: precision. `true`: 32-bit coordinates in 0.1 µm (CMX 2.0); `false`:
+    /// 16-bit coordinates in thousandths of an inch (CMX 1.0; pages up to 65 inches).
     pub cmx_32bit: bool,
 
     /// WMF/EMF: logical units per inch (WMF's placeable header; 1440 or 2540 are usual). WMF lowers
@@ -274,7 +274,7 @@ impl std::fmt::Debug for VecOptions {
     }
 }
 
-/// One file from one or more pages (each page: PressCraft's SVG for it). Formats that hold one
+/// One file from one or more pages (each page: YA! Design's SVG for it). Formats that hold one
 /// page take only the first; the caller writes one file per page for them.
 pub fn write(format: VecFormat, pages: &[String], opts: &VecOptions) -> Result<Vec<u8>, String> {
     if pages.is_empty() {
@@ -654,7 +654,7 @@ impl Scene {
         Scene::read(svg, false)
     }
 
-    /// The page for the line formats (DXF, PLT): objects painted with a pattern (PressCraft's
+    /// The page for the line formats (DXF, PLT): objects painted with a pattern (YA! Design's
     /// conical gradients, meshes and textures are pictures in a pattern) keep their shape, painted
     /// with the pattern's mean colour, instead of becoming the pattern's tiles (pictures, which
     /// those formats cannot hold, so the object would be lost).
@@ -664,7 +664,7 @@ impl Scene {
 
     fn read(svg: &str, lines: bool) -> Result<Scene, String> {
         let mut opt = usvg::Options::default();
-        // 1 pt = 1 user unit: PressCraft's pages are sized in points.
+        // 1 pt = 1 user unit: YA! Design's pages are sized in points.
         opt.dpi = 72.0;
         let tree = usvg::Tree::from_str(svg, &opt).map_err(|e| format!("No se pudo leer el SVG de la página: {e}"))?;
         let size = tree.size();
@@ -763,7 +763,7 @@ impl Walker<'_> {
                         self.image(im, xf, clips, layer, out);
                     }
                 }
-                // Text is not made into paths without usvg's text feature; PressCraft's pages
+                // Text is not made into paths without usvg's text feature; YA! Design's pages
                 // have their text in outlines already.
                 usvg::Node::Text(_) => {}
             }
@@ -2182,7 +2182,7 @@ fn flat_image(im: &ImageItem, out: &mut Vec<Flat>) {
     out.push(Flat::Picture { px, xf });
 }
 
-/// Whether a dash pattern is whole multiples of the line width (CorelDRAW's dashes), with no
+/// Whether a dash pattern is whole multiples of the line width (CDR's dashes), with no
 /// offset.
 fn dash_in_widths(d: &[f64], width: f64, offset: f64) -> bool {
     width > 1e-9
@@ -2225,7 +2225,7 @@ mod ps {
         let mut p = Ps { s: String::new(), opts, level3, tol: opts.tolerance.max(0.01) };
         let o = &mut p.s;
         o.push_str(if eps { "%!PS-Adobe-3.0 EPSF-3.0\n" } else { "%!PS-Adobe-3.0\n" });
-        o.push_str("%%Creator: PressCraft\n");
+        o.push_str("%%Creator: YA! Design\n");
         if !scenes[0].title.is_empty() {
             let _ = writeln!(o, "%%Title: {}", ps_string(&scenes[0].title));
         }
@@ -2237,7 +2237,7 @@ mod ps {
         if !eps {
             o.push_str("%%PageOrder: Ascend\n");
         }
-        o.push_str("%%EndComments\n%%BeginProlog\n%%BeginResource: procset PressCraft-Vector 1.0 0\n");
+        o.push_str("%%EndComments\n%%BeginProlog\n%%BeginResource: procset YADesign-Vector 1.0 0\n");
         o.push_str(PROLOG);
         o.push_str("%%EndResource\n%%EndProlog\n%%BeginSetup\n%%EndSetup\n");
         for (i, (sc, items)) in scenes.iter().zip(&pages).enumerate() {
@@ -3379,7 +3379,7 @@ mod emf {
         }
         e.ints(14, &[0, 16, 20]); // EOF
         // The header, with its description.
-        let desc: Vec<u16> = format!("PressCraft\0{}\0\0", sc.title).encode_utf16().collect();
+        let desc: Vec<u16> = format!("YA! Design\0{}\0\0", sc.title).encode_utf16().collect();
         let mut desc_bytes: Vec<u8> = desc.iter().flat_map(|c| c.to_le_bytes()).collect();
         while desc_bytes.len() % 4 != 0 {
             desc_bytes.push(0);

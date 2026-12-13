@@ -104,7 +104,8 @@ impl App {
             A::ClipMask => s.count >= 2,
             A::ReleaseClip => s.clipped,
             A::ClosePath | A::ReversePath => s.paths >= 1,
-            A::CreateOutlines => s.shapes + s.texts >= 1,
+            // Shapes and texts (with their contours), and blends.
+            A::CreateOutlines => s.shapes + s.texts >= 1 || tab.selected().iter().any(|n| n.blend_spec.is_some()),
             A::TextFrameOptions => s.texts >= 1,
             A::FitContent(_) => s.frames || s.clipped,
             A::UnlockAll | A::ShowAll => {

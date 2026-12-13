@@ -1,6 +1,5 @@
-//! Duplicación avanzada (Affinity's power duplicate, Illustrator's «Transformar de nuevo»,
-//! CorelDRAW's «Paso y repetición»): each new copy gets, on top of the last, the same change —
-//! moved, turned, scaled, slanted or reflected.
+//! Duplicación avanzada (transform again, step and repeat): each new copy gets, on top of the
+//! last, the same change — moved, turned, scaled, slanted or reflected.
 //!
 //! On the Lienzo: duplicate (⌘J), change the copy as you like, and duplicate again: each next copy
 //! repeats that change. In Transformar: how many copies and the change, then «Duplicar».
@@ -59,7 +58,7 @@ fn near_identity(a: Affine) -> bool {
 }
 
 impl App {
-    /// Duplicar (⌘J), as Affinity's power duplicate: when the chosen objects are the copies made
+    /// Duplicar (⌘J), a smart duplicate: when the chosen objects are the copies made
     /// last, the change made to them since repeats on a new copy of them; otherwise the copy goes
     /// a little down and to the right (and that is the change the next one repeats).
     pub fn power_duplicate(&mut self) {

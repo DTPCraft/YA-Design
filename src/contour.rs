@@ -1,4 +1,4 @@
-//! Silueta (CorelDRAW's and TraceDraw's Contour): the object's outline repeated in steps outward,
+//! Silueta (a contour): the object's outline repeated in steps outward,
 //! inward or to its middle, a live effect drawn with the object (outside steps behind it, inside
 //! ones over it) and coloured from the object's fill and outline to the last step's. The tool drags
 //! from an object's edge outward or inward; its options set the steps, the offset, the corners and
@@ -78,10 +78,56 @@ pub fn steps(local: &BezPath, c: &Contour) -> Arc<Vec<BezPath>> {
 pub fn step_colours(s: &ShapeData, c: &Contour, n: usize) -> Vec<(Option<Rgba>, Option<Rgba>)> {
     let f0 = s.fill.main_color();
     let s0 = s.stroke.visible().then(|| s.stroke.paint.main_color()).flatten();
+    colours_between(f0, s0, c, n)
+}
+
+/// Each step's colours, from the object's fill `f0` and outline `s0` to the last step's.
+pub fn colours_between(f0: Option<Rgba>, s0: Option<Rgba>, c: &Contour, n: usize) -> Vec<(Option<Rgba>, Option<Rgba>)> {
     (1..=n)
         .map(|i| {
             let t = i as f32 / n.max(1) as f32;
             (f0.map(|f| f.lerp(c.fill, t)), s0.map(|o| o.lerp(c.stroke, t)))
+        })
+        .collect()
+}
+
+/// Whether an object can have a contour: a shape (not a table, a chart, a diagram or a package)
+/// or an artistic text, which keeps being text (its contour follows its letters).
+pub fn can_have(n: &Node) -> bool {
+    match &n.kind {
+        Kind::Shape(s) => !matches!(s.geom, Geom::Table(_) | Geom::Chart(_) | Geom::Diagram(_) | Geom::Pack(_)),
+        Kind::Text(t) => t.kind == TextKind::Artistic,
+        _ => false,
+    }
+}
+
+/// An artistic text's letters as one outline (its own units) and their colour.
+pub fn text_outline(fl: &crate::text::FrameLayout) -> (BezPath, Option<Rgba>) {
+    (crate::render::glyph_outline(fl), fl.glyphs.first().map(|g| g.color))
+}
+
+/// Draws a text's contour (its letters' outline in the text's units): `behind` the outside steps
+/// (before the letters), else the inside ones (after them).
+pub fn draw_text(target: &mut tiny_skia::Pixmap, fl: &crate::text::FrameLayout, c: &Contour, a: Affine, clip: Option<&tiny_skia::Mask>, behind: bool) {
+    if (c.dir == 0) != behind {
+        return;
+    }
+    let (local, colour) = text_outline(fl);
+    draw_steps(target, &local, colour, None, 0.0, c, a, clip, behind);
+}
+
+/// A text's contour steps as page paths with their colours (for PDF and SVG), as `page_steps`.
+pub fn text_page_steps(fl: &crate::text::FrameLayout, c: &Contour, a: Affine) -> Vec<(BezPath, Option<Rgba>, Option<Rgba>)> {
+    let (local, colour) = text_outline(fl);
+    let st = steps(&local, c);
+    let cols = colours_between(colour, None, c, st.len());
+    let order: Vec<usize> = if c.dir == 0 { (0..st.len()).rev().collect() } else { (0..st.len()).collect() };
+    order
+        .into_iter()
+        .map(|i| {
+            let mut p = st[i].clone();
+            p.apply_affine(a);
+            (p, cols[i].0, cols[i].1)
         })
         .collect()
 }
@@ -92,8 +138,16 @@ pub fn draw(target: &mut tiny_skia::Pixmap, local: &BezPath, s: &ShapeData, c: &
     if (c.dir == 0) != behind {
         return;
     }
+    let f0 = s.fill.main_color();
+    let s0 = s.stroke.visible().then(|| s.stroke.paint.main_color()).flatten();
+    draw_steps(target, local, f0, s0, s.stroke.width, c, a, clip, behind);
+}
+
+/// Draws the steps of the outline `local` coloured from `f0` and `s0` (outlines `width` wide).
+#[allow(clippy::too_many_arguments)]
+fn draw_steps(target: &mut tiny_skia::Pixmap, local: &BezPath, f0: Option<Rgba>, s0: Option<Rgba>, width: f64, c: &Contour, a: Affine, clip: Option<&tiny_skia::Mask>, behind: bool) {
     let st = steps(local, c);
-    let cols = step_colours(s, c, st.len());
+    let cols = colours_between(f0, s0, c, st.len());
     let order: Vec<usize> = if behind { (0..st.len()).rev().collect() } else { (0..st.len()).collect() };
     let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
     for i in order {
@@ -105,34 +159,47 @@ pub fn draw(target: &mut tiny_skia::Pixmap, local: &BezPath, s: &ShapeData, c: &
         }
         if let Some(o) = o {
             paint.set_color(crate::render::skia_color(o));
-            let stroke = tiny_skia::Stroke { width: s.stroke.width.max(0.1) as f32, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
+            let stroke = tiny_skia::Stroke { width: width.max(0.1) as f32, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
             target.stroke_path(&sp, &paint, &stroke, crate::render::skia_xf(a), clip);
         }
     }
 }
 
 impl App {
-    /// The one chosen shape (to give a contour, or whose contour is edited).
+    /// The one chosen shape or artistic text (to give a contour, or whose contour is edited).
     fn contour_target(&self) -> Option<u64> {
         let tab = self.tab()?;
         let [id] = tab.sel.as_slice() else { return None };
-        matches!(&tab.doc.get(*id)?.kind, Kind::Shape(s) if !matches!(s.geom, Geom::Table(_) | Geom::Chart(_) | Geom::Diagram(_) | Geom::Pack(_))).then_some(*id)
+        can_have(tab.doc.get(*id)?).then_some(*id)
     }
 
-    /// A press with Silueta on a shape: dragged outward or inward from its edge.
+    /// The outline a contour follows (page units) and where the object's own units are: a
+    /// shape's, or an artistic text's letters as they are laid out now.
+    fn contour_outline(&self, n: &Node) -> Option<(BezPath, Affine)> {
+        let (mut outline, a) = match &n.kind {
+            Kind::Shape(s) => (s.geom.to_bez(), s.xf.a()),
+            Kind::Text(t) => {
+                let fl = self.tab()?.layouts.get(&t.story).and_then(|l| l.frame(n.id))?;
+                (text_outline(fl).0, t.xf.a())
+            }
+            _ => return None,
+        };
+        outline.apply_affine(a);
+        Some((outline, a))
+    }
+
+    /// A press with Silueta: the chosen object under the pointer (or the one chosen) gets its
+    /// contour as the pointer is dragged outward or inward. Nothing else is chosen or changed.
     pub(crate) fn contour_press(&mut self, page: usize, p: Point, tol: f64) -> bool {
         let Some(tab) = self.tab() else { return false };
-        let hit = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, p, tol, true));
-        let id = match hit {
-            Some(id) if matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Shape(_))) => id,
-            _ => match self.contour_target() {
-                Some(id) => id,
-                None => return true,
-            },
+        let hit = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, p, tol, false)).filter(|id| tab.sel.contains(id));
+        let Some(id) = hit.or_else(|| self.contour_target()) else { return true };
+        let Some(orig) = tab.doc.get(id).filter(|n| can_have(n)).cloned() else {
+            let now = self.graph.now;
+            self.notify("La silueta se da a formas y a textos artísticos.", now);
+            return true;
         };
-        let Some(orig) = self.tab().and_then(|t| t.doc.get(id)).cloned() else { return true };
         if let Some(t) = self.tab_mut() {
-            t.sel = vec![id];
             t.snapshot("Silueta");
         }
         self.drag = crate::tools::Drag::FxHandle { node: id, kind: 7, idx: 0, orig };
@@ -142,9 +209,7 @@ impl App {
     /// The contour as the pointer goes: outward when it's outside the object, inward inside it,
     /// the last step where it is.
     pub(crate) fn contour_drag(&self, n: &mut Node, p: Point) {
-        let Kind::Shape(s) = &n.kind else { return };
-        let mut outline = s.geom.to_bez();
-        outline.apply_affine(s.xf.a());
+        let Some((outline, xf)) = self.contour_outline(n) else { return };
         let cs = crate::booleans::flatten(&outline);
         // How far the pointer is from the outline, and on which side.
         let mut best = f64::INFINITY;
@@ -162,7 +227,7 @@ impl App {
             }
         }
         let mut c = n.vfx.contour.clone().unwrap_or_else(|| self.contour_draft.clone());
-        let scale = s.xf.a().determinant().abs().sqrt().max(1e-9);
+        let scale = xf.determinant().abs().sqrt().max(1e-9);
         let steps = if c.dir == 2 { c.steps.max(1) } else { c.steps.max(1) };
         c.dir = if odd { if self.contour_draft.dir == 2 { 2 } else { 1 } } else { 0 };
         c.offset = ((best / scale) / steps as f64).max(0.1);
@@ -210,7 +275,7 @@ impl App {
                     clear = crate::dialogs_ui::secondary(ui, "Quitar silueta");
                 }
             });
-            crate::theme::note(ui, "Arrastra desde el borde de un objeto hacia fuera para una silueta exterior, o hacia su centro para una interior. Los pasos van del color del objeto al del último paso.");
+            crate::theme::note(ui, "Con un objeto o un texto artístico elegido, arrastra hacia fuera para una silueta exterior, o hacia su centro para una interior. Los pasos van del color del objeto al del último paso.");
         });
         if c != before {
             self.contour_draft = c.clone();
@@ -254,6 +319,58 @@ pub fn page_steps(local: &BezPath, s: &ShapeData, c: &Contour, a: Affine) -> Vec
             (p, cols[i].0, cols[i].1)
         })
         .collect()
+}
+
+/// A contour's steps (the object's own units, nearest the object first) worked out finely and
+/// fitted to few cubic curves: what «Crear contornos» makes of them.
+pub fn fitted_steps(local: &BezPath, c: &Contour) -> Vec<BezPath> {
+    let ft = crate::booleans::FIT_TOL / 10.0;
+    let d = c.offset.max(0.05);
+    let n = if c.dir == 2 { 200 } else { c.steps.clamp(1, 200) as usize };
+    let own = crate::booleans::flatten_tol(local, ft);
+    let mut out = vec![];
+    for i in 1..=n {
+        let Some(sp) = crate::render::to_skia_path(local) else { break };
+        let st = tiny_skia::Stroke {
+            width: (2.0 * d * i as f64) as f32,
+            line_join: match c.corners {
+                0 => tiny_skia::LineJoin::Miter,
+                1 => tiny_skia::LineJoin::Round,
+                _ => tiny_skia::LineJoin::Bevel,
+            },
+            miter_limit: 8.0,
+            ..Default::default()
+        };
+        // The band worked out large, so its curves are close to the exact ones.
+        let Some(band) = sp.stroke(&st, 64.0) else { break };
+        let band = crate::booleans::merge_areas(&[(crate::strokes::skia_to_bez(&band), false)], ft);
+        let op = if c.dir == 0 { crate::booleans::BoolOp::Add } else { crate::booleans::BoolOp::Subtract };
+        match crate::booleans::run_fit_contours(op, &[own.clone(), band], ft).into_iter().find(|p| !p.elements().is_empty()) {
+            Some(p) => out.push(p),
+            None => break,
+        }
+    }
+    out
+}
+
+/// The box an outside contour reaches, its outer step's outline included (the object's own
+/// units): a shape's from its steps, a text's its box grown by the contour's reach.
+pub fn outer_box(n: &Node, c: &Contour) -> Option<kurbo::Rect> {
+    match &n.kind {
+        Kind::Shape(s) => {
+            let raw = s.geom.to_bez();
+            let local = if n.vfx.warps() { n.vfx.warp_path(&raw, s.local_bounds()) } else { raw };
+            let st = steps(&local, c);
+            let last = st.last().filter(|p| !p.elements().is_empty())?;
+            let w = if s.stroke.visible() { s.stroke.width.max(0.1) / 2.0 } else { 0.0 };
+            Some(last.bounding_box().inflate(w, w))
+        }
+        Kind::Text(t) => {
+            let r = reach(c);
+            Some(kurbo::Rect::new(0.0, 0.0, t.w, t.h).inflate(r, r))
+        }
+        _ => None,
+    }
 }
 
 /// The box a contour reaches (the object's own units), for redrawing.

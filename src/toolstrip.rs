@@ -1,4 +1,4 @@
-//! The tools bar on the left, drawn the way Pixelmator Pro draws its tools: one column of tool
+//! The tools bar on the left: one column of tool
 //! buttons on a floating card (two or three when the window is too short for one), the tool in
 //! use on a round highlight, sections set apart, and the colour chips at the bottom. Buttons that
 //! hold several tools carry the system's small chevron; holding them down, right-clicking them or
@@ -74,7 +74,7 @@ pub fn about(t: Tool) -> &'static str {
         Tool::FrameText => "Marcos de texto con columnas enlazables",
         Tool::Gradient => "Degradados lineales, radiales y cónicos",
         Tool::Fill => "Rellena el objeto con el color actual",
-        Tool::Knife => "Corta trazados y formas en dos",
+        Tool::Knife => "Parte en dos los objetos elegidos con una línea",
         Tool::RectFrame => "Marco rectangular para colocar imágenes",
         Tool::EllipseFrame => "Marco elíptico para colocar imágenes",
         Tool::MarqueeRect => "Selección rectangular de píxeles",
@@ -82,7 +82,7 @@ pub fn about(t: Tool) -> &'static str {
         Tool::Lasso => "Selección de píxeles a mano alzada",
         Tool::PolyLasso => "Selección con segmentos rectos",
         Tool::Wand => "Selecciona píxeles de color parecido",
-        Tool::Crop => "Recorta el Lienzo o la imagen",
+        Tool::Crop => "Recorta los objetos elegidos (en Pixel, el Lienzo)",
         Tool::Brush => "Pinta píxeles con dureza y flujo",
         Tool::PixelPencil => "Pinta píxeles nítidos, sin suavizado",
         Tool::Eraser => "Borra píxeles hasta dejarlos transparentes",
@@ -110,9 +110,9 @@ pub fn about(t: Tool) -> &'static str {
         Tool::PageTool => "Cambia el tamaño del Lienzo arrastrando",
         Tool::Heal => "Corrige imperfecciones con su entorno",
         Tool::Solarize => "Invierte los tonos claros donde pintas",
-        Tool::VEraser => "Borra partes de los objetos por donde pasas",
-        Tool::Contour => "Contornos concéntricos por dentro o por fuera",
-        Tool::Blend => "Pasos intermedios de un objeto a otro",
+        Tool::VEraser => "Borra partes de los objetos elegidos por donde pasas",
+        Tool::Contour => "Contornos concéntricos del objeto elegido",
+        Tool::Blend => "Pasos intermedios entre dos objetos elegidos",
         Tool::Dimension => "Cotas que miden y siguen a los objetos",
         Tool::Measure => "Mide distancias y ángulos al momento",
         Tool::Code => "Códigos de barras, QR y bidimensionales",
@@ -214,7 +214,7 @@ impl App {
         let cols = columns(self.persona, full.height());
         let card = full.shrink(MARGIN);
         crate::theme::paint_card(ui, card, &pal);
-        ui.data_mut(|d| d.insert_temp(egui::Id::new("strip-right"), card.right()));
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("strip-right"), card.right()));
         let groups = groups_for(self.persona);
         // Editing nodes is the Selection tool's: its button stays lit.
         let cur = if self.tool() == Tool::Node { Tool::Move } else { self.tool() };
@@ -237,6 +237,8 @@ impl App {
                 continue;
             };
             let r = Rect::from_min_size(egui::pos2(x0 + col as f32 * CELL, y), Vec2::splat(CELL));
+            // Where each button is (checks open a button's list where it is).
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique(("strip-group", gi)), r));
             col += 1;
             if col == cols {
                 col = 0;
@@ -244,22 +246,24 @@ impl App {
             }
             let shown = self.shown_tool(g);
             let many = g.tools.len() > 1;
-            let resp = ui.interact(r, ui.id().with(("strip", gi)), Sense::click_and_drag());
+            let resp = ui.interact(r, ui.scope_id().with(("strip", gi)), Sense::click_and_drag());
             let on = g.tools.contains(&cur);
             let disc = r.shrink(3.0);
             if on {
-                // Pixelmator Pro marks the tool in use with a round highlight in the label colour.
+                // The tool in use: a round highlight in the label colour.
                 ui.painter().circle_filled(disc.center(), disc.width() / 2.0, pal.ink);
             } else if resp.hovered() {
                 ui.painter().circle_filled(disc.center(), disc.width() / 2.0, pal.hover);
             }
             let ic = if on { pal.card } else if resp.hovered() { pal.ink } else { pal.muted };
-            crate::icons::paint(ui, info(shown).icon, Rect::from_center_size(r.center(), Vec2::splat(18.0)), ic);
-            let hot = Rect::from_center_size(r.right_bottom() + Vec2::new(-7.0, -7.0), Vec2::splat(14.0));
+            // On whole pixels: the icons are drawn on an 18-unit grid, sharp at this size.
+            let icon_at = egui::emath::GuiRounding::round_to_pixels(Rect::from_center_size(r.center(), Vec2::splat(18.0)), ui.pixels_per_point());
+            crate::icons::paint(ui, info(shown).icon, icon_at, ic);
+            let hot =Rect::from_center_size(r.right_bottom() + Vec2::new(-7.0, -7.0), Vec2::splat(14.0));
             if many {
                 chevron(ui.painter(), r.right_bottom() + Vec2::new(-5.0, -6.0), 5.0, Dir::Right, if resp.hovered() { pal.ink } else { pal.muted });
             }
-            let lp = egui::Id::new("strip-longpress");
+            let lp = egui::Id::unique("strip-longpress");
             let consumed = ui.data(|d| d.get_temp::<usize>(lp));
             let held = resp.is_pointer_button_down_on();
             let long = many && held && ui.input(|i| i.pointer.press_start_time()).map(|t| now - t > 0.35).unwrap_or(false);
@@ -315,7 +319,7 @@ impl App {
         if pixel {
             crate::theme::paint_chip(ui.painter(), b, &Paint::Solid(self.bg), 4.0);
             crate::theme::paint_chip(ui.painter(), a, &Paint::Solid(self.fg), 4.0);
-            let resp = ui.interact(a.union(b), ui.id().with("strip-fgbg"), Sense::click()).tip("Color principal y secundario: clic para elegirlos (X los intercambia, D los restablece)");
+            let resp = ui.interact(a.union(b), ui.scope_id().with("strip-fgbg"), Sense::click()).tip("Color principal y secundario: clic para elegirlos (X los intercambia, D los restablece)");
             if resp.clicked() {
                 self.open_palette(crate::studio::P_COLOR);
             }
@@ -335,7 +339,7 @@ impl App {
             }
             // The front chip takes the click where they overlap.
             for (r, is_fill) in if fill_front { [(a, true), (b, false)] } else { [(b, false), (a, true)] } {
-                let resp = ui.interact(r, ui.id().with(("strip-chip", is_fill)), Sense::click()).tip(if is_fill { "Relleno: clic para editarlo" } else { "Trazado: clic para editarlo" });
+                let resp = ui.interact(r, ui.scope_id().with(("strip-chip", is_fill)), Sense::click()).tip(if is_fill { "Relleno: clic para editarlo" } else { "Trazado: clic para editarlo" });
                 if resp.clicked() {
                     self.color_target = if is_fill { ColorTarget::Fill } else { ColorTarget::Stroke };
                     self.open_palette(crate::studio::P_COLOR);
@@ -345,7 +349,7 @@ impl App {
         // Swap, and none (or the default colours in Pixel).
         let (sr, nr) = (small(-10.0), small(10.0));
         for (r, icon, tip) in [(sr, "arrow-right-left", if pixel { "Intercambiar los colores (X)" } else { "Intercambiar relleno y trazado" }), (nr, if pixel { "contrast" } else { "paint-none" }, if pixel { "Negro y blanco (D)" } else { "Ninguno para el que está delante" })] {
-            let resp = ui.interact(r, ui.id().with(("strip-small", icon)), Sense::click()).tip(tip);
+            let resp = ui.interact(r, ui.scope_id().with(("strip-small", icon)), Sense::click()).tip(tip);
             if resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::same(5), pal.hover);
             }
@@ -381,7 +385,7 @@ impl App {
 
     /// A tool's help, beside the bar at the button's height (so it never covers the button).
     fn strip_tip(&self, ui: &egui::Ui, hovered: Option<(usize, Rect)>, card: Rect, now: f64) {
-        let key = egui::Id::new("strip-tip");
+        let key = egui::Id::unique("strip-tip");
         let Some((gi, r)) = hovered.filter(|_| self.settings.tooltips && self.flyout.is_none()) else {
             ui.data_mut(|d| d.remove::<(usize, f64)>(key));
             return;
@@ -410,7 +414,7 @@ impl App {
         let shown = self.shown_tool(g);
         let inf = info(shown);
         let pal = self.pal;
-        egui::Area::new(egui::Id::new("strip-tip-area")).order(egui::Order::Tooltip).interactable(false).pivot(Align2::LEFT_CENTER).fixed_pos(egui::pos2(card.right() + 10.0, r.center().y)).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique("strip-tip-area")).order(egui::Order::Tooltip).interactable(false).pivot(Align2::LEFT_CENTER).fixed_pos(egui::pos2(card.right() + 10.0, r.center().y)).show(ui.ctx(), |ui| {
             egui::Frame::popup(&ui.ctx().global_style()).corner_radius(10).inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| {
                 ui.set_max_width(crate::theme::TIP_WIDTH - 20.0);
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
@@ -446,29 +450,30 @@ impl App {
         let mut form_pick: Option<crate::forms::FormPick> = None;
         let (user, libs) = (self.shape_opts.user, self.settings.shape_libs.clone());
         let screen = ctx.content_rect();
-        let right = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("strip-right"))).unwrap_or(f.anchor.right() + PAD);
+        let right = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("strip-right"))).unwrap_or(f.anchor.right() + PAD);
         let max_h = (screen.height() - 24.0).max(160.0);
         // Beside its button, moved up as far as the whole list needs (measured in the last
         // frame): it opens complete instead of cut at the window's bottom.
         let forms = crate::tools::collections_of(g).is_some();
-        let need = if forms { ctx.data(|d| d.get_temp::<f32>(egui::Id::new("forms-flyout").with("need"))).unwrap_or(0.0) + 150.0 } else { g.tools.len() as f32 * 34.0 + 40.0 };
+        let need = if forms { ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("forms-flyout").with("need"))).unwrap_or(0.0) + 150.0 } else { g.tools.len() as f32 * 34.0 + 40.0 };
         let top = (f.anchor.top() - 8.0).min(screen.bottom() - 8.0 - need.min(max_h)).max(screen.top() + 8.0);
         let pos = egui::pos2(right + 8.0, top);
-        let area = egui::Area::new(egui::Id::new("tool-flyout")).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(screen.shrink(8.0)).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("tool-flyout")).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(screen.shrink(8.0)).show(ctx, |ui| {
             egui::Frame::popup(&ctx.global_style()).corner_radius(12).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
                 ui.horizontal(|ui| {
                     ui.add_space(6.0);
                     ui.label(RichText::new(g.name).font(crate::theme::semibold(11.5)).color(pal.muted));
                 });
-                // «Formas y figuras»: its collections, as Pixelmator lists its shapes.
+                // «Formas y figuras»: its collections of shapes.
                 if forms {
-                    form_pick = crate::forms::forms_list(ui, &pal, cur, user, &libs, egui::Id::new("forms-flyout"), 330.0, max_h - 140.0);
+                    form_pick = crate::forms::forms_list(ui, &pal, cur, user, &libs, egui::Id::unique("forms-flyout"), 330.0, max_h - 140.0);
                     ctx.request_repaint();
                     return;
                 }
-                egui::ScrollArea::vertical().max_height(max_h - 40.0).auto_shrink([true, true]).show(ui, |ui| {
-                    // Each tool's icon, name and key; what it does is its pop-up help.
+                // Each tool's icon, name and key; what it does is its pop-up help. The whole list
+                // shows at once (it is short): no scroll bars.
+                {
                     for t in g.tools {
                         let inf = info(*t);
                         let h = 32.0;
@@ -491,7 +496,7 @@ impl App {
                             pick = Some(*t);
                         }
                     }
-                });
+                }
             });
         });
         let pressed_outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().map(|p| !area.response.rect.contains(p) && !f.anchor.contains(p)).unwrap_or(false));

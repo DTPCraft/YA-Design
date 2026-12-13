@@ -1,6 +1,6 @@
 //! More of the Trazado panel: arrowheads at the line's ends and markers on its nodes (with the
-//! arrowhead editor), a rough edge, and motifs along the line (Illustrator's pattern, art and
-//! scatter brushes, CorelDRAW's artistic media), in Pixelmator's look.
+//! arrowhead editor), a rough edge, and motifs along the line (pattern, art and scatter
+//! brushes).
 
 use crate::app::App;
 use crate::arrowedit::{arrow_choices, centred, marker_preview};

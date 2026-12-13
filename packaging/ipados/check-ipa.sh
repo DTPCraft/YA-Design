@@ -1,15 +1,15 @@
 #!/bin/bash
-# Opens PressCraft's iPhone and iPad package in a temporary folder and checks what a phone or
+# Opens YA! Design's iPhone and iPad package in a temporary folder and checks what a phone or
 # tablet would get: the app inside Payload, its program for ARM64 iPhones and iPads, the name,
 # version and oldest system in its Info.plist (the program's own), the launch screen that gives it
 # the whole screen, the icons at their sizes and the signature.
 #
-#   packaging/ipados/check-ipa.sh [target/dist/PressCraft-<version>-iOS.ipa]
+#   packaging/ipados/check-ipa.sh [target/dist/YA-Design-<version>-iOS.ipa]
 set -euo pipefail
 APP="$(cd "$(dirname "$0")/../.." && pwd)"
-IPA="${1:-$(ls -t "$APP"/target/dist/PressCraft-*-iOS.ipa | head -n 1)}"
+IPA="${1:-$(ls -t "$APP"/target/dist/YA-Design-*-iOS.ipa | head -n 1)}"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$APP/Cargo.toml" | head -n 1)"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/presscraft-ipa.XXXXXX")"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/yadesign-ipa.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 unzip -q "$IPA" -d "$TMP"
 echo "Paquete: $(basename "$IPA") ($(du -h "$IPA" | cut -f1))"
@@ -20,8 +20,8 @@ check() {
   shift
   if "$@" >/dev/null 2>&1; then echo "✓ $what"; else echo "✗ $what"; ok=0; fi
 }
-BUNDLE="$TMP/Payload/PressCraft.app"
-BIN="$BUNDLE/PressCraft"
+BUNDLE="$TMP/Payload/YA! Design.app"
+BIN="$BUNDLE/YADesign"
 PLIST="$BUNDLE/Info.plist"
 get() { /usr/libexec/PlistBuddy -c "Print :$1" "$PLIST" 2>/dev/null || true; }
 build_field() { { otool -l "$BIN" 2>/dev/null || true; } | awk -v f="$1" '/LC_BUILD_VERSION/ { on = 1 } on && $1 == f { print $2; exit }'; }
@@ -35,7 +35,7 @@ check "el programa es ARM64 ($(lipo -archs "$BIN" 2>/dev/null))" [ "$(lipo -arch
 # 2 is iOS (iPhone and iPad) in the program's build record; 1 would be the Mac.
 check "el programa es para iPhone y iPad" [ "$(build_field platform)" = 2 ]
 check "Info.plist correcto" plutil -lint "$PLIST"
-check "se llama PressCraft (app.presscraft)" [ "$(get CFBundleIdentifier)/$(get CFBundleExecutable)" = app.presscraft/PressCraft ]
+check "se llama YA! Design (app.yadesign)" [ "$(get CFBundleIdentifier)/$(get CFBundleExecutable)/$(get CFBundleDisplayName)" = "app.yadesign/YADesign/YA! Design" ]
 check "versión $(get CFBundleShortVersionString) ($VERSION en Cargo.toml)" [ "$(get CFBundleShortVersionString)" = "${VERSION%%[-+]*}" ]
 MIN="$(get MinimumOSVersion)"
 MINOS="$(build_field minos)"

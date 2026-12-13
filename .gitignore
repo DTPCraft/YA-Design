@@ -1,7 +1,19 @@
+# Build output: made again by cargo and the packaging scripts (GitHub Actions makes the installers).
 /target
 /mobile/target
+# Test pictures (--screenshot) and local reference notes (kept on this computer, not published).
 /shots
 /research
+# Editors and macOS.
 .DS_Store
+.idea/
+.vscode/
+*.swp
+# Never commit signing keys.
+*.keystore
+*.jks
+*.p12
+*.pfx
+# Files being written while saving (the app renames them when done).
 *.pdf-tmp
 *.presscraft-tmp

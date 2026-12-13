@@ -1,4 +1,4 @@
-//! Writing aids for PressCraft: Hunspell-compatible spell checking, MyThes thesaurus,
+//! Writing aids for YA! Design: Hunspell-compatible spell checking, MyThes thesaurus,
 //! dictionary discovery, personal dictionary, autocorrect, AutoText, counts and a cheap
 //! language guess. Standard library only; the interface is Spanish, the code is not tied to
 //! any window toolkit.
@@ -8,7 +8,7 @@
 //! prefix + suffix, continuation classes) and finally as a compound. Capitalisation follows
 //! Hunspell: "Madrid" accepts "MADRID" but not "madrid", "casa" accepts "Casa" and "CASA".
 //!
-//! Read the dictionaries in place (LibreOffice, ONLYOFFICE, the system); never copy them.
+//! Read the dictionaries in place (office suites' dictionary folders, the system); never copy them.
 
 #![allow(dead_code)]
 
@@ -3488,17 +3488,18 @@ fn home_dir() -> PathBuf {
     PathBuf::from(".")
 }
 
-/// The folder where PressCraft keeps the user's dictionaries, personal words, autocorrect and
+/// The folder where YA! Design keeps the user's dictionaries, personal words, autocorrect and
 /// AutoText (it may not exist yet).
 pub fn user_dict_dir() -> PathBuf {
-    if cfg!(target_os = "windows") {
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home_dir().join("AppData").join("Roaming"));
-        base.join("PressCraft").join("Diccionarios")
+    // The app's folder (brand.rs: the one made under its earlier name while only that one exists).
+    let parent = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home_dir().join("AppData").join("Roaming"))
     } else if cfg!(target_os = "macos") {
-        home_dir().join("Library").join("Application Support").join("PressCraft").join("Diccionarios")
+        home_dir().join("Library").join("Application Support")
     } else {
-        home_dir().join(".local").join("share").join("PressCraft").join("Diccionarios")
-    }
+        home_dir().join(".local").join("share")
+    };
+    crate::brand::folder_in(&parent).join("Diccionarios")
 }
 
 /// Sub-folders of `parent` whose name starts with `prefix`, in name order.
@@ -3513,7 +3514,7 @@ fn list_dirs(parent: &Path, prefix: &str) -> Vec<PathBuf> {
     v
 }
 
-/// Folders to search, with their rank: 0 the user's own, 1 LibreOffice, 2 ONLYOFFICE, 3 the system.
+/// Folders to search, with their rank: 0 the user's own, 1 and 2 office suites' dictionary folders, 3 the system.
 fn dictionary_roots() -> Vec<(u8, PathBuf)> {
     let home = home_dir();
     let mut v: Vec<(u8, PathBuf)> = Vec::new();
@@ -3580,7 +3581,7 @@ struct FoundThes {
     rank: u8,
 }
 
-/// The text of a `<prop oor:name="..."><value>...</value>` in a LibreOffice dictionaries.xcu node.
+/// The text of a `<prop oor:name="..."><value>...</value>` in a dictionaries.xcu node.
 fn xcu_value<'a>(seg: &'a str, prop: &str) -> Option<&'a str> {
     let key = format!("oor:name=\"{prop}\"");
     let p = seg.find(&key)?;
@@ -3590,7 +3591,7 @@ fn xcu_value<'a>(seg: &'a str, prop: &str) -> Option<&'a str> {
     Some(rest[v0..v1].trim())
 }
 
-/// Reads LibreOffice's list of the dictionaries of an extension folder.
+/// Reads an office suite's list of the dictionaries of an extension folder.
 fn parse_xcu(dir: &Path, text: &str, rank: u8, found: &mut Vec<FoundDict>, thes: &mut Vec<FoundThes>, claimed: &mut Vec<PathBuf>) {
     for seg in text.split("<node ").skip(1) {
         let (Some(format), Some(locs)) = (xcu_value(seg, "Format"), xcu_value(seg, "Locations")) else { continue };
@@ -3668,8 +3669,8 @@ fn scan_dir(dir: &Path, rank: u8, found: &mut Vec<FoundDict>, thes: &mut Vec<Fou
     }
 }
 
-/// Dictionaries installed for the user, LibreOffice, ONLYOFFICE or the system, one per
-/// language (the user's folder wins, then LibreOffice, ONLYOFFICE and the system), by name.
+/// Dictionaries installed for the user, office suites or the system, one per
+/// language (the user's folder wins, then the office suites' and the system's), by name.
 pub fn find_dictionaries() -> Vec<DictInfo> {
     let mut found: Vec<FoundDict> = Vec::new();
     let mut thes: Vec<FoundThes> = Vec::new();
@@ -4602,7 +4603,7 @@ fn parse_bool(v: &str) -> bool {
 }
 
 fn autocorrect_to_text(a: &AutoCorrect) -> String {
-    let mut t = String::from("# PressCraft: autocorrección. Opciones con @, después pares «escrito<tab>reemplazo».\n");
+    let mut t = String::from("# YA! Design: autocorrección. Opciones con @, después pares «escrito<tab>reemplazo».\n");
     for (k, v) in [
         ("enabled", a.enabled),
         ("capitalize_sentences", a.capitalize_sentences),
@@ -4698,7 +4699,7 @@ impl AutoText {
     }
 
     fn to_text(&self) -> String {
-        let mut t = String::from("# PressCraft: AutoTexto. Una entrada por línea: nombre<tab>atajo<tab>texto.\n");
+        let mut t = String::from("# YA! Design: AutoTexto. Una entrada por línea: nombre<tab>atajo<tab>texto.\n");
         for (n, s, x) in &self.entries {
             t.push_str(&format!("{}\t{}\t{}\n", esc_field(n), esc_field(s), esc_field(x)));
         }
@@ -4944,7 +4945,7 @@ mod tests {
     fn fixture_dir() -> &'static Path {
         static DIR: OnceLock<PathBuf> = OnceLock::new();
         DIR.get_or_init(|| {
-            let d = std::env::temp_dir().join("presscraft-spell-fixtures");
+            let d = std::env::temp_dir().join("yadesign-spell-fixtures");
             fs::create_dir_all(&d).expect("temp folder");
             for (name, data) in [("es.aff", ES_AFF), ("es.dic", ES_DIC), ("th.idx", TH_IDX), ("th.dat", TH_DAT)] {
                 fs::write(d.join(name), data).expect("fixture");
@@ -4954,7 +4955,7 @@ mod tests {
     }
 
     fn tmp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("presscraft-spell-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("yadesign-spell-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).expect("temp folder");
         d
@@ -5054,11 +5055,11 @@ mod tests {
     #[test]
     fn session_words() {
         let mut sp = es();
-        assert!(!sp.check("Presscraft"));
-        sp.add_word("Presscraft");
-        assert!(sp.check("Presscraft"));
-        assert!(sp.check("PRESSCRAFT"));
-        assert!(!sp.check("presscraft"));
+        assert!(!sp.check("Yadesign"));
+        sp.add_word("Yadesign");
+        assert!(sp.check("Yadesign"));
+        assert!(sp.check("YADESIGN"));
+        assert!(!sp.check("yadesign"));
         assert!(!sp.check("zorbo"));
         sp.ignore("Zorbo");
         assert!(sp.check("zorbo") && sp.check("Zorbo") && sp.check("ZORBO"));
@@ -5196,14 +5197,14 @@ mod tests {
     #[test]
     fn checker_personal_and_ignored_words() {
         let mut ch = es_checker();
-        let text = "Presscraft zorbo";
-        assert_eq!(marked(text, &ch.check_text("es", text)), vec!["Presscraft", "zorbo"]);
-        ch.add_word("Presscraft");
+        let text = "Yadesign zorbo";
+        assert_eq!(marked(text, &ch.check_text("es", text)), vec!["Yadesign", "zorbo"]);
+        ch.add_word("Yadesign");
         ch.ignore_word("zorbo");
         assert!(ch.check_text("es", text).is_empty());
-        assert_eq!(ch.personal(), &["Presscraft".to_string()]);
+        assert_eq!(ch.personal(), &["Yadesign".to_string()]);
         ch.set_personal(vec![]);
-        assert_eq!(marked(text, &ch.check_text("es", text)), vec!["Presscraft"]);
+        assert_eq!(marked(text, &ch.check_text("es", text)), vec!["Yadesign"]);
     }
 
     // ----- thesaurus -----
@@ -5474,7 +5475,8 @@ mod tests {
     fn user_folder_and_find_dictionaries_are_sane() {
         let d = user_dict_dir();
         assert!(d.ends_with("Diccionarios"));
-        assert!(d.to_string_lossy().contains("PressCraft"));
+        // The new name, or the earlier one while only its folder exists (brand.rs).
+        assert!(d.to_string_lossy().contains(crate::brand::FOLDER) || d.to_string_lossy().contains(crate::brand::OLD_FOLDER));
         let found = find_dictionaries();
         let mut seen = HashSet::new();
         for f in &found {

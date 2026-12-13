@@ -2,7 +2,7 @@
 
 ## Regla de la persona (5 de diciembre de 2026)
 
-Meta: que PressCraft sea la aplicación de maquetación (DTP), ilustración y composición de
+Meta: que YA! Design sea la aplicación de maquetación (DTP), ilustración y composición de
 imágenes más completa y potente. Desde ahora **no se agregan ni se cambian herramientas ni
 opciones hasta que la persona las pida expresamente**. Los «Pendiente» de esta hoja quedan como
 notas y solo se hacen cuando se pidan; un mensaje sin un pedido concreto no basta para empezar
@@ -15,8 +15,8 @@ Trace, Board, Chart, Graph, Pack y Stitch.
 
 ## Trace — vectorizado de imágenes (hecho)
 
-Referencias: VectorAI 2, Vectorize 2, TraceDraw y PowerTRACE. Motor propio (src/trace.rs) y
-modo en la barra (⌃4), con las herramientas Selección, Vectorizar imagen, Mano y Zoom.
+Motor propio (src/trace.rs) y modo en la barra (⌃4), con las herramientas Selección, Vectorizar
+imagen, Mano y Zoom.
 
 - Cualquier imagen del documento (la elegida, o la más grande de la página); en Trace, abrir o
   colocar una imagen la deja lista para vectorizar.
@@ -44,10 +44,9 @@ modo en la barra (⌃4), con las herramientas Selección, Vectorizar imagen, Man
 
 ## Graph — diagramas (hecho)
 
-Referencias: OmniGraffle, Lucidchart, MindNode y XMind. Motor propio (src/graph.rs) y modo en la
-barra (⌃7), con las herramientas Selección, Diagrama, Enlace, Texto, Mano y Zoom. Su marco se
-ajusta a sus ideas (sin margen), queda elegido con Selección al crearlo y se elige con un clic
-dentro de él.
+Motor propio (src/graph.rs) y modo en la barra (⌃7), con las herramientas Selección, Diagrama,
+Enlace, Texto, Mano y Zoom. Su marco se ajusta a sus ideas (sin margen), queda elegido con
+Selección al crearlo y se elige con un clic dentro de él.
 
 - Seis tipos que se ordenan solos: mapa mental (ramas equilibradas a los dos lados), organigrama
   y árbol (árbol ordenado por niveles, cada jefe centrado sobre su equipo), diagrama de flujo
@@ -61,10 +60,9 @@ dentro de él.
   tipo de letra, tamaño y separaciones; la forma y el color de cada nodo.
 - Desde texto: un esquema con sangrías (y «A -> B: etiqueta») se convierte en diagrama, y el
   diagrama en esquema.
-- Conectores con aspecto propio (las opciones de Visio, OmniGraffle y LibreOffice): cada línea
-  recta, en codo o curva, con punta al inicio y al final (flecha, flecha abierta, círculo,
-  cuadrado, rombo o barra, las mismas de Draw), continua, de guiones o de puntos, con su color y
-  grosor; invertir su sentido.
+- Conectores con aspecto propio: cada línea recta, en codo o curva, con punta al inicio y al
+  final (flecha, flecha abierta, círculo, cuadrado, rombo o barra, las mismas de Draw), continua,
+  de guiones o de puntos, con su color y grosor; invertir su sentido.
 - Compatibles con los demás modos: cada diagrama es un objeto del documento en Draw, Form y Pixel
   (se mueve, escala, imprime y exporta, también a SVG con texto real); con la Selección, doble
   clic en un nodo escribe en él. «Convertir en objetos» deja cada nodo como un grupo con su
@@ -73,10 +71,9 @@ dentro de él.
 
 ## Chart — gráficos de datos (hecho)
 
-Referencias: Numbers, Keynote, Excel, LibreOffice Calc y OnlyOffice. Motor propio (src/chart.rs)
-y modo en la barra (⌃6), con las herramientas Selección, Gráfico, Texto, Mano y Zoom. Su marco se
-ajusta a lo que muestra (título, ejes, leyenda) salvo que tenga fondo o borde, queda elegido con
-Selección al crearlo y se elige con un clic dentro de él.
+Motor propio (src/chart.rs) y modo en la barra (⌃6), con las herramientas Selección, Gráfico,
+Texto, Mano y Zoom. Su marco se ajusta a lo que muestra (título, ejes, leyenda) salvo que tenga
+fondo o borde, queda elegido con Selección al crearlo y se elige con un clic dentro de él.
 
 - Dieciséis tipos: columnas, barras, líneas, áreas, circular, anillo, dispersión, burbujas,
   radial, mixto (columnas, líneas y áreas con segundo eje), cascada, embudo, histograma (con
@@ -95,17 +92,17 @@ Selección al crearlo y se elige con un clic dentro de él.
 - Cada serie: nombre, color, forma y eje en los mixtos, línea de tendencia (lineal, logarítmica,
   exponencial, potencial, polinómica, media móvil, con ecuación y R²) y barras de error.
 - Título, subtítulo, leyenda arriba, abajo o a un lado, diez paletas, tipo de letra y tamaño.
-- «Datos del gráfico»: una tabla flotante como la de Keynote; pegar una tabla de Numbers, Excel
-  o LibreOffice (tabuladores, punto y coma o comas), copiar, filas ⇄ columnas.
+- «Datos del gráfico»: una tabla flotante; pegar una tabla de una hoja de cálculo (tabuladores,
+  punto y coma o comas), copiar, filas ⇄ columnas.
 - Compatibles con los demás modos: cada gráfico es un objeto (su relleno y trazo son su fondo y
   borde) que se mueve, escala, imprime y exporta (SVG con texto real); «Convertir en objetos» lo
   deja como formas, líneas y marcos de texto editables en Draw, Form y Pixel.
 
 ## Board — tablas (hecho)
 
-Referencias: InDesign, Pages, Numbers, Affinity Publisher y CorelDRAW. Sustituye a la antigua
-herramienta Tabla (su código se quitó). Antes se llamaba «Tabla». Modo en la barra (⌃5) con Selección, Celdas, Texto, Mano y
-Zoom; sus documentos nuevos son de Form (src/tablemode.rs, src/formulas.rs).
+Sustituye a la antigua herramienta Tabla (su código se quitó). Antes se llamaba «Tabla». Modo en
+la barra (⌃5) con Selección, Celdas, Texto, Mano y Zoom; sus documentos nuevos son de Form
+(src/tablemode.rs, src/formulas.rs).
 
 - «Crear tabla…» (paleta o Insertar ▸ Tabla…): General (nombre, columnas, filas), Opciones (filas
   de cabecera y cuántas, repetirlas, no dividir la tabla en varios Lienzos; si se divide, sigue en
@@ -117,7 +114,7 @@ Zoom; sus documentos nuevos son de Form (src/tablemode.rs, src/formulas.rs).
 - Celdas: un clic elige una, arrastrar o ⇧clic elige varias; doble clic escribe en ella sobre el
   Lienzo (Retorno baja, Tab avanza). Cada celda guarda texto, una fórmula, una imagen o un
   gráfico (lo copiado, o un gráfico de datos).
-- Fórmulas como en Numbers y Excel en español: =A1+B2, rangos, SUMA, PROMEDIO, MIN, MAX, CONTAR,
+- Fórmulas de hoja de cálculo en español: =A1+B2, rangos, SUMA, PROMEDIO, MIN, MAX, CONTAR,
   CONTARA, PRODUCTO, REDONDEAR, ABS, RAIZ, POTENCIA, ENTERO, RESIDUO, PI, SI, Y, O, CONCATENAR;
   errores #REF!, #DIV/0!, #NOMBRE?, #VALOR!, #CICLO!; las referencias siguen a sus celdas al
   insertar o borrar filas y columnas.
@@ -145,14 +142,14 @@ Zoom; sus documentos nuevos son de Form (src/tablemode.rs, src/formulas.rs).
 - Graph y Chart: sus objetos y los demás se eligen y modifican en su propio modo; sin halo azul
   alrededor de las formas, solo sus tiradores.
 - Casillas de números con flechas ▲▼ al pasar el puntero (⇧ ×10, ⌥ ÷10, se mantienen pulsadas).
-- Nada se sale de su paleta ni de su ventana: la comprobación PRESSCRAFT_TEST=overflow recorre
+- Nada se sale de su paleta ni de su ventana: la comprobación YADESIGN_TEST=overflow recorre
   todos los modos, herramientas, paletas y ventanas y lista lo que no cabe.
 
 ## Pack — embalajes y cajas (hecho)
 
-Referencias: templatemaker.nl y Pacdora (notas en research/observe/2026-11-29). Motor propio
-(src/pack.rs) y modo en la barra (⌃8), con Selección, Envase, Texto, Marcos de imagen, Formas y
-figuras, Mano y Zoom; sus documentos nuevos son de Form.
+Notas en research/observe/2026-11-29. Motor propio (src/pack.rs) y modo en la barra (⌃8), con
+Selección, Envase, Texto, Marcos de imagen, Formas y figuras, Mano y Zoom; sus documentos nuevos
+son de Form.
 
 - Trece plantillas paramétricas: cajas de solapas invertidas y rectas, caja de envío, caja con
   tapa (base y tapa), bandeja, almohada, sobre, bolsa de papel con fuelles, caja de cerillas
@@ -170,14 +167,13 @@ figuras, Mano y Zoom; sus documentos nuevos son de Form.
 
 ## Stitch — bordados (hecho)
 
-Referencias: Stitch Console, Ink/Stitch, Hatch, Wilcom y Embrilliance (notas en
-research/observe/2026-11-29). Motor propio (src/stitch.rs) y modo en la barra (⌃9), con
+Notas en research/observe/2026-11-29. Motor propio (src/stitch.rs) y modo en la barra (⌃9), con
 Selección, Puntadas, Texto, Formas y figuras, Dibujo, Mano y Zoom; sus documentos son de Draw y la
 página es el bastidor.
 
 - Cualquier objeto del Lienzo se borda (un clic con Puntadas o «Convertir en bordado»): formas,
   logotipos agrupados, dibujos y textos con cualquier fuente instalada o activa (también las de
-  FontCraft); una imagen se autodigitaliza con Trace (colores, fondo sin bordar, detalle).
+  YA! Font); una imagen se autodigitaliza con Trace (colores, fondo sin bordar, detalle).
 - Puntadas: relleno tatami (ángulo, densidad, largo, desfase entre filas), satén (ancho del
   trazo o propio, grosor variable incluido) y corrido (sencillo o triple), con refuerzo,
   compensación de tirón, remates y el contorno de los rellenos; puntadas manuales importadas.
@@ -193,12 +189,11 @@ página es el bastidor.
 - Stitch: VP3, XXX, U01 y TBF; monogramas y letras digitalizadas a mano; ordenar el diseño por
   colores para reducir cambios de hilo; recorridos por el borde en vez de saltos dentro de un
   relleno.
-- Texto dentro de cualquier forma cerrada de Draw y Form (como las formas de Pages y Keynote):
-  hoy se consigue agrupando forma y texto, como hace «Convertir en objetos».
-- Graph, lo que aún tiene Visio: contenedores y calles (diagramas de flujo funcionales), saltos
+- Texto dentro de cualquier forma cerrada de Draw y Form: hoy se consigue agrupando forma y
+  texto, como hace «Convertir en objetos».
+- Graph, lo que aún falta: contenedores y calles (diagramas de flujo funcionales), saltos
   de línea donde dos conectores se cruzan, conectores pegados a puntos de cualquier forma de Draw
-  y un tipo «Libre» para colocar los nodos a mano. Estudiar Visio en directo cuando su ventana
-  esté a la vista (hoy corre en Parallels en otro escritorio y no se pudo capturar).
+  y un tipo «Libre» para colocar los nodos a mano.
 - Chart: abrir un CSV como datos, enlazar un gráfico a una tabla del documento, gráficos 3D,
   mapas y proyección solar.
 - Plataformas: firmar los instaladores (abajo).
@@ -207,13 +202,13 @@ página es el bastidor.
 
 - PDF nativo vectorial (src/pdfwrite.rs): trazados, degradados, textos como contornos, imágenes,
   capas como capas PDF (OCG), opacidad y modos de fusión (también los del relleno y del trazo);
-  lleva dentro el documento editable. Illustrator, Affinity o Inkscape editan sus objetos.
-- Abrir PDF ajenos e Illustrator (.ai) como objetos editables (src/pdfread.rs, src/foreign.rs):
+  lleva dentro el documento editable. Otros editores vectoriales editan sus objetos.
+- Abrir PDF ajenos y archivos AI como objetos editables (src/pdfread.rs, src/foreign.rs):
   capas, trazados, degradados, guiones, opacidad, fusión, máscaras de recorte, imágenes y texto
-  artístico editable. VectorCraft y TraceDraw (dibujos JSON). SVG con fusión y desenfoque.
-- Pendiente: CorelDRAW (.cdr) es un formato cerrado; se avisa de guardarlo como PDF, SVG o AI.
+  artístico editable. Dibujos JSON de otros programas vectoriales. SVG con fusión y desenfoque.
+- Pendiente: el formato CDR es cerrado; se avisa de guardarlo como PDF, SVG o AI.
 - Modos de fusión para objeto, grupo, capa, relleno y trazo.
-- Rueda de colores (armonías de Scribus) con vista para daltonismo; a Muestras o como esquemas
+- Rueda de colores (armonías) con vista para daltonismo; a Muestras o como esquemas
   para Graph y Chart. Estilo muestra la paleta Color con Muestras; Muestras marca relleno y trazo.
 - Trazos: ondas, zigzag, sierra, diamantes, barras, festones y espaciado; 13 tipos de esquina y
   esquinas elegidas una a una.
@@ -247,7 +242,6 @@ página es el bastidor.
   colores tal como se ven con cualquier «Vista».
 - Stitch: vista previa en caché por zoom (redibujo rápido), dibujo simple al simular o arrastrar,
   y el paso del hilo (saltos) de donde termina a donde vuelve a empezar.
-- Pendiente en Stitch: observar StitchConsole (no estaba instalado en este Mac al revisarlo).
 - Pendiente en Graph: calles y contenedores, saltos de línea en cruces, Gantt con recursos y ruta
   crítica, Venn con más de cuatro conjuntos proporcionales.
 
@@ -286,15 +280,15 @@ página es el bastidor.
 - Documentos nuevos en CMYK en todos los modos; líneas múltiples hacia dentro (sin ancho variable
   ni plumilla); Lienzo (antes Página) con «Recortar a la selección»; Recortar y Cuchilla cortan
   objetos e imágenes en Draw y Form; patrones de línea con esquinas iguales y Altura.
-- SVG de otros programas (Inkscape, Illustrator…): sus textos llegan como texto editable (cada
-  línea, con sus tramos en su fuente, peso, cursiva, color, subrayado, espaciado y anclaje), sus
-  trazados de recorte como máscaras de recorte y sus capas como capas.
-- Pendiente: observar templatemaker.nl (las cajas nuevas se hicieron sin consultarlo); las tablas
-  dentro del texto pasan enteras al marco siguiente (no se parten por filas).
+- SVG de otros programas: sus textos llegan como texto editable (cada línea, con sus tramos en su
+  fuente, peso, cursiva, color, subrayado, espaciado y anclaje), sus trazados de recorte como
+  máscaras de recorte y sus capas como capas.
+- Pendiente: las tablas dentro del texto pasan enteras al marco siguiente (no se parten por
+  filas).
 
 ## Pendientes resueltos (2 de diciembre de 2026, segunda parte)
 
-- Pack, tras observar templatemaker.nl: Ataúd de bandeja y tapa (holgura %) con paredes dobles
+- Pack: Ataúd de bandeja y tapa (holgura %) con paredes dobles
   plegadas hacia dentro y sin pegamento; Corazón (elipse inclinada, cortada y reflejada: forma e
   inclinación) y Huevo de base y tapa, cada una un tubo con dientes de pegado entre una tapa
   exterior y otra interior; Trapecio con largo y ancho distintos arriba y abajo, guardapolvos y
@@ -303,8 +297,7 @@ página es el bastidor.
   biselada y esquinas redondeadas. Sus ajustes propios en «Medidas». El sangrado ya no dibuja
   curvas sueltas (la simplificación de la unión se hace contorno a contorno y se descarta si se
   sale).
-- Stitch, tras observar StitchConsole (web envuelta en una app; solo sus páginas públicas, sin
-  cuenta): relleno de motivos y corrido de motivos (12 motivos propios), relleno con dibujo
+- Stitch: relleno de motivos y corrido de motivos (12 motivos propios), relleno con dibujo
   («program split»: ladrillos, ondas, escamas, celosía, hexágonos, greca, cadenas, espigas) y
   sello tallado, aplicación (línea de colocación, parada, sujeción, parada, satén), orden
   optimizado (menos cambios de hilo y saltos sin cambiar el dibujo), las copias de la Matriz de
@@ -312,8 +305,8 @@ página es el bastidor.
   puntadas, texto en arco por ángulo y monogramas de dos o tres iniciales con siete marcos.
 - Tablas dentro del texto: siguen fila a fila en el marco enlazado siguiente, con el encabezado
   otra vez si se repite; cada parte se elige y edita como en Board y lo editado vuelve a la tabla.
-- Pendiente en Stitch: más formatos de máquina (VP3, XXX, U01, TBF, PMV), que StitchConsole
-  exporta; aquí siguen DST, PES, PEC, JEF y EXP.
+- Pendiente en Stitch: más formatos de máquina (VP3, XXX, U01, TBF, PMV); aquí siguen DST, PES,
+  PEC, JEF y EXP.
 
 ## Pedidos del 5 de diciembre de 2026 (hechos el 6 de diciembre)
 
@@ -327,7 +320,7 @@ página es el bastidor.
   ventanas emergentes de mezcla). En Pixel siguen pintando como antes.
 - Malla: al elegir «Malla» el objeto muestra sus nodos (2 × 2 de partida); un clic en un nodo lo
   da a la paleta Color (mezcla o muestra), se arrastran para curvar el paso de los colores, doble
-  clic añade una fila y una columna, Supr quita las del nodo (los bordes se quedan), como TraceDraw.
+  clic añade una fila y una columna, Supr quita las del nodo (los bordes se quedan).
 - Extrusión: caras opacas, en el orden de un sólido visto de frente y sin rendijas (pantalla y PDF);
   la cara delantera de las de «Adelante» es el propio objeto; nueva opción «Fondo sin relleno».
 - Cuchilla recta o libre (opciones); Borrador (grosor, punta redonda o cuadrada, dureza e
@@ -344,11 +337,11 @@ página es el bastidor.
 - Modo Math: fórmulas en sintaxis LaTeX compuestas como TeX (fracciones, raíces, índices,
   sumatorios, integrales, matrices, casos, acentos...), plantillas y símbolos, vista previa al
   escribir; son objetos vivos que cualquier modo usa.
-- Modo AI: un asistente junto al documento (como Claude en Office): ve la página y la cambia con
-  herramientas (formas, textos, códigos, fórmulas, cambiar, mover, borrar), cada cambio deshacible.
+- Modo AI: un asistente junto al documento que ve la página y la cambia con herramientas (formas,
+  textos, códigos, fórmulas, cambiar, mover, borrar), cada cambio deshacible.
   Claude (Opus, Sonnet o Haiku 5.5) es el principal; también cualquier modelo compatible con
   OpenAI, incluso local. La clave va al llavero del sistema y nunca se muestra.
-- Combinar datos como TraceDraw: crear y editar la tabla, importar y guardar CSV, campos de texto,
+- Combinar datos: crear y editar la tabla, importar y guardar CSV, campos de texto,
   numeración (inicio, paso, dígitos, letras, prefijo y sufijo), número aleatorio (rango, sin
   repetir, sortear), imagen (en un marco, con encaje y carpeta) y código QR.
 - Lienzo: recortar a los objetos o a la selección. Texto usado como marco de imagen: ⌘-clic elige
@@ -356,10 +349,9 @@ página es el bastidor.
   esquinas. Ningún elemento de las paletas y diálogos se sale (comprobado también a 1180 × 720).
 - Android: el ratón informa de sus botones (winit 0.30 con un parche en vendor/winit), así el clic
   derecho abre el menú contextual en lugar de ser un toque.
-- FontCraft: además de ver al momento las fuentes que activa, pegar sus glifos con su fuente y que
-  FontCraft lea los documentos, PressCraft pide al sistema (CoreText) las fuentes que le faltan a
-  un documento, como las apps compatibles con RightFont, y FontCraft las ofrece en su ventana de
-  fuentes que faltan.
+- YA! Font: además de ver al momento las fuentes que activa, pegar sus glifos con su fuente y que
+  YA! Font lea los documentos, YA! Design pide al sistema (CoreText) las fuentes que le faltan a
+  un documento y YA! Font las ofrece en su ventana de fuentes que faltan.
 - Al abrir la app solo están encendidos Draw, Form y Pixel; los demás modos los enciende la persona.
 
 ## Pedidos del 6 de diciembre de 2026 (hechos el 7 de diciembre)
@@ -391,9 +383,9 @@ página es el bastidor.
 
 - Impresión, Ajuste avanzado: Tintas y tramas en una fila por tinta (casilla, tinta, lineatura,
   ángulo y trama), para CMYK y las tintas planas, sin salirse.
-- Pack: 12 cajas nuevas observadas en templatemaker.nl y Pacdora (fondo automático, fondo 1-2-3,
-  americana, autoarmable, con asa, colgador, expositor, cono, porción de tarta, gema, explosiva y
-  bolsa de compras); notas en research/observe/2026-12-08.
+- Pack: 12 cajas nuevas (fondo automático, fondo 1-2-3, americana, autoarmable, con asa,
+  colgador, expositor, cono, porción de tarta, gema, explosiva y bolsa de compras); notas en
+  research/observe/2026-12-08.
 - Esquinas de rectángulo: 10 adornos nuevos (cimacio, trébol, hoja, ojiva, arco, lóbulo, corona,
   cola de milano, escalera y concha) con su forma editable con un tirador redondo en el Lienzo y
   con «Forma» en las opciones.
@@ -404,7 +396,7 @@ página es el bastidor.
 - Los campos numéricos aceptan unidades escritas (5pc, 6pt, 5mm, 5cm, 1p6, 2′ 3″, 1m…); unidades
   nuevas Ciceros, Pies y pulgadas, Metros, Yardas y Pies; el documento tiene unidades General,
   Trazo y Texto (documento nuevo y Configuración del documento).
-- Ajuste como Inkscape (modo Sencillo y Avanzado): cajas (bordes, esquinas, puntos medios,
+- Ajuste (modo Sencillo y Avanzado): cajas (bordes, esquinas, puntos medios,
   centros), trazados, intersecciones, nodos de esquina y suaves, puntos medios de líneas, centros
   de formas, centros de giro, líneas base, Lienzo, márgenes, guías, cuadrícula y sus líneas,
   alineación, nodos del mismo trazado, distancias iguales, perpendiculares, tangentes, máscaras y
@@ -415,15 +407,15 @@ página es el bastidor.
   de malla o de degradado: cuentagotas con cruz.
 - Form: marco de texto automático en el documento nuevo (columnas, medianil y margen interno) que
   añade y quita Lienzos enlazados según el texto. Tablas dentro de marcos de texto: Celdas mantiene
-  la edición del texto, la tabla se crea en el cursor al ancho de la columna, se pega (de PressCraft
+  la edición del texto, la tabla se crea en el cursor al ancho de la columna, se pega (de YA! Design
   o como tabla HTML) y fluye de columna en columna y de marco en marco.
-- Math como MATH Keys: la fórmula se escribe y edita en el Lienzo (cursor, casillas, flechas,
+- Math: la fórmula se escribe y edita en el Lienzo (cursor, casillas, flechas,
   Tab), seis teclados (Básico, Matemática pura, Estadística, Física, Química con estructuras,
   Gráfica), Copiar como imagen, LaTeX o Typst, Guardadas, Mis teclas, y lectura de una imagen
   con el asistente de IA. Gráficas vivas: cartesianas, polares, paramétricas y superficies 3D.
 - Modo Font: un Lienzo por glifo, métricas como guías, juegos de glifos, interletrado, vista
   previa, importar TTF/OTF/TTC y exportar TTF, OTF y WOFF (fontfile.rs).
-- Modo Deck: presentaciones con zoom como Sozi: vistas sobre el Lienzo con vuelo (duración,
+- Modo Deck: presentaciones con zoom: vistas sobre el Lienzo con vuelo (duración,
   ritmo, giro, avance automático), proyección a pantalla completa y exportación a una página web.
 - Android: se usan las fuentes del sistema (/system/fonts) para Math y los códigos; el teclado
   escribe y el botón derecho abre el menú contextual (parche en vendor/winit).
@@ -433,8 +425,7 @@ página es el bastidor.
 - Orden de los modos: Draw, Form y Pixel (los que están activos al empezar), luego AI, Board,
   Chart, Code, Deck, Graph, Font, Math, Pack, Stitch y Trace (Board y Trace no estaban en la
   lista: van en su sitio alfabético). ⌃1…⌃9 siguen ese orden; los demás no tienen atajo.
-- Maquetación y texto, revisando de nuevo Affinity e InDesign (notas en
-  research/observe/2026-12-09/notes-text.md):
+- Maquetación y texto (notas en research/observe/2026-12-09/notes-text.md):
   - Notas al pie (al pie de la columna, con filete) y notas al final (tras el texto, con su
     título), con sus opciones (numeración, inicio, reinicio por Lienzo, antes/después del
     número, superíndice, estilo, filete, espacios). Se insertan, editan y eliminan.
@@ -444,7 +435,7 @@ página es el bastidor.
     «Estilo siguiente») y de carácter (cada atributo marcado o no, «Basado en»). Un cambio de
     estilo llega a los estilos basados en él y a su texto, salvo lo cambiado a mano. Eliminar
     estilos no utilizados; importar estilos de texto de un DOCX, ODT, RTF o documento de
-    PressCraft.
+    YA! Design.
   - Listas con niveles (1.1, 1.2.1), aumentar y reducir nivel, reiniciar numeración.
   - Cuadrícula base (Documento › Cuadrícula base…, Ver › Cuadrícula base) y párrafos alineados
     con ella (todas las líneas o la primera).
@@ -457,8 +448,8 @@ página es el bastidor.
 - Importar textos: Archivo › Abrir (documento nuevo de Form con su tamaño, márgenes, columnas,
   encabezado y pie en el Lienzo maestro y los Lienzos que haga falta) y Archivo › Colocar (en el
   cursor, en el marco elegido o en un marco nuevo que añade Lienzos) de DOCX/DOCM/DOTX, ODT/OTT,
-  FODT, RTF y TXT. Sus estilos pasan a estilos de párrafo y de carácter de PressCraft (con
-  «Basado en» y «Estilo siguiente», nombres de Word y LibreOffice en español), con lo que el
+  FODT, RTF y TXT. Sus estilos pasan a estilos de párrafo y de carácter de YA! Design (con
+  «Basado en» y «Estilo siguiente», nombres de los estilos de serie en español), con lo que el
   estilo ya exista se puede traer con otro nombre, redefinir el del documento o usar el del
   documento. También: formato directo, listas con niveles, tablas (celdas combinadas,
   encabezados), imágenes, notas al pie y al final, saltos de página y de columna, tabulaciones
@@ -468,21 +459,22 @@ página es el bastidor.
 
 ## Pedidos del 9 de diciembre de 2026, segunda tanda (hechos el mismo día)
 
-- FontCraft: el fallo era de PressCraft. La lista de estilos de la fila de fuente quedaba tapada
+- YA! Font: el fallo era de YA! Design. La lista de estilos de la fila de fuente quedaba tapada
   para Accesibilidad por las filas siguientes y muchos botones no tenían nombre; ahora la fila de
   fuente se dibuja la última, los botones de icono llevan su nombre y un estilo elegido por
   Accesibilidad no se pierde si el menú se cierra a la vez. La causa principal (10 de diciembre):
-  Craft Anything abre el programa suelto (target/debug/PressCraft), sin identificador de app, y
-  FontCraft busca la app `app.presscraft`; ahora PressCraft, abierto suelto en macOS, se vuelve a
-  abrir desde un PressCraft.app junto a sí mismo. Probado en vivo: FontCraft aplica Georgia Bold.
+  Craft Anything abre el programa suelto (target/debug/YADesign), sin identificador de app, y
+  YA! Font busca la app `app.yadesign` (y, por compatibilidad, `app.presscraft`, su identificador
+  con el nombre anterior); ahora YA! Design, abierto suelto en macOS, se vuelve a abrir desde un
+  `YA! Design.app` junto a sí mismo. Probado en vivo: YA! Font aplica Georgia Bold.
 - Los avisos rojos de egui («First use of widget ID…») que se veían en la compilación de
-  depuración ya no se muestran (solo con PRESSCRAFT_DEBUG_IDS) y se corrigió el choque de los
+  depuración ya no se muestran (solo con YADESIGN_DEBUG_IDS) y se corrigió el choque de los
   selectores de alineación de las tablas.
 - Tablas (Board y marcos de texto, con el mismo comportamiento):
   - Se crean arrastrando en el Lienzo con Celdas el área que ocuparán; luego aparece «Crear
     tabla». Un clic sin arrastrar muestra en las opciones de herramienta «Defina el área de la
     tabla, arrastrando el puntero.»
-  - «Trazado de celda» como LibreOffice: disposición de líneas (sin bordes, solo exterior,
+  - «Trazado de celda»: disposición de líneas (sin bordes, solo exterior,
     exterior y horizontales, exterior y todas las interiores, exterior sin cambiar las
     interiores) y «Definido por el usuario» (cada línea se pone o se quita con un clic), estilo
     de línea (continua, punteada, discontinua, raya y punto, doble, fina y gruesa…), color,
@@ -507,24 +499,24 @@ página es el bastidor.
   diccionario, corregir todo), Revisión automática (subrayado ondulado), Sinónimos, Idioma,
   Contador de palabras, Corrección automática, Texto automático, Numeración de párrafos (por
   niveles de título), Numeración de renglones y Configuración de notas al pie. Usa los
-  diccionarios de LibreOffice, ONLYOFFICE o del sistema.
+  diccionarios de las suites ofimáticas instaladas o del sistema.
 - Paleta Estilos en la barra Capas (Capas · Lienzos · Estilos), con Nuevo, Actualizar y Eliminar
   estilo de párrafo y de carácter; un estilo nuevo abre sus opciones (nombre, basado en) y se
   aplica al aceptar.
-- Índices como en LibreOffice: tabla de contenido, índice alfabético (entradas marcadas en el
+- Índices: tabla de contenido, índice alfabético (entradas marcadas en el
   texto, claves, separadores alfabéticos, entradas combinadas), de ilustraciones, de tablas, de
   objetos y definido por el usuario.
-- Deck al estilo de Sozi: las vistas se agrandan o reducen desde sus esquinas conservando la
+- Deck: las vistas se agrandan o reducen desde sus esquinas conservando la
   proporción (16:9, 16:10, 4:3, 3:2, 21:9, 1:1, 9:16 o personalizada) y se giran; transiciones
   vuelo, directa, fundido, fundido a negro y corte, con ritmo y alejamiento; opciones de la
   presentación (transición por omisión, barra, lista de vistas, zoom con el ratón, fondo) también
   en la página web exportada.
 - Font: abrir y guardar TTF, OTF, WOFF, WOFF2, EOT, fuentes SVG, PostScript Type 1 y UFO.
 - Abrir archivos de otros programas vectoriales: SVGZ, EMF y WMF, DXF, EPS/PS y ODG/FODG (como
-  dibujos editables, con sus capas y textos). Aún no: VSDX (Visio) y Sketch, que piden exportar a
+  dibujos editables, con sus capas y textos). Aún no: VSDX y .sketch, que piden exportar a
   SVG o PDF.
 - Guardar y Guardar como preguntan el tipo de PDF: PDF/X-4 (preimpresión, por omisión), PDF/A-3b o
-  PDF 1.7; todos se siguen editando en PressCraft.
+  PDF 1.7; todos se siguen editando en YA! Design.
 
 ## Pedidos del 10 de diciembre de 2026 (hechos el 11 y 12 de diciembre)
 
@@ -533,7 +525,7 @@ página es el bastidor.
   Estilo solo tiene las muestras (16 de serie) y «Agregar estilo» (el de la tabla elegida, guardado
   en el documento; clic derecho: «Eliminar estilo»); sin Tipografía ni Tamaño. Propiedades de celda
   recoge lo de Celdas (bajo «Como la tabla») y lo de Tamaño (al final). Con Selección sobre una
-  tabla no sale Efectos. Marcadores como los de Numbers: pestañas grises A, B, C… y 1, 2, 3…,
+  tabla no sale Efectos. Marcadores: pestañas grises A, B, C… y 1, 2, 3…,
   resaltadas con lo elegido, clic/⇧/arrastre para elegir, bordes para cambiar el tamaño, el círculo
   de la esquina elige y mueve la tabla, «=» y «||» añaden o quitan filas y columnas, y la flecha de
   cada pestaña abre su menú (insertar, eliminar, ordenar, ajustar). Las celdas combinadas se ven y
@@ -560,13 +552,44 @@ página es el bastidor.
   iPadOS e iOS), ICO, ICNS, JPEG XL, WBMP, WebP, AVIF (se abre en macOS, iPadOS e iOS), TGA, TIFF
   y GIF; los lentos se escriben sin parar la ventana.
 - Formatos vectoriales para exportar, con sus opciones: AI, EPS, PostScript, CDR (X3, X4, X5),
-  CMX, WMF, EMF, DXF (R12, 2000, 2004) y PLT (HP-GL/2). Comprobados abriéndolos en LibreOffice e
-  Inkscape; CorelDRAW e Illustrator no se abrieron.
+  CMX, WMF, EMF, DXF (R12, 2000, 2004) y PLT (HP-GL/2). Comprobados con dos lectores
+  independientes; aún no se han abierto en los programas de diseño comerciales.
 - Math lee una imagen con una fórmula o una gráfica sin inteligencia artificial externa
   (mathocr.rs y plotread.rs): fórmulas impresas de tamaño normal exactas (26 de 26, también con
   ruido), gráficas con sus funciones a menos del 2,6 %. Aún flojo: letra muy pequeña y tipos de
   letra muy distintos de los del sistema.
 - La exportación SVG de rellenos de motivo ya no los deja vacíos.
+
+## Pedidos del 12 de diciembre de 2026 (hechos el 13 de diciembre)
+
+- La app se llama YA! Design (programa `YADesign`, «YA! Design.app», identificador
+  `app.yadesign`, paquete `yadesign`); los instaladores, el flujo de GitHub y las guías llevan el
+  nombre nuevo. Sigue abriendo los documentos, los ajustes y la clave de IA de cuando se llamaba
+  PressCraft, y el instalador de Windows actualiza la instalación anterior. YA! Font (antes
+  FontCraft) la encuentra por su nombre nuevo o el anterior, y YA! Design abre YA! Font primero.
+- Sin menciones a otros programas en la interfaz, el código ni las guías (solo quedan rutas y
+  nombres de formatos que el código necesita). Avisos del compilador: de 191 a 33.
+- Pluma: al arrastrar, ⇧ hace el nodo simétrico, ⌥ cúspide y ⌘ (Ctrl) o ninguna tecla suavizado;
+  un clic sin arrastrar hace tramos rectos. Al acercarse al primer nodo se ve la señal de cierre.
+  «Unir nodos» con dos nodos superpuestos de tramos sueltos los une conservando las curvas.
+  Borrar un nodo reajusta el tramo a la curva que había. La sección Nodos queda en filas que no
+  desbordan la barra.
+- Recortar, Cuchilla, Borrador, Silueta y Mezcla mantienen la selección con sus tiradores y
+  actúan solo sobre lo elegido; la Cuchilla corta en línea recta al arrastrar; la lista del grupo
+  se ve entera; la Silueta «Fuera» entra en la caja del objeto; el texto artístico admite Silueta
+  y Mezcla y sigue siendo texto; siluetas y mezclas pasan a contornos con «Crear contornos»; la
+  Cuchilla, el Borrador y Geometría dan curvas Bézier con pocos nodos.
+- Iconos de herramientas nuevos (siluetas rellenas) y, en el Lienzo, el puntero con el icono de
+  Pluma, Lápiz, Línea, Recortar, Cuchilla, Borrador y Cuentagotas.
+- Marcadores de filas y columnas de las tablas más finos y sobrios.
+- Ajuste por bloques (Cajas, Nodos y trazados, Otros puntos, Lienzo, Alineación y distribución,
+  Líneas, Máscaras y recortes, Precisión), cada uno con su casilla.
+- Guías: vuelven a su color al deseleccionarlas, se pueden nombrar (el nombre sobre la guía, en
+  su color) y solo se ven dentro del Lienzo. En Font, una fuente nueva trae las guías Ascendente,
+  Altura de mayúsculas, Altura de X, Línea base y Descendente con nombre, y «Exportar familia…»
+  escribe los estilos como una sola familia (comprobado con el sistema).
+- Math lee mejor las fórmulas: fórmulas difíciles de 19 a 29 de 30, imágenes inclinadas de 4 a
+  29 de 30, letra pequeña de 16 a 22 de 26.
 
 ## Plataformas
 
@@ -579,7 +602,7 @@ página es el bastidor.
   (Android 17) y en el simulador de iPad. Ocupan la pantalla completa y la interfaz se escala para
   caber en pantallas pequeñas.
 - iPhone y iPad (10 de diciembre de 2026): GitHub crea en cada envío
-  `PressCraft-<versión>-iOS.ipa` (packaging/ipados/build-ipa.sh, como el de FontCraft) con firma
+  `YA-Design-<versión>-iOS.ipa` (packaging/ipados/build-ipa.sh, como el de YA! Font) con firma
   local, pantalla completa, icono propio a sangre y su carpeta Documentos visible en Archivos; lo
   revisa packaging/ipados/check-ipa.sh y «Publicar la versión» lo incluye.
 - Pendiente en móviles:

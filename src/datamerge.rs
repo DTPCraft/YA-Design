@@ -1,4 +1,4 @@
-//! «Combinar datos» (CorelDRAW's print merge, TraceDraw's data merge): a table of records (made
+//! «Combinar datos» (data merge): a table of records (made
 //! and edited here, or a CSV or TSV file whose first row names the fields) merged into the
 //! document; fields hold text, a numbering, random numbers, pictures (in frames) or QR codes. Fields are written in
 //! any text as «Nombre» (the field's name between angle quotes); the card inserts them where the

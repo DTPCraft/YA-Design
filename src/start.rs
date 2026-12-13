@@ -1,5 +1,5 @@
-//! The start window, shown when PressCraft opens and by File › New (like the welcome windows of
-//! Affinity and CorelDRAW): choose a mode, then a kind of document and a format among every preset
+//! The start window, shown when YA! Design opens and by File › New (a welcome window): choose a
+//! mode, then a kind of document and a format among every preset
 //! that mode has, adjust its properties and create it — or open a recent document or a sample.
 
 use crate::app::{App, DocTab, Persona};
@@ -172,7 +172,7 @@ impl App {
         let mut sample: Option<Persona> = None;
         let mut open_dialog = false;
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(14).fill(pal.card);
-        egui::Modal::new(egui::Id::new("presscraft-start")).frame(frame).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("yadesign-start")).frame(frame).show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let p = ui.painter().clone();
             // Header: the app and the mode switcher.
@@ -180,16 +180,16 @@ impl App {
             if let Some(t) = crate::icons::app_icon(ui.ctx(), 96) {
                 p.image(t.id(), Rect::from_min_size(header.min + Vec2::new(20.0, 14.0), Vec2::splat(40.0)), Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
             }
-            p.text(header.min + Vec2::new(70.0, 22.0), Align2::LEFT_CENTER, "PressCraft", crate::theme::semibold(17.0), pal.ink);
+            p.text(header.min + Vec2::new(70.0, 22.0), Align2::LEFT_CENTER, "YA! Design", crate::theme::semibold(17.0), pal.ink);
             p.text(header.min + Vec2::new(70.0, 44.0), Align2::LEFT_CENTER, "Elige un modo y el formato con el que quieres empezar", FontId::proportional(12.0), pal.muted);
             let modes = self.settings.visible_modes();
             let seg = 112.0;
             let sw = Rect::from_min_size(egui::pos2(header.right() - 20.0 - seg * modes.len() as f32, header.top() + 18.0), Vec2::new(seg * modes.len() as f32, 32.0));
-            // The modes in a capsule, as the top bar shows them (Affinity's grouping).
+            // The modes in a capsule, as the top bar shows them.
             crate::theme::capsule_track(&p, sw, &pal);
             for (i, m) in modes.iter().enumerate() {
                 let r = Rect::from_min_size(egui::pos2(sw.left() + seg * i as f32, sw.top()), Vec2::new(seg, sw.height())).shrink(2.0);
-                let resp = ui.interact(r, ui.id().with(("start-mode", i)), Sense::click()).tip(m.description());
+                let resp = ui.interact(r, ui.scope_id().with(("start-mode", i)), Sense::click()).tip(m.description());
                 let on = mode == *m;
                 if on {
                     crate::theme::capsule_knob(&p, r, &pal, true);
@@ -212,7 +212,7 @@ impl App {
             p.line_segment([side.right_top(), side.right_bottom()], Stroke::new(1.0, pal.line));
             for (i, (icon, label)) in [("file-plus", "Nuevo"), ("files", "Recientes"), ("gallery-vertical", "Muestras")].iter().enumerate() {
                 let r = Rect::from_min_size(side.min + Vec2::new(10.0, 14.0 + 34.0 * i as f32), Vec2::new(side.width() - 20.0, 30.0));
-                let resp = ui.interact(r, ui.id().with(("start-section", i)), Sense::click());
+                let resp = ui.interact(r, ui.scope_id().with(("start-section", i)), Sense::click());
                 let on = st.section == i as u8;
                 if on {
                     p.rect_filled(r, CornerRadius::same(7), pal.sel);
@@ -227,7 +227,7 @@ impl App {
             }
             let foot = Rect::from_min_max(egui::pos2(side.left() + 10.0, side.bottom() - 74.0), egui::pos2(side.right() - 10.0, side.bottom() - 10.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(foot), |ui| {
-                if ui.add(egui::Button::new(RichText::new("Abrir…")).min_size(Vec2::new(foot.width(), 26.0))).tip(crate::keys::os("Abre un PDF de PressCraft, una imagen o un SVG (⌘O)")).clicked() {
+                if ui.add(egui::Button::new(RichText::new("Abrir…")).min_size(Vec2::new(foot.width(), 26.0))).tip(crate::keys::os("Abre un PDF de YA! Design, una imagen o un SVG (⌘O)")).clicked() {
                     open_dialog = true;
                 }
                 ui.add_space(6.0);
@@ -271,7 +271,7 @@ impl App {
                 2 => {
                     let area = main.shrink2(Vec2::new(22.0, 18.0));
                     ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-                        ui.label(RichText::new("Muestras").font(crate::theme::semibold(14.0)).color(pal.ink)).tip("Documentos hechos con PressCraft para explorar cada modo");
+                        ui.label(RichText::new("Muestras").font(crate::theme::semibold(14.0)).color(pal.ink)).tip("Documentos hechos con YA! Design para explorar cada modo");
                         ui.add_space(10.0);
                         ui.horizontal_wrapped(|ui| {
                             for (which, title, sub) in [
@@ -314,7 +314,7 @@ impl App {
                             y += 30.0;
                         }
                         let r = Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, 24.0));
-                        let resp = ui.interact(r, ui.id().with(("start-cat", i)), Sense::click());
+                        let resp = ui.interact(r, ui.scope_id().with(("start-cat", i)), Sense::click());
                         let on = st.category == i;
                         p.rect_filled(r, CornerRadius::same(12), if on { pal.accent } else if resp.hovered() { pal.hover } else { pal.field });
                         if !on {
@@ -375,7 +375,7 @@ impl App {
                 }
             }
         });
-        let cancel_id = egui::Id::new("start-cancel");
+        let cancel_id = egui::Id::unique("start-cancel");
         if ctx.data(|d| d.get_temp::<bool>(cancel_id)).unwrap_or(false) {
             ctx.data_mut(|d| d.remove::<bool>(cancel_id));
             close = true;
@@ -461,7 +461,7 @@ impl App {
             ui.label("Resolución");
             crate::theme::num_field!(ui, &mut st.dpi, 36.0..=1200.0, ui.add(crate::units::Num::new(&mut st.dpi).range(36.0..=1200.0).speed(1.0).suffix(" ppp")));
             ui.end_row();
-            // The colour mode (RGB, CMYK, LAB, grey, HDR) and its profile, Affinity's way: the
+            // The colour mode (RGB, CMYK, LAB, grey, HDR) and its profile: the
             // profiles listed are the ones that suit the mode.
             ui.label("Color");
             let was = st.color;
@@ -550,7 +550,7 @@ impl App {
                     create = true;
                 }
                 if ui.add(egui::Button::new("Cancelar").min_size(Vec2::new(86.0, 26.0))).clicked() {
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("start-cancel"), true));
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("start-cancel"), true));
                 }
             });
         });

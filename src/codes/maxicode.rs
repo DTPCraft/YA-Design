@@ -590,7 +590,7 @@ mod tests {
 
     #[test]
     fn mode_4_round_trip() {
-        let text = "PressCraft MaxiCode: Mixed case, digits 123456789012 and symbols #$%&/!?@[]{}";
+        let text = "YA! Design MaxiCode: Mixed case, digits 123456789012 and symbols #$%&/!?@[]{}";
         let cws = symbol(text, 4);
         assert_eq!(cws[0], 4);
         assert!(syndromes_zero(&cws[..20], 10));

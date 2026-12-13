@@ -61,7 +61,7 @@ const SYMBOLS: [(&str, &str); 40] = [
 fn preview(ui: &mut egui::Ui, key: &str, r: egui::Rect, path: &BezPath, w: f64, h: f64, ink: Rgba, bg: Option<Rgba>) {
     let ppp = ui.ctx().pixels_per_point();
     let (pw, ph) = (((r.width() * ppp) as u32).max(2), ((r.height() * ppp) as u32).max(2));
-    let id = egui::Id::new(("outline-preview", key.len(), r.width() as i32));
+    let id = egui::Id::unique(("outline-preview", key.len(), r.width() as i32));
     let full_key = format!("{key}|{pw}x{ph}|{:?}|{:?}", ink, bg);
     let cached = ui.ctx().data(|d| d.get_temp::<(String, egui::TextureHandle)>(id)).filter(|(k, _)| *k == full_key);
     let tex = match cached {

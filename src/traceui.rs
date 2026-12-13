@@ -1,8 +1,8 @@
 //! The Trace mode in the window: which picture is traced (the one clicked or chosen, else the
 //! largest on the page), the trace made in the background whenever an option changes (the newest
-//! wins), the preview over the picture — before and after with a divider to drag (Pixelmator's
-//! and Vectorize's comparison), the trace alone, or its curves over the picture (TraceDraw's
-//! wireframe) — the tool's cards with every option, the Colours list (edit a colour, merge the
+//! wins), the preview over the picture — before and after with a divider to drag, the trace
+//! alone, or its curves over the picture (a wireframe) — the tool's cards with every option, the
+//! Colours list (edit a colour, merge the
 //! ticked ones), and «Vectorizar», which places the curves in the document above the picture.
 
 use crate::app::{App, DocTab, Persona};
@@ -279,7 +279,7 @@ impl App {
                 Ok(out) => {
                     let k = run.key;
                     self.trace.running = None;
-                    if std::env::var_os("PRESSCRAFT_DEBUG").is_some() {
+                    if std::env::var_os("YADESIGN_DEBUG").is_some() {
                         eprintln!("trace: {} trazados en {:.2} s", out.as_ref().map(|o| o.0.shapes.len()).unwrap_or(0), now - self.trace.started_at);
                     }
                     if let Some((traced, preview)) = out {

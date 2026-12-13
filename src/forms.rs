@@ -1,8 +1,8 @@
-//! «Formas y figuras»: one tool for every shape, the way Pixelmator Pro presents its shapes and
-//! symbols — by collection, with a large picker showing the chosen shape — and Affinity's range
+//! «Formas y figuras»: one tool for every shape, its shapes and symbols shown by collection —
+//! with a large picker showing the chosen shape — and a wide range
 //! of shapes. The same list (collection chips, then each shape one under another with its icon,
 //! name and what it is) opens from the tools bar and from the options' picker. The options are set
-//! apart in Pixelmator's cards: the shape's own settings, Fill and Outline with their switches,
+//! apart in cards: the shape's own settings, Fill and Outline with their switches,
 //! and «Restablecer estilo».
 
 use crate::app::App;
@@ -83,7 +83,7 @@ pub fn forms_list_as(ui: &mut egui::Ui, pal: &Pal, current: Tool, user: Option<(
         ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
         if filter.is_none() {
             // «Todas»: every collection as a grid of its icons (the name and what it does show
-            // on hover), so all 75 fit without scrolling, as Pixelmator Pro's shape browser.
+            // on hover), so all 75 fit without scrolling.
             let cell = 40.0;
             let per_row = ((width / cell).floor() as usize).max(1);
             // The person's own libraries first, then the collections.
@@ -256,7 +256,7 @@ impl App {
         let mut pick = None;
         crate::theme::section(ui, &pal, "Formas y figuras", None, |ui| {
             let w = ui.available_width();
-            pick = forms_list_as(ui, &pal, tool, user, &libs, egui::Id::new("forms-inline"), w, 100_000.0, true);
+            pick = forms_list_as(ui, &pal, tool, user, &libs, egui::Id::unique("forms-inline"), w, 100_000.0, true);
         });
         if let Some(p) = pick {
             self.apply_form_pick(p);
@@ -275,7 +275,7 @@ impl App {
                 self.figure_settings(ui, tool, target);
             }
         });
-        // The person's own shapes, kept from the canvas (Pixelmator's «Añadir a las formas»).
+        // The person's own shapes, kept from the canvas («Añadir a las formas»).
         crate::theme::fold_section(ui, &pal, "forms-mine", "Mis formas", false, |ui| self.libraries_card(ui));
     }
 

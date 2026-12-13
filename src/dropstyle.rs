@@ -1,4 +1,4 @@
-//! Carrying looks onto objects, Affinity's and CorelDRAW's way in Pixelmator's look: a swatch, the
+//! Carrying looks onto objects by dragging and dropping: a swatch, the
 //! fill and stroke chips, a row of Appearance, an object's effects or a text style is dragged from
 //! its panel and let go on any object of the canvas, chosen or not. A colour let go inside a shape
 //! fills it and on its edge (or with ⌥) colours its stroke; on a text it colours its letters (⌥:
@@ -82,7 +82,7 @@ pub fn paint_carried(ctx: &egui::Context) {
     let (pos, dark) = (ctx.input(|i| i.pointer.hover_pos()), ctx.global_style().visuals.dark_mode);
     let Some(pos) = pos else { return };
     ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("style-drop-chip")));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("style-drop-chip")));
     let r = Rect::from_min_size(pos + Vec2::new(14.0, 12.0), Vec2::new(30.0, 20.0));
     painter.rect_filled(r.translate(Vec2::new(0.0, 2.0)).expand(1.0), 5.0, Color32::from_black_alpha(60));
     painter.rect_filled(r.expand(1.5), 5.0, Color32::WHITE);

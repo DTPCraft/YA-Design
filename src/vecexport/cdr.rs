@@ -1,11 +1,11 @@
-//! CorelDRAW drawings (CDR), every page in one file.
+//! CDR drawings, every page in one file.
 //!
 //! X3 (version 13) is a plain RIFF file (`RIFF … CDRD`); X4 and X5 (versions 14 and 15) are ZIP
 //! containers holding the RIFF data as `content/riffData.cdr` together with the thumbnails and
-//! metadata files CorelDRAW writes (`metadata/…`, `color/…`, `links.xml`).
+//! metadata files the format keeps there (`metadata/…`, `color/…`, `links.xml`).
 //!
-//! The RIFF data follows what CorelDRAW X5 itself writes (checked record by record against files
-//! CorelDRAW saved): `vrsn`, a compressed list (`LIST cmpr`, zlib with a table of block lengths)
+//! The RIFF data follows X5 files as the format's own writer makes them (checked record by record
+//! against real files): `vrsn`, a compressed list (`LIST cmpr`, zlib with a table of block lengths)
 //! holding the bitmaps (`LIST bmpt`), and a second one with the document (`LIST doc`: `mcfg`
 //! settings, fills `fild`, outlines `outl`), the master page with its Guides, Desktop and Grid
 //! layers, and the pages (`LIST page` › `LIST gobj` › `LIST layr`), each page with its size (`loda`
@@ -16,23 +16,23 @@
 //!
 //! What is written: paths as curves (Béziers, compound paths with holes; non-zero fills that an
 //! even-odd fill would show differently are made even-odd outlines), solid fills and outlines in
-//! RGB or CMYK, outline widths, caps, joins and dash patterns (CorelDRAW's dashes are whole
+//! RGB or CMYK, outline widths, caps, joins and dash patterns (CDR's dashes are whole
 //! multiples of the width; other patterns become separate dashes), two-colour linear and radial
-//! gradients as native fountain fills where CorelDRAW's fountain (spread over the object's box)
+//! gradients as native fountain fills where CDR's fountain (spread over the object's box)
 //! matches them, other gradients as bands, pictures as bitmap objects (24-bit RGB), named
 //! top-level groups as layers, and every page with its own size. Transparency is flattened
 //! (or rasterized) before, as for the other formats here.
 //!
-//! The model of the page as Corel objects (`corel_page`) is shared with the CMX writer.
+//! The model of the page as CDR/CMX objects (`corel_page`) is shared with the CMX writer.
 
 use super::*;
 use std::collections::HashMap;
 use std::io::Write as _;
 
 // =============================================================================================
-// The page as Corel objects (CDR and CMX)
+// The page as CDR and CMX objects
 
-/// A colour as Corel files hold it.
+/// A colour as CDR and CMX files hold it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum CColor {
     Rgb([u8; 3]),
@@ -48,7 +48,7 @@ pub(super) fn ccolor(c: Rgb, o: &VecOptions) -> CColor {
     }
 }
 
-/// A two-colour fountain fill, spread over the object's bounding box as CorelDRAW does.
+/// A two-colour fountain fill, spread over the object's bounding box as CDR does.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Fountain {
     pub radial: bool,
@@ -105,7 +105,7 @@ pub(super) struct CPage {
     pub items: Vec<Item>,
 }
 
-/// A page as Corel objects. `max_dash`: the longest dash pattern the format holds; `max_nodes`:
+/// A page as CDR/CMX objects. `max_dash`: the longest dash pattern the format holds; `max_nodes`:
 /// the most nodes a curve holds (bigger ones are split).
 pub(super) fn corel_page(sc: &Scene, o: &VecOptions, max_dash: usize, max_nodes: usize) -> CPage {
     let caps = Caps { opacity: false, image_alpha: false, image_any_xf: false, clipping: false };
@@ -475,7 +475,7 @@ fn push_bands(g: &Gradient, shape: &BezPath, tol: f64, o: &VecOptions, out: &mut
 
 /// The two-colour fountain fill (spread over the shape's box) that draws a gradient exactly, if
 /// there is one: a linear gradient whose colour changes evenly across the box, or a radial one
-/// centred in the box whose colour changes evenly out to where CorelDRAW's circle ends.
+/// centred in the box whose colour changes evenly out to where the fountain's circle ends.
 fn fountain(g: &Gradient, shape: &BezPath, o: &VecOptions) -> Option<Fountain> {
     if !g.opaque() || g.xf.determinant().abs() < 1e-12 {
         return None;
@@ -537,7 +537,7 @@ fn fountain(g: &Gradient, shape: &BezPath, o: &VecOptions) -> Option<Fountain> {
         if (centre.x - mid.x).abs() > bb.width() * 0.002 || (centre.y - mid.y).abs() > bb.height() * 0.002 {
             return None;
         }
-        // CorelDRAW's circle reaches the box's corners, brought in by twice the edge pad.
+        // The fountain's circle reaches the box's corners, brought in by twice the edge pad.
         let half_diag = 0.5 * bb.width().hypot(bb.height());
         let want = 50.0 * (1.0 - r / half_diag);
         let edge = if want <= 0.0 { 0.0 } else { want.ceil() };
@@ -550,9 +550,9 @@ fn fountain(g: &Gradient, shape: &BezPath, o: &VecOptions) -> Option<Fountain> {
     }
 }
 // ---------------------------------------------------------------------------------------------
-// Curves as Corel nodes (CDR and CMX)
+// Curves as CDR and CMX nodes
 
-/// The nodes of a path: points (in the caller's units) and node types as CorelDRAW writes them:
+/// The nodes of a path: points (in the caller's units) and node types as these formats hold them:
 /// 0x00 start, 0x40 line, 0x80 curve end, 0xC0 control point; 0x04 on every node but the one that
 /// closes a subpath (0x08, also set on the start of a closed subpath); 0x10 smooth, 0x20
 /// symmetric.
@@ -655,11 +655,11 @@ pub(super) fn corel_nodes(path: &BezPath, q: &dyn Fn(Point) -> (i32, i32)) -> (V
 // =============================================================================================
 // CDR records
 
-/// CorelDRAW's coordinate units (1/254000 inch) a point.
+/// CDR's coordinate units (1/254000 inch) a point.
 const UNITS: f64 = 254000.0 / 72.0;
 /// The version tag records carry since X3.
 const TAG_1300: u32 = 0x514;
-/// The halftone screen CorelDRAW gives fills and outlines: 45°, 60 lines an inch.
+/// The halftone screen CDR files give fills and outlines: 45°, 60 lines an inch.
 const SCREEN: [u8; 8] = [0x40, 0xa5, 0xae, 0x02, 0x3c, 0x00, 0x00, 0x00];
 
 /// Page space (points, y down) → CDR (1/254000 inch, y up, origin at the page centre).
@@ -699,7 +699,7 @@ fn list(id: &[u8; 4], items: Vec<Chunk>) -> Chunk {
 }
 
 /// A chunk as RIFF, padded to an even length. With `blocks`, lengths go into that table and
-/// the chunk holds their index (as inside CorelDRAW's compressed lists).
+/// the chunk holds their index (as inside CDR's compressed lists).
 fn serialize(c: &Chunk, out: &mut Vec<u8>, blocks: &mut Option<Vec<u32>>) {
     let start = out.len();
     out.extend_from_slice(match c {
@@ -953,7 +953,7 @@ fn outl(id: u32, line: Option<&CLine>, ver: u32) -> Vec<u8> {
     b
 }
 
-/// A bitmap record (`bmp `): CorelDRAW's header, then the picture as a 24-bit image ("RImage",
+/// A bitmap record (`bmp `): CDR's header, then the picture as a 24-bit image ("RImage",
 /// rows bottom up, B G R, padded to 4 bytes) over white.
 fn bmp_rec(id: u32, px: &image::RgbaImage) -> Vec<u8> {
     let (_, bits) = dib24(px);
@@ -980,7 +980,7 @@ fn bmp_rec(id: u32, px: &image::RgbaImage) -> Vec<u8> {
     b.extend_from_slice(&bits);
     b
 }
-/// CorelDRAW X5's document settings (`mcfg`, 8323 bytes) as it writes them for a new document:
+/// The X5 document settings (`mcfg`, 8323 bytes) as X5 files hold them for a new document:
 /// the bytes that are not zero (the page size goes in at 12).
 const MCFG_LEN: usize = 8323;
 const MCFG_RUNS: &[(usize, &[u8])] = &[
@@ -1161,7 +1161,7 @@ impl Writer {
         match obj {
             CObj::Curve { path, fill, line } => {
                 let bb = path.bounding_box();
-                // Nodes from the first one, which the transform puts in place (as CorelDRAW).
+                // Nodes from the first one, which the transform puts in place (as CDR files do).
                 let origin = sp.pt(match path.elements().first() {
                     Some(PathEl::MoveTo(p)) => *p,
                     _ => bb.origin(),
@@ -1398,7 +1398,7 @@ pub(super) fn write(scenes: &[Scene], o: &VecOptions) -> Result<Vec<u8>, String>
     container(riff, &pages, &w, o)
 }
 
-/// X4 and X5: the RIFF data in a ZIP container with CorelDRAW's thumbnails and metadata.
+/// X4 and X5: the RIFF data in a ZIP container with the format's thumbnails and metadata.
 fn container(riff: Vec<u8>, pages: &[CPage], w: &Writer, o: &VecOptions) -> Result<Vec<u8>, String> {
     let first = &pages[0];
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -1441,7 +1441,7 @@ fn container(riff: Vec<u8>, pages: &[CPage], w: &Writer, o: &VecOptions) -> Resu
     };
     let mm = |pt: f64| num(pt / 72.0 * 25.4, 1);
     let meta = rdf(format!(
-        "<FontsUsed><rdf:Bag /></FontsUsed><CoreVersion>{v}</CoreVersion><Title>{}</Title><ProductName>PressCraft</ProductName><AppVersion>{v}</AppVersion><NumPages>{}</NumPages><NumLayers>{}</NumLayers><PageWidth>{}</PageWidth><PageHeight>{}</PageHeight><PageDimensions>{} x {} mm</PageDimensions><PageOrientation>{}</PageOrientation><Objects><Total>{}</Total></Objects><LayerNames>{}</LayerNames>",
+        "<FontsUsed><rdf:Bag /></FontsUsed><CoreVersion>{v}</CoreVersion><Title>{}</Title><ProductName>YA! Design</ProductName><AppVersion>{v}</AppVersion><NumPages>{}</NumPages><NumLayers>{}</NumLayers><PageWidth>{}</PageWidth><PageHeight>{}</PageHeight><PageDimensions>{} x {} mm</PageDimensions><PageOrientation>{}</PageOrientation><Objects><Total>{}</Total></Objects><LayerNames>{}</LayerNames>",
         xml_text(&first.title),
         pages.len(),
         names.len(),

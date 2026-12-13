@@ -1,4 +1,4 @@
-//! The colour editor, Affinity's way in Pixelmator Pro's look: a choice of colour model (RGB,
+//! The colour editor: a choice of colour model (RGB,
 //! CMYK, HSB, CIE L*a*b* or grey) and a slider for each of its channels, each track painted with
 //! the colours that channel would give (as the document in front shows them), the exact value
 //! beside its name, and the opacity; in an HDR document, the intensity above white. It shows
@@ -46,17 +46,11 @@ pub struct ColorMemo {
 }
 
 fn memo_id() -> egui::Id {
-    egui::Id::new("color-memo")
-}
-
-/// The colour model chosen last (the Colour panel and every colour window share it; the app
-/// keeps it in its settings).
-pub fn current_model(ctx: &egui::Context) -> ColorModel {
-    ctx.data(|d| d.get_temp(egui::Id::new("color-model"))).unwrap_or_default()
+    egui::Id::unique("color-memo")
 }
 
 pub fn set_model(ctx: &egui::Context, m: ColorModel) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("color-model"), m));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("color-model"), m));
 }
 
 fn memo(ctx: &egui::Context, c: Rgba) -> Option<ColorMemo> {
@@ -103,7 +97,7 @@ fn c32(c: Rgba) -> Color32 {
 }
 
 /// One channel: its name and exact value on a line, and below it a thin track painted with the
-/// colours it gives (Pixelmator's white knob on it). True when it changed.
+/// colours it gives (a white knob on it). True when it changed.
 #[allow(clippy::too_many_arguments)]
 fn channel(ui: &mut egui::Ui, pal: &Pal, label: &str, v: &mut f32, min: f32, max: f32, suffix: &str, decimals: usize, paint: impl Fn(f32) -> Color32) -> bool {
     let width = ui.available_width();
@@ -268,15 +262,6 @@ pub fn sliders(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: ColorModel) -> Opti
     out
 }
 
-/// The whole editor: the model chosen in a capsule (its choice kept in `model`), the sliders,
-/// and the values of the other models in small type, exactly. The new colour when it changed.
-pub fn editor(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: &mut ColorModel) -> Option<Rgba> {
-    let w = ui.available_width();
-    crate::theme::segmented(ui, pal, model, &ColorModel::ALL, w);
-    ui.add_space(2.0);
-    editor_body(ui, pal, c, *model)
-}
-
 /// The colour model's sliders and the colour in every system (the model chosen elsewhere).
 pub fn editor_body(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: ColorModel) -> Option<Rgba> {
     let out = sliders(ui, pal, c, model);
@@ -291,7 +276,7 @@ pub fn editor_body(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: ColorModel) -> 
     out
 }
 
-/// The colour profile of a colour mode, chosen among PressCraft's own and the ones installed on
+/// The colour profile of a colour mode, chosen among YA! Design's own and the ones installed on
 /// the computer that suit the mode (a document's colour setup, when it's created and later).
 /// True when it changed.
 pub fn profile_combo(ui: &mut egui::Ui, pal: &Pal, id: &str, mode: crate::model::ColorMode, profile: &mut Option<String>, width: f32) -> bool {
@@ -315,7 +300,7 @@ pub fn profile_combo(ui: &mut egui::Ui, pal: &Pal, id: &str, mode: crate::model:
         .selected_text(short)
         .show_ui(ui, |ui| {
             ui.set_min_width(width.max(280.0));
-            // PressCraft's own profiles, then the computer's.
+            // YA! Design's own profiles, then the computer's.
             let mut own = true;
             for name in &list {
                 let builtin = crate::icc::is_builtin(name);
@@ -325,7 +310,7 @@ pub fn profile_combo(ui: &mut egui::Ui, pal: &Pal, id: &str, mode: crate::model:
                     ui.label(RichText::new("Instalados en este ordenador").size(11.0).color(pal.muted));
                 }
                 let on = profile.as_deref() == Some(name.as_str());
-                let where_ = if builtin { "Incluido en PressCraft".to_string() } else { crate::icc::find(name).map(|p| p.path.display().to_string()).unwrap_or_default() };
+                let where_ = if builtin { "Incluido en YA! Design".to_string() } else { crate::icc::find(name).map(|p| p.path.display().to_string()).unwrap_or_default() };
                 if ui.selectable_label(on, name).tip(where_).clicked() && !on {
                     *profile = Some(name.clone());
                     changed = true;
@@ -352,7 +337,7 @@ pub struct Bound {
 }
 
 fn bound_id() -> egui::Id {
-    egui::Id::new("color-field-bound")
+    egui::Id::unique("color-field-bound")
 }
 
 /// The colour field the Color palette is editing, if it's still on screen.
@@ -383,7 +368,7 @@ pub fn bind_value(ctx: &egui::Context, id: egui::Id, c: Rgba, none_ok: bool) {
     let now = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| {
         d.insert_temp(bound_id(), Bound { id, current: c, set: None, none_ok, pass: now });
-        d.insert_temp(egui::Id::new("color-field-open"), true);
+        d.insert_temp(egui::Id::unique("color-field-open"), true);
     });
 }
 
@@ -400,7 +385,7 @@ pub fn take_bound_value(ctx: &egui::Context, id: egui::Id, current: Rgba) -> Opt
 
 /// Whether a colour field was clicked since the last call (the app opens the Color palette).
 pub fn take_open_request(ctx: &egui::Context) -> bool {
-    ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("color-field-open"))).unwrap_or(false)
+    ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("color-field-open"))).unwrap_or(false)
 }
 
 /// A colour field: a click chooses it (ringed) and opens the Color palette, which edits it there;
@@ -430,7 +415,7 @@ fn field(ui: &mut egui::Ui, c: &mut Rgba, none_ok: bool) -> bool {
     if resp.clicked() {
         ctx.data_mut(|d| {
             d.insert_temp(bound_id(), Bound { id: resp.id, current: *c, set: None, none_ok, pass: now });
-            d.insert_temp(egui::Id::new("color-field-open"), true);
+            d.insert_temp(egui::Id::unique("color-field-open"), true);
         });
     }
     changed
@@ -442,14 +427,9 @@ pub fn edit(ui: &mut egui::Ui, c: &mut Rgba) -> bool {
     field(ui, c, false)
 }
 
-/// A colour field whose colour can also be none (no ink: see-through), as Pixelmator's colour
-/// wells for a gradient's colours and the two colours of pattern, texture, dot and procedural
+/// A colour field whose colour can also be none (no ink: see-through), the colour well for a
+/// gradient's colours and the two colours of pattern, texture, dot and procedural
 /// fills. None is a colour with no opacity; the Color palette offers «Ningún color» for it.
 pub fn edit_or_none(ui: &mut egui::Ui, c: &mut Rgba) -> bool {
     field(ui, c, true)
-}
-
-/// A colour field (as `edit`), for the windows that keep their own colour model.
-pub fn button(ui: &mut egui::Ui, _pal: &Pal, c: &mut Rgba, _model: &mut ColorModel) -> bool {
-    field(ui, c, false)
 }

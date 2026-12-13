@@ -382,7 +382,7 @@ impl App {
     }
 
     /// Exports being written away from the window: their message once each is done; closing
-    /// PressCraft waits until they are.
+    /// YA! Design waits until they are.
     pub fn export_poll(&mut self, ctx: &egui::Context, now: f64) {
         for msg in crate::export::finished() {
             self.notify(msg, now);
@@ -517,7 +517,7 @@ impl App {
                 }
                 items.push(sub("Añadir a las muestras", add));
             }
-            // Keep the shape in one of the person's libraries (Pixelmator's «Añadir a las formas»).
+            // Keep the shape in one of the person's libraries («Añadir a las formas»).
             if shapes >= 1 {
                 let mut libs: Vec<MItem> = self.settings.shape_libs.iter().enumerate().map(|(i, l)| a(&l.name, A::AddToShapes(Some(i)))).collect();
                 if !libs.is_empty() {

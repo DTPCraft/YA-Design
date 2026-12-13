@@ -1,4 +1,4 @@
-//! More of Stitch, after StitchConsole (observed 2026-12-02): a library of motifs (each drawn
+//! More of Stitch (2026-12-02): a library of motifs (each drawn
 //! here, in a unit box) for motif fills and motif runs; program split fills (the needle goes down
 //! where each row crosses a pattern, so the pattern shows in the thread's sheen) and the carving
 //! stamp (one drawing pressed into a fill the same way); appliqué (placement line, a stop to lay

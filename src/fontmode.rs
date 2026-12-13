@@ -1,6 +1,7 @@
-//! The Font mode, BirdFont's way in PressCraft's look: a font is a document whose Lienzos are its
+//! The Font mode, in YA! Design's look: a font is a document whose Lienzos are its
 //! glyphs (each as wide as the glyph's advance and as tall as the font's ascender to descender,
-//! its baseline, x-height and cap height as guides), drawn with the drawing tools. Its options
+//! its ascender, cap height, x-height, baseline and descender as named guides), drawn with the
+//! drawing tools. Its options
 //! hold the font's names and metrics, the glyph set, kerning pairs, a preview of any text in it,
 //! importing a font to edit and exporting it as TTF, OTF or WOFF (fontfile.rs).
 
@@ -42,6 +43,11 @@ pub struct FontProject {
     pub kerning: Vec<(String, String, f64)>,
     /// The text of the preview.
     pub preview: String,
+    /// Its weight class (100–900; 0: the one its style's name says), whether it is the italic of
+    /// its family and its slant (degrees, negative leaning right), as «Exportar familia» sets them.
+    pub weight: u16,
+    pub italic: bool,
+    pub italic_angle: f64,
 }
 
 impl Default for FontProject {
@@ -63,28 +69,45 @@ impl Default for FontProject {
             glyphs: vec![],
             kerning: vec![],
             preview: "Hamburgo quijote VAT".into(),
+            weight: 0,
+            italic: false,
+            italic_angle: 0.0,
         }
     }
 }
 
 impl FontProject {
-    /// The guides of a glyph's Lienzo: the baseline, x-height and cap height (its top and bottom
-    /// are the ascender and the descender), each once (two metrics at one height share a guide).
+    /// The guides of a glyph's Lienzo, named, from the top: the ascender (its top edge), the cap
+    /// height, the x-height, the baseline and the descender (its bottom edge). Each height once:
+    /// two metrics at one height share a guide, named after the first of the baseline, the
+    /// ascender, the descender, the cap height and the x-height.
     fn guides(&self) -> Vec<Guide> {
         let base = self.ascender;
+        let metric = [
+            (METRIC_GUIDES[3], base),
+            (METRIC_GUIDES[0], 0.0),
+            (METRIC_GUIDES[4], base - self.descender),
+            (METRIC_GUIDES[1], base - self.cap_height),
+            (METRIC_GUIDES[2], base - self.x_height),
+        ];
         let mut v: Vec<Guide> = vec![];
-        for y in [base, base - self.x_height, base - self.cap_height] {
-            let g = Guide::new(false, y);
+        for (name, y) in metric {
+            let g = Guide { name: GuideName::new(name), ..Guide::new(false, y) };
             if !v.iter().any(|h| h.same_line(&g)) {
                 v.push(g);
             }
         }
+        // From the top down, as they show in the guides' editor.
+        v.sort_by(|a, b| a.pos.total_cmp(&b.pos));
         v
     }
     fn height(&self) -> f64 {
         (self.ascender - self.descender).max(10.0)
     }
 }
+
+/// The names of a glyph Lienzo's metric guides, from the top.
+pub const METRIC_GUIDES: [&str; 5] = ["Ascendente", "Altura de mayúsculas", "Altura de X", "Línea base", "Descendente"];
 
 /// The glyph sets the options add.
 pub const SETS: [(&str, &str); 4] = [
@@ -162,19 +185,31 @@ pub fn add_glyph(doc: &mut Document, c: char) -> Option<usize> {
     Some(doc.pages.len() - 1)
 }
 
-/// Puts a glyph Lienzo's guides right: the metric guides of `fp` there once each (and those of the
-/// `old` metrics gone), the person's own guides kept, and no guide twice.
+/// Puts a glyph Lienzo's guides right: the metric guides of `fp` there once each, named (each
+/// found by its name, else on its line, goes to its metric's height keeping its lock), those of
+/// the `old` metrics gone, the person's own guides kept, and no guide twice.
 pub fn sync_glyph_guides(p: &mut Page, old: Option<&FontProject>, fp: &FontProject) {
     let metric = fp.guides();
     let stale = old.map(|o| o.guides()).unwrap_or_default();
+    let mut taken = vec![false; p.guides.len()];
     let mut out: Vec<Guide> = vec![];
     for m in &metric {
-        // A metric guide keeps its lock.
-        out.push(p.guides.iter().find(|g| g.same_line(m)).copied().unwrap_or(*m));
+        // An older document's metric guides have no name: they are found on their line.
+        let n = p.guides.len();
+        let found = (0..n).find(|&i| !taken[i] && p.guides[i].name == m.name).or_else(|| (0..n).find(|&i| !taken[i] && p.guides[i].same_line(m)));
+        out.push(match found {
+            Some(i) => {
+                taken[i] = true;
+                let g = p.guides[i];
+                Guide { locked: g.locked, name: if g.name.is_empty() { m.name } else { g.name }, ..*m }
+            }
+            None => *m,
+        });
     }
-    for g in &p.guides {
-        let gone = stale.iter().any(|s| s.same_line(g));
-        if !gone && !out.iter().any(|h| h.same_line(g)) {
+    for (i, g) in p.guides.iter().enumerate() {
+        // Copies of a metric guide, and a metric's guide that now shares another's height, go.
+        let gone = stale.iter().any(|s| s.same_line(g)) || METRIC_GUIDES.contains(&g.name.as_str());
+        if !taken[i] && !gone && !out.iter().any(|h| h.same_line(g)) {
             out.push(*g);
         }
     }
@@ -257,6 +292,11 @@ pub fn font_data(doc: &Document) -> Option<crate::fontfile::FontData> {
     info.line_gap = fp.line_gap.round() as i16;
     info.x_height = fp.x_height.round() as i16;
     info.cap_height = fp.cap_height.round() as i16;
+    if fp.weight > 0 {
+        info.weight = fp.weight;
+    }
+    info.italic = fp.italic;
+    info.italic_angle = fp.italic_angle as f32;
     let mut glyphs = vec![];
     for g in &fp.glyphs {
         let Some(page) = doc.pages.iter().position(|p| p.id == g.page) else { continue };
@@ -273,7 +313,7 @@ pub const FONT_FORMATS: [(&str, &str, &str); 8] = [
     ("OpenType CFF (OTF)", "otf", "OpenType con curvas cúbicas (PostScript)"),
     ("WOFF", "woff", "Para páginas web, comprimida"),
     ("WOFF 2.0", "woff2", "Para páginas web, la más pequeña"),
-    ("Embedded OpenType (EOT)", "eot", "Para Internet Explorer"),
+    ("Embedded OpenType (EOT)", "eot", "Para navegadores web antiguos"),
     ("Fuente SVG", "svg", "Glifos como trazados SVG"),
     ("PostScript Type 1 (PFA)", "pfa", "Para programas antiguos de PostScript"),
     ("UFO comprimido (UFOZ)", "ufoz", "Para seguir editándola en otros editores de fuentes"),
@@ -297,7 +337,9 @@ impl Default for FontExport {
     }
 }
 
-/// A font file opened to edit: a Lienzo per glyph with its outline as a shape.
+/// A font file opened to edit: a Lienzo per glyph with its outline as a shape (the tests' way in;
+/// the app calls `import_font_as`).
+#[cfg(test)]
 pub fn import_font(bytes: &[u8], title: &str) -> Result<Document, String> {
     import_font_as(bytes, "", title)
 }
@@ -330,6 +372,9 @@ pub fn font_document(fd: crate::fontfile::FontData, title: &str) -> Result<Docum
         glyphs: vec![],
         kerning: fd.kerning.iter().map(|(a, b, v)| (a.clone(), b.clone(), *v as f64)).collect(),
         preview: FontProject::default().preview,
+        weight: fd.info.weight,
+        italic: fd.info.italic,
+        italic_angle: fd.info.italic_angle as f64,
     };
     doc.font = Some(Box::new(fp.clone()));
     for g in fd.glyphs.iter().filter(|g| g.name != ".notdef").take(1500) {
@@ -415,7 +460,7 @@ impl App {
             });
         });
         section(ui, &pal, "Glifos", None, |ui| {
-            crate::theme::note(ui, "Cada glifo es un Lienzo: elígelo aquí o en la lista de Lienzos. Su ancho es el avance de la letra; las guías marcan la línea base, la altura de la x y la de las mayúsculas.");
+            crate::theme::note(ui, "Cada glifo es un Lienzo: elígelo aquí o en la lista de Lienzos. Su ancho es el avance de la letra; las guías marcan el ascendente, la altura de las mayúsculas y la de la x, la línea base y el descendente.");
             let cur = glyph_at(&fp, page_id);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
@@ -436,7 +481,7 @@ impl App {
                         }
                     }
                 });
-                let key = egui::Id::new("font-add-chars");
+                let key = egui::Id::unique("font-add-chars");
                 let mut typed: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
                 let r = ui.add(egui::TextEdit::singleline(&mut typed).desired_width(70.0).hint_text("letras")).tip("Escribe letras y pulsa Intro para añadir sus glifos");
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -489,7 +534,7 @@ impl App {
         });
         section(ui, &pal, "Exportar", None, |ui| {
             // The format, then its own options (each format's, as font editors offer them).
-            let key = egui::Id::new("font-export-options");
+            let key = egui::Id::unique("font-export-options");
             let mut ex: FontExport = ui.data(|d| d.get_temp(key)).unwrap_or_default();
             let (label, _, tip) = FONT_FORMATS[ex.format.min(FONT_FORMATS.len() - 1)];
             ui.horizontal(|ui| {
@@ -521,7 +566,7 @@ impl App {
                 }
                 "eot" => {
                     ui.label(RichText::new("Sitios permitidos").size(11.0).color(pal.muted));
-                    ui.add(egui::TextEdit::singleline(&mut ex.sites).desired_width(f32::INFINITY).hint_text("https://ejemplo.com, https://otro.es")).tip("Las direcciones donde Internet Explorer usa la fuente (vacío: cualquiera)");
+                    ui.add(egui::TextEdit::singleline(&mut ex.sites).desired_width(f32::INFINITY).hint_text("https://ejemplo.com, https://otro.es")).tip("Las webs que pueden usar la fuente (vacío: cualquiera)");
                 }
                 "svg" => {
                     crate::theme::checkbox(ui, &mut ex.kerning, "Interletraje");
@@ -531,6 +576,10 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 if crate::dialogs_ui::primary(ui, &pal, "Exportar…") {
                     self.font_export_with(&ex);
+                }
+                if ui.button("Exportar familia…").tip("Los documentos de fuente abiertos como estilos de una familia (Regular, Cursiva, Negrita…), cada uno en su archivo").clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.family_open(&ctx);
                 }
                 if ui.button("Abrir una fuente…").tip("TTF, OTF, TTC, WOFF, WOFF2, EOT, SVG, Type 1 o UFO: sus glifos pasan a Lienzos editables").clicked() {
                     self.font_import();
@@ -603,7 +652,7 @@ impl App {
         let Some(tab) = self.tab() else { return };
         let doc = &tab.doc;
         let key = (fp.preview.clone(), tab.rev, (w * 2.0) as u32);
-        let tex_id = egui::Id::new("font-preview-tex");
+        let tex_id = egui::Id::unique("font-preview-tex");
         let cached: Option<((String, u64, u32), egui::TextureHandle)> = ui.data(|d| d.get_temp(tex_id));
         let tex = match cached {
             Some((k, t)) if k == key => t,
@@ -705,6 +754,364 @@ impl App {
             }
         }
     }
+}
+
+/// The formats «Exportar familia» writes: their place in `FONT_FORMATS` and their short names.
+const FAMILY_FORMATS: [(usize, &str); 4] = [(0, "TTF"), (1, "OTF"), (2, "WOFF"), (3, "WOFF2")];
+
+/// The weights «Exportar familia» offers, with their names.
+const WEIGHTS: [(u16, &str); 9] = [(100, "Fina"), (200, "Extraligera"), (300, "Ligera"), (400, "Normal"), (500, "Media"), (600, "Seminegrita"), (700, "Negrita"), (800, "Extranegrita"), (900, "Negra")];
+
+/// One style of a family being exported: its font document (its place among the open ones),
+/// whether it goes, and the style it is written as.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FamilyMember {
+    pub doc: usize,
+    pub on: bool,
+    pub style: String,
+    pub weight: u16,
+    pub italic: bool,
+    /// Its slant in degrees (negative leaning right), for an italic.
+    pub angle: f64,
+}
+
+/// «Exportar familia»: the family's name, its styles and the format they are written in (its
+/// place in `FAMILY_FORMATS`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FamilyExport {
+    pub family: String,
+    pub members: Vec<FamilyMember>,
+    pub format: usize,
+}
+
+/// The style's name a weight and an italic give: "Regular", "Italic", "Bold Italic", "Light"…
+pub fn auto_style(weight: u16, italic: bool) -> String {
+    match (crate::fontfile::weight_name(weight), italic) {
+        ("Regular", true) => "Italic".into(),
+        (w, true) => format!("{w} Italic"),
+        (w, false) => w.into(),
+    }
+}
+
+/// A font named and weighted as style `m` of `family` (of normal width).
+fn family_font(mut fd: crate::fontfile::FontData, family: &str, m: &FamilyMember) -> crate::fontfile::FontData {
+    fd.info.family = family.trim().to_string();
+    fd.info.style = m.style.trim().to_string();
+    fd.info.weight = m.weight.clamp(1, 1000);
+    fd.info.width = 5;
+    fd.info.italic = m.italic;
+    fd.info.italic_angle = if m.italic { m.angle.clamp(-89.0, 89.0) as f32 } else { 0.0 };
+    fd
+}
+
+/// What keeps the styles `members` of `family` from being written, if anything: no family name,
+/// no style, a style without a name, or two styles systems would take for one (one PostScript
+/// name, or one four-style family and style).
+pub fn family_problem(family: &str, members: &[&FamilyMember]) -> Option<String> {
+    if family.trim().is_empty() {
+        return Some("Escribe el nombre de la familia.".into());
+    }
+    if members.is_empty() {
+        return Some("Elige al menos un estilo.".into());
+    }
+    if members.iter().any(|m| m.style.trim().is_empty()) {
+        return Some("Cada estilo necesita un nombre.".into());
+    }
+    let mut seen: Vec<(String, String)> = vec![];
+    for m in members {
+        let (f1, f2, ps) = crate::fontfile::known_names(&family_font(Default::default(), family, m).info);
+        let (legacy, ps) = (format!("{f1}\n{f2}").to_lowercase(), ps.to_lowercase());
+        if seen.iter().any(|(l, p)| *l == legacy || *p == ps) {
+            return Some(format!("Dos estilos se tomarían por el mismo: «{}».", m.style.trim()));
+        }
+        seen.push((legacy, ps));
+    }
+    None
+}
+
+/// The files of a family: each font as its style, in format `ext` (ttf, otf, woff or woff2), named
+/// after its PostScript name.
+pub fn write_family(family: &str, fonts: Vec<(crate::fontfile::FontData, FamilyMember)>, ext: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut out = vec![];
+    for (fd, m) in fonts {
+        let fd = family_font(fd, family, &m);
+        let ttf = || crate::fontfile::write_ttf(&fd);
+        let bytes = match ext {
+            "otf" => crate::fontfile::write_otf(&fd),
+            "woff" => ttf().and_then(|b| crate::fontfile::write_woff(&b)),
+            "woff2" => ttf().and_then(|b| crate::fontfile::write_woff2(&b, &Default::default())),
+            _ => ttf(),
+        }
+        .map_err(|e| format!("«{}»: {e}", m.style.trim()))?;
+        let (_, _, ps) = crate::fontfile::known_names(&fd.info);
+        out.push((format!("{ps}.{ext}"), bytes));
+    }
+    Ok(out)
+}
+
+/// Where the «Exportar familia» window keeps what it shows while it is open.
+fn family_key() -> egui::Id {
+    egui::Id::unique("font-family-export")
+}
+
+impl App {
+    /// «Exportar familia…»: every open font document as a style, those of the family in front
+    /// chosen, each with the style, weight and slant it has (or its name says).
+    fn family_open(&mut self, ctx: &egui::Context) {
+        let Some(front) = self.font_project() else { return };
+        let same = |f: &str| f.trim().to_lowercase() == front.family.trim().to_lowercase();
+        let members = self
+            .docs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                let fp = t.doc.font.as_deref()?;
+                let weight = if fp.weight > 0 { fp.weight } else { crate::fontfile::weight_from_style(&fp.style) };
+                let italic = fp.italic || crate::fontfile::italic_style(&fp.style);
+                let angle = if italic && fp.italic_angle == 0.0 { -12.0 } else { fp.italic_angle };
+                Some(FamilyMember { doc: i, on: same(&fp.family), style: fp.style.clone(), weight, italic, angle })
+            })
+            .collect();
+        let st = FamilyExport { family: front.family.clone(), members, format: 0 };
+        ctx.data_mut(|d| d.insert_temp(family_key(), Some(st)));
+    }
+
+    /// The «Exportar familia» window while it is open (once a frame): the family's name, a row
+    /// per open font document (whether it goes, its style's name, weight, italic and slant), the
+    /// format, and «Exportar…», which asks for the folder the files go to.
+    pub(crate) fn font_family_window(&mut self, ctx: &egui::Context) {
+        self.font_family_test(ctx);
+        let Some(mut st) = ctx.data(|d| d.get_temp::<Option<FamilyExport>>(family_key())).flatten() else { return };
+        let pal = self.pal;
+        let titles: Vec<String> = st.members.iter().map(|m| self.docs.get(m.doc).map(|t| t.title()).unwrap_or_default()).collect();
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut go = false;
+        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(20)).corner_radius(14);
+        egui::Modal::new(egui::Id::unique("font-family-modal")).frame(frame).show(ctx, |ui| {
+            ui.set_width(620.0);
+            ui.label(RichText::new("Exportar familia").font(crate::theme::semibold(16.0)).color(pal.ink));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label("Familia");
+                ui.add(egui::TextEdit::singleline(&mut st.family).desired_width(ui.available_width())).tip("El nombre que agrupa sus estilos en los menús de fuentes");
+            });
+            ui.add_space(8.0);
+            crate::theme::section_title(ui, &pal, "Estilos");
+            egui::Grid::new("font-family-styles").num_columns(5).spacing([12.0, 6.0]).show(ui, |ui| {
+                for h in ["Documento", "Estilo", "Peso", "Cursiva", "Inclinación"] {
+                    ui.label(RichText::new(h).size(11.0).color(pal.muted));
+                }
+                ui.end_row();
+                for (k, (m, title)) in st.members.iter_mut().zip(&titles).enumerate() {
+                    let short = if title.chars().count() > 22 { format!("{}…", title.chars().take(21).collect::<String>()) } else { title.clone() };
+                    crate::theme::checkbox(ui, &mut m.on, short).tip("Exportarlo como un estilo de la familia");
+                    let auto = auto_style(m.weight, m.italic);
+                    // Sized: in a grid a field would keep the narrow width of the first frame.
+                    ui.add_enabled_ui(m.on, |ui| ui.add_sized([140.0, 22.0], egui::TextEdit::singleline(&mut m.style))).inner.tip("Su nombre en los menús de fuentes: Regular, Italic, Bold, Light Italic…");
+                    let (mut w, mut it) = (m.weight, m.italic);
+                    ui.add_enabled_ui(m.on, |ui| {
+                        let shown = WEIGHTS.iter().find(|x| x.0 == w).map_or_else(|| w.to_string(), |x| format!("{} · {}", x.0, x.1));
+                        crate::theme::combo(("font-family-weight", k)).width(150.0).selected_text(shown).show_ui(ui, |ui| {
+                            for (v, name) in WEIGHTS {
+                                ui.selectable_value(&mut w, v, format!("{v} · {name}"));
+                            }
+                        });
+                    });
+                    ui.add_enabled(m.on, crate::theme::Check::new(&mut it, "")).tip("La cursiva de su peso");
+                    ui.add_enabled_ui(m.on && m.italic, |ui| {
+                        crate::theme::num_field!(ui, &mut m.angle, -45.0..=45.0, ui.add(crate::units::Num::new(&mut m.angle).range(-45.0..=45.0).speed(0.5).max_decimals(1).suffix("°"))).tip("Lo que se inclinan sus letras (negativo: hacia la derecha)");
+                    });
+                    if (w, it) != (m.weight, m.italic) {
+                        // A name that followed the weight and the italic keeps following them.
+                        if m.style.trim().is_empty() || m.style.trim() == auto {
+                            m.style = auto_style(w, it);
+                        }
+                        if it && !m.italic && m.angle == 0.0 {
+                            m.angle = -12.0;
+                        }
+                        (m.weight, m.italic) = (w, it);
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("Formato");
+                let opts: Vec<(usize, &str)> = FAMILY_FORMATS.iter().enumerate().map(|(i, f)| (i, f.1)).collect();
+                crate::theme::segmented(ui, &pal, &mut st.format, &opts, 280.0);
+            });
+            ui.add_space(14.0);
+            let chosen: Vec<&FamilyMember> = st.members.iter().filter(|m| m.on).collect();
+            let problem = family_problem(&st.family, &chosen);
+            let label = if chosen.len() == 1 { "Exportar 1 estilo…".to_string() } else { format!("Exportar {} estilos…", chosen.len()) };
+            ui.horizontal(|ui| {
+                if let Some(p) = &problem {
+                    ui.label(RichText::new(p).size(11.5).color(pal.warn));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled_ui(problem.is_none(), |ui| crate::dialogs_ui::primary(ui, &pal, &label)).inner {
+                        go = true;
+                    }
+                    if crate::dialogs_ui::secondary(ui, "Cancelar") {
+                        close = true;
+                    }
+                });
+            });
+        });
+        if go && self.family_write(&st) {
+            close = true;
+        }
+        ctx.data_mut(|d| d.insert_temp(family_key(), if close { None } else { Some(st) }));
+    }
+
+    /// Writes the family's styles where the person chooses (a folder), each in its own file; the
+    /// documents keep the family, style, weight and slant they were written as. True when written.
+    fn family_write(&mut self, st: &FamilyExport) -> bool {
+        let now = self.graph.now;
+        let chosen: Vec<FamilyMember> = st.members.iter().filter(|m| m.on).cloned().collect();
+        let fonts: Vec<(crate::fontfile::FontData, FamilyMember)> = chosen.iter().filter_map(|m| Some((self.docs.get(m.doc).and_then(|t| font_data(&t.doc))?, m.clone()))).collect();
+        let ext = FONT_FORMATS[FAMILY_FORMATS[st.format.min(FAMILY_FORMATS.len() - 1)].0].1;
+        let files = match write_family(&st.family, fonts, ext) {
+            Ok(f) => f,
+            Err(e) => {
+                self.notify(format!("No se pudo exportar la familia: {e}"), now);
+                return false;
+            }
+        };
+        let Some(dir) = crate::fileio::pick_dir("Exportar la familia en…") else { return false };
+        for (name, bytes) in &files {
+            if let Err(e) = std::fs::write(dir.join(name), bytes) {
+                self.notify(format!("No se pudo guardar «{name}»: {e}"), now);
+                return false;
+            }
+        }
+        for m in &chosen {
+            let Some(t) = self.docs.get_mut(m.doc) else { continue };
+            let Some(fp) = t.doc.font.as_deref() else { continue };
+            let new = FontProject { family: st.family.trim().to_string(), style: m.style.trim().to_string(), weight: m.weight, italic: m.italic, italic_angle: if m.italic { m.angle } else { 0.0 }, ..fp.clone() };
+            if new != *fp {
+                t.snapshot("Estilo de la familia");
+                t.doc.font = Some(Box::new(new));
+                t.dirty = true;
+                t.touch();
+            }
+        }
+        let folder = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.notify(format!("Familia «{}»: {} fuentes guardadas en «{folder}»", st.family.trim(), files.len()), now);
+        true
+    }
+
+    /// YADESIGN_TEST=fontfamily: the Font sample and three more styles of its family (bold,
+    /// italic and bold italic), with «Exportar familia» open over them.
+    fn font_family_test(&mut self, ctx: &egui::Context) {
+        if std::env::var("YADESIGN_TEST").as_deref() != Ok("fontfamily") {
+            return;
+        }
+        match self.frame_no {
+            10 => {
+                self.open_sample(crate::app::Persona::Font);
+                self.set_persona(crate::app::Persona::Font);
+            }
+            20 => {
+                let Some(base) = self.tab().map(|t| t.doc.clone()) else { return };
+                let front = self.active;
+                for (style, weight, italic) in [("Bold", 700, false), ("Italic", 400, true), ("Bold Italic", 700, true)] {
+                    let mut doc = base.clone();
+                    doc.title = format!("Mi fuente {style}");
+                    if let Some(f) = doc.font.as_deref_mut() {
+                        (f.style, f.weight, f.italic) = (style.into(), weight, italic);
+                    }
+                    self.docs.push(crate::app::DocTab::new(doc, None));
+                }
+                self.active = front;
+            }
+            30 => self.family_open(ctx),
+            _ => {}
+        }
+    }
+}
+
+/// The checks of --selftest: a family's styles written in every format and read back share their
+/// family and have their own, right styles (name IDs 1, 2, 4, 6, 16 and 17, the OS/2 weight, width
+/// and fsSelection, the head's macStyle, the post's italicAngle); styles that would clash are
+/// caught. The files are left in the temporary folder's «familia-prueba».
+pub fn self_checks() -> Vec<(String, bool)> {
+    use ttf_parser::{Face, Tag};
+    let mut doc = new_font_document("Prueba", "AHx");
+    // A box in «H», so the fonts have an outline.
+    let id = doc.new_id();
+    let square = kurbo::Shape::to_path(&kurbo::Rect::new(100.0, 100.0, 500.0, 800.0), 0.1);
+    doc.pages[1].layers[0].children.push(Node::new(id, "H", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(&square)), fill: Paint::Solid(Rgba::BLACK), stroke: StrokeStyle::default(), xf: Xf::default(), frame: false })));
+    let Some(fd) = font_data(&doc) else { return vec![("familia de fuentes: la fuente no se escribe".into(), false)] };
+    let member = |style: &str, weight: u16, italic: bool| FamilyMember { doc: 0, on: true, style: style.into(), weight, italic, angle: if italic { -12.0 } else { 0.0 } };
+    let members = vec![member("Regular", 400, false), member("Italic", 400, true), member("Bold", 700, false), member("Bold Italic", 700, true), member("Light", 300, false), member("Black Italic", 900, true)];
+    let family = "Prueba Familia";
+    let fine = family_problem(family, &members.iter().collect::<Vec<_>>()).is_none();
+    // Clashes: «Bold» twice, «Bold» and «Negrita» (both the family's bold), no family's name.
+    let twice = [member("Bold", 700, false), member("bold", 700, false)];
+    let negrita = [member("Bold", 700, false), member("Negrita", 700, false)];
+    let clash = family_problem(family, &twice.iter().collect::<Vec<_>>()).is_some() && family_problem(family, &negrita.iter().collect::<Vec<_>>()).is_some() && family_problem(" ", &members.iter().collect::<Vec<_>>()).is_some();
+    // Each style's four-style family and style (IDs 1 and 2), fsSelection's italic, bold and
+    // regular bits, and macStyle's bold and italic bits.
+    let expected = |style: &str| -> (&str, &str, u16, u16) {
+        match style {
+            "Regular" => (family, "Regular", 0x40, 0),
+            "Italic" => (family, "Italic", 0x01, 2),
+            "Bold" => (family, "Bold", 0x20, 1),
+            "Bold Italic" => (family, "Bold Italic", 0x21, 3),
+            "Light" => ("Prueba Familia Light", "Regular", 0x40, 0),
+            _ => ("Prueba Familia Black", "Italic", 0x01, 2),
+        }
+    };
+    let dir = std::env::temp_dir().join("familia-prueba");
+    let mut ok = fine && clash;
+    let mut wrong: Vec<String> = vec![];
+    for ext in ["ttf", "otf", "woff", "woff2"] {
+        let fonts = members.iter().map(|m| (fd.clone(), m.clone())).collect();
+        let files = match write_family(family, fonts, ext) {
+            Ok(f) => f,
+            Err(e) => {
+                wrong.push(format!("{ext}: {e}"));
+                continue;
+            }
+        };
+        let _ = std::fs::create_dir_all(dir.join(ext));
+        let mut ps_seen = std::collections::HashSet::new();
+        for ((file, bytes), m) in files.iter().zip(&members) {
+            let _ = std::fs::write(dir.join(ext).join(file), bytes);
+            let sfnt = crate::fontfile::sfnt_of(bytes).unwrap_or_default();
+            let Ok(face) = Face::parse(&sfnt, 0) else {
+                wrong.push(format!("{file}: no se lee"));
+                continue;
+            };
+            let name = |id| crate::fontfile::read_name(&face, id).unwrap_or_default();
+            let (f1, f2, sel_bits, mac_bits) = expected(&m.style);
+            let typo_family = crate::fontfile::read_name(&face, 16).unwrap_or_else(|| name(1));
+            let typo_style = crate::fontfile::read_name(&face, 17).unwrap_or_else(|| name(2));
+            let ps = format!("PruebaFamilia-{}", m.style.replace(' ', ""));
+            let raw = |tag: &[u8; 4], at: usize| face.raw_face().table(Tag::from_bytes(tag)).and_then(|t| t.get(at..at + 2)).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]));
+            let checks = [
+                ("16", typo_family == family),
+                ("17", typo_style == m.style),
+                ("1", name(1) == f1),
+                ("2", name(2) == f2),
+                ("4", name(4) == format!("{family} {}", m.style)),
+                ("6", name(6) == ps && ps_seen.insert(ps.clone()) && *file == format!("{ps}.{ext}")),
+                ("usWeightClass", face.weight().to_number() == m.weight),
+                ("usWidthClass", face.width().to_number() == 5),
+                ("fsSelection", raw(b"OS/2", 62) & 0x61 == sel_bits),
+                ("macStyle", raw(b"head", 44) & 3 == mac_bits),
+                ("italicAngle", face.italic_angle() == if m.italic { -12.0 } else { 0.0 }),
+            ];
+            for (what, good) in checks {
+                if !good {
+                    wrong.push(format!("{file} {what}"));
+                }
+            }
+        }
+    }
+    ok &= wrong.is_empty();
+    vec![(format!("Font: una familia de 6 estilos en TTF, OTF, WOFF y WOFF2 comparte su familia y cada estilo tiene sus nombres (1, 2, 4, 6, 16, 17), peso, anchura, fsSelection, macStyle e italicAngle propios; estilos que chocan se avisan {clash} ({})", if wrong.is_empty() { "todo bien".to_string() } else { wrong.join(", ") }), ok)]
 }
 
 #[cfg(test)]

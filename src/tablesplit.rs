@@ -1,4 +1,4 @@
-//! Tables anchored in text that go on from frame to frame, split by rows (InDesign's way): the
+//! Tables anchored in text that go on from frame to frame, split by rows: the
 //! table shows the rows that fit its frame; each frame after it gets a part with the rows that
 //! go on there (the header rows again on top when the table repeats them), placed and remade by
 //! the layout; what's edited in a part goes back to the table.

@@ -1,5 +1,5 @@
-//! The studio panels on the right: three floating cards with tabs, laid out per studio as
-//! Affinity groups its panels; and the colour, swatches, stroke, gradient, brushes, histogram,
+//! The studio panels on the right: three floating cards with tabs, laid out per studio; and
+//! the colour, swatches, stroke, gradient, brushes, histogram,
 //! navigator, info and history panels. The others are in `studio2.rs`.
 
 use crate::app::{App, ColorTarget, Persona};
@@ -39,7 +39,7 @@ pub const P_STYLE: u8 = 36;
 
 /// Where a palette's descriptions are kept for its title's pop-up help.
 pub fn palette_notes_id(id: u8) -> egui::Id {
-    egui::Id::new(("palette-notes", id))
+    egui::Id::unique(("palette-notes", id))
 }
 
 pub fn panel_name(id: u8) -> (&'static str, &'static str) {
@@ -362,7 +362,7 @@ impl App {
         }
     }
 
-    /// The Color section: the colour wheel, the colour model's sliders (Affinity's way: RGB,
+    /// The Color section: the colour wheel, the colour model's sliders (RGB,
     /// CMYK, HSB or grey, the one chosen last, at first the document's own), the colour itself
     /// (to drag onto objects), its Hex and «+», which keeps it in Muestras. Returns a new colour.
     pub(crate) fn color_section(&mut self, ui: &mut egui::Ui, c: Rgba, key: &str) -> Option<Rgba> {
@@ -415,7 +415,7 @@ impl App {
             crate::dropstyle::source(&cresp, crate::dropstyle::StyleDrop::Color(c));
             cresp.tip(crate::keys::os("Arrastra el color a un objeto: relleno; a su borde o con ⌥, trazo"));
             ui.label(RichText::new("Hex").size(11.0).color(pal.muted));
-            let hex_key = egui::Id::new(("color-hex", key));
+            let hex_key = egui::Id::unique(("color-hex", key));
             let mut s = ui.data(|d| d.get_temp::<String>(hex_key)).unwrap_or_else(|| c.to_hex());
             let w = (ui.available_width() - 34.0).clamp(48.0, 76.0);
             let r = ui.add(egui::TextEdit::singleline(&mut s).desired_width(w));
@@ -611,7 +611,7 @@ impl App {
                 ui.label(RichText::new(if used_count == 1 { "· 1 en la selección".to_string() } else { format!("· {used_count} en la selección") }).size(11.0).color(pal.muted));
             });
         }
-        let draft_id = egui::Id::new((SWATCH_DRAFT, key));
+        let draft_id = egui::Id::unique((SWATCH_DRAFT, key));
         let mut draft: SwatchDraft = ui.ctx().data(|d| d.get_temp(draft_id)).unwrap_or_default();
         let cell = 22.0;
         let per_row = ((ui.available_width() + 4.0) / (cell + 4.0)).floor().max(1.0) as usize;
@@ -694,7 +694,7 @@ impl App {
                 draft = SwatchDraft { open: true, edit: None, name: format!("Tinta plana {n}"), color: [c.r, c.g, c.b, 1.0], spot: true };
             }
         });
-        // The card that names a new spot ink or edits a swatch (Pixelmator's inline popover).
+        // The card that names a new spot ink or edits a swatch (an inline popover).
         if draft.open {
             ui.add_space(4.0);
             let mut commit = false;
@@ -1028,7 +1028,7 @@ impl App {
         let Some(tab) = self.tab() else { return };
         let k = tab.doc.unit.pts(tab.doc.dpi);
         let u = tab.doc.unit.short();
-        // Each item's name over its value (Pixelmator's Info): the values wrap inside the
+        // Each item's name over its value: the values wrap inside the
         // palette, however long they are.
         let item = |ui: &mut egui::Ui, name: &str, value: String| {
             ui.label(RichText::new(name).size(11.0).color(pal.muted));
@@ -1101,7 +1101,7 @@ impl App {
 /// Returns the new colour while it's being changed.
 pub fn hsv_picker(ui: &mut egui::Ui, pal: &Pal, c: Rgba) -> Option<Rgba> {
     use egui::epaint::{Mesh, Vertex};
-    let key = ui.id().with("hsv-hue");
+    let key = ui.scope_id().with("hsv-hue");
     let [h0, s0, v0] = c.to_hsv();
     // Keep the hue while the colour is grey (where it would be lost).
     let hue = if s0 < 0.01 || v0 < 0.01 { ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(h0) } else { h0 };
@@ -1173,7 +1173,7 @@ pub fn section(ui: &mut egui::Ui, pal: &Pal, s: &str) {
 }
 
 /// The egui memory key of the Muestras card that names or edits a swatch.
-pub(crate) const SWATCH_DRAFT: &str = "presscraft-swatch-draft";
+pub(crate) const SWATCH_DRAFT: &str = "yadesign-swatch-draft";
 
 /// The swatch being named or edited in Muestras: a new spot ink (`edit` none) or the swatch at
 /// `edit`.
@@ -1193,7 +1193,7 @@ impl SwatchDraft {
 }
 
 /// A spot ink's mark on its swatch: a small white disc with an ink dot in its lower right
-/// corner (as Illustrator and InDesign mark spot colours).
+/// corner (the usual mark of a spot colour).
 fn spot_mark(p: &egui::Painter, r: Rect) {
     let c = egui::pos2(r.right() - 5.0, r.bottom() - 5.0);
     p.circle(c, 4.2, Color32::WHITE, Stroke::new(0.8, Color32::from_black_alpha(110)));

@@ -3325,54 +3325,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "presscraft"
-version = "0.2.0"
-dependencies = [
- "arboard",
- "base64",
- "block2 0.6.2",
- "brotli",
- "eframe",
- "fastrand",
- "gif",
- "harfrust",
- "hypher",
- "i_overlay",
- "image",
- "jxl-oxide",
- "kurbo",
- "miniz_oxide 0.9.1",
- "moxcms",
- "muda",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "png",
- "regex",
- "resvg",
- "rfd",
- "roxmltree",
- "serde",
- "serde_json",
- "tiff",
- "tiny-skia 0.12.0",
- "ttf-parser",
- "webp-rust",
- "windows-sys 0.61.2",
- "winit",
- "zip",
- "zune-core",
- "zune-jpegxl",
-]
-
-[[package]]
-name = "presscraft-mobile"
-version = "0.2.0"
-dependencies = [
- "presscraft",
- "winit",
-]
-
-[[package]]
 name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5323,6 +5275,54 @@ name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
+
+[[package]]
+name = "yadesign"
+version = "0.2.0"
+dependencies = [
+ "arboard",
+ "base64",
+ "block2 0.6.2",
+ "brotli",
+ "eframe",
+ "fastrand",
+ "gif",
+ "harfrust",
+ "hypher",
+ "i_overlay",
+ "image",
+ "jxl-oxide",
+ "kurbo",
+ "miniz_oxide 0.9.1",
+ "moxcms",
+ "muda",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "png",
+ "regex",
+ "resvg",
+ "rfd",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "tiff",
+ "tiny-skia 0.12.0",
+ "ttf-parser",
+ "webp-rust",
+ "windows-sys 0.61.2",
+ "winit",
+ "zip",
+ "zune-core",
+ "zune-jpegxl",
+]
+
+[[package]]
+name = "yadesign-mobile"
+version = "0.2.0"
+dependencies = [
+ "winit",
+ "yadesign",
+]
 
 [[package]]
 name = "yeslogic-fontconfig-sys"

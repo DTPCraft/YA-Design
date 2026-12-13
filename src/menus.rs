@@ -1,7 +1,6 @@
-//! PressCraft's menus: one menu bar for the studios (Vector, Layout, Pixel), drawn by macOS itself (NSMenu through
-//! muda, as Apple's guidelines ask) and by egui elsewhere. Its structure follows the reference
-//! apps read in research/ (Archivo, Edición, Documento, Texto, Objeto, Capa, Selección, Imagen,
-//! Filtro, Ver, Ventana, Ayuda), without their cloud and brand items.
+//! YA! Design's menus: one menu bar for the studios (Vector, Layout, Pixel), drawn by macOS itself (NSMenu through
+//! muda, as Apple's guidelines ask) and by egui elsewhere. Its menus: Archivo, Edición,
+//! Documento, Texto, Objeto, Capa, Selección, Imagen, Filtro, Ver, Ventana, Ayuda.
 
 use crate::app::{App, Persona, ViewMode};
 use crate::booleans::BoolOp;
@@ -114,7 +113,7 @@ pub enum Action {
     Package,
     Print,
     DocSetup,
-    OpenFontCraft,
+    OpenYaFont,
     Undo,
     Redo,
     Cut,
@@ -182,10 +181,10 @@ pub enum Action {
     FillPlaceholder,
     /// Spaces, tabs and line ends shown in text.
     ToggleHiddenChars,
-    /// Text styles from the selection (Affinity's Text Styles menu): 0 new paragraph style, 1
+    /// Text styles from the selection (the Text Styles menu): 0 new paragraph style, 1
     /// update it, 2 delete it, 3 clear the overrides, 4 new character style, 5 update it, 6 delete it.
     TextStyle(u8),
-    /// Text commands of the second pass (InDesign's and Affinity's): 0 footnote, 1 endnote,
+    /// Text commands of the second pass: 0 footnote, 1 endnote,
     /// 2 edit note, 3 notes' options, 4 table of contents, 5 update contents, 6 baseline grid,
     /// 7 show baseline grid, 8 find font, 9 list level up, 10 down, 11 restart numbering,
     /// 12 import text styles, 13 edit paragraph style, 14 edit character style, 15 new character
@@ -311,7 +310,7 @@ pub enum Action {
     ToggleTooltips,
     /// Zooms to a percentage of the actual size (100 % is actual size), around the view's centre.
     ZoomTo(u32),
-    /// Adds a ready-made object in the middle of the view, selected (Pixelmator's Insert).
+    /// Adds a ready-made object in the middle of the view, selected (the Insert menu).
     Insert(crate::topbar::InsertKind),
     SetPersona(Persona),
     /// «Crear tabla»: its dialog (General, Opciones, Estilos).
@@ -322,7 +321,7 @@ pub enum Action {
     ToggleMode(Persona),
     ManageModes,
     /// Vector, Pixel, Retina or Outline view; the menu's keys switch back to Vector when that view
-    /// is already on (as Illustrator's ⌘Y does).
+    /// is already on (so ⌘Y toggles Outline).
     SetViewMode(ViewMode),
     ToggleViewMode(ViewMode),
     Appearance(Option<bool>),
@@ -344,10 +343,10 @@ pub(crate) fn ck(label: &str, act: Action, key: Option<&'static str>, on: bool) 
     MItem::Act { label: label.into(), act, key, checked: Some(on), enabled: true }
 }
 /// The snapping list (Visualización ▸ Ajuste, the magnet's chevron): on or off, then what
-/// snaps, as Inkscape and Affinity let you choose.
+/// snaps.
 pub(crate) fn snap_items(st: &crate::app::Settings) -> Vec<MItem> {
     let mut v = vec![ck("Ajustar", Action::ToggleSnap, Some("Shift+Cmd+;"), st.snap), MItem::Sep];
-    // Every kind, in its group (Inkscape's advanced list).
+    // Every kind, in its group (the advanced list).
     let items = &crate::tools::SnapOpts::ITEMS;
     for (g, title) in crate::tools::SnapOpts::GROUPS.iter().enumerate() {
         let list: Vec<MItem> = items.iter().enumerate().filter(|(_, it)| it.group == g).map(|(i, it)| ck(it.name, Action::SnapOpt(i as u8), None, st.snap_to.get(i))).collect();
@@ -406,7 +405,7 @@ impl App {
                     a("Empaquetar…", A::Package, Some("Alt+Shift+Cmd+P")),
                     S(),
                     a("Configuración del documento…", A::DocSetup, Some("Alt+Cmd+P")),
-                    a("Gestionar fuentes en FontCraft", A::OpenFontCraft, None),
+                    a("Gestionar fuentes en YA! Font", A::OpenYaFont, None),
                     S(),
                     a("Imprimir…", A::Print, Some("Cmd+P")),
                 ],
@@ -727,7 +726,7 @@ impl App {
                     a("Contornear trazado", A::ExpandStroke, None),
                     sub("Trazados", vec![a("Combinar", A::CompoundPath, Some("Cmd+8")), a("Descombinar", A::ReleaseCompound, Some("Alt+Cmd+8")), S(), a("Cerrar trazado", A::ClosePath, None), a("Invertir dirección", A::ReversePath, None)]),
                     sub("Máscara de recorte", vec![a("Crear", A::ClipMask, Some("Cmd+7")), a("Liberar", A::ReleaseClip, Some("Alt+Cmd+7"))]),
-                    // Live copies (Illustrator's Object ▸ Repeat, Affinity's power duplicate).
+                    // Live copies: radial, grid, mirror and linear repeats.
                     sub(
                         "Matriz de repetición",
                         vec![
@@ -743,8 +742,7 @@ impl App {
                         ],
                     ),
                     S(),
-                    // Symbols, patterns and line motifs made from the selection (Illustrator's
-                    // Object ▸ Pattern ▸ Make and New Symbol, CorelDRAW's symbols and brushes).
+                    // Symbols, patterns and line motifs made from the selection.
                     a("Crear símbolo", A::MakeSymbol, Some("Shift+Cmd+F8")),
                     a("Crear patrón con la selección", A::MakePattern, None),
                     a("Crear motivo de trazado con la selección", A::MakeMotif, None),
@@ -753,7 +751,7 @@ impl App {
                     S(),
                     sub("Encaje", vec![a("Llenar marco proporcionalmente", A::FitContent(Fit::FillProportional), Some("Alt+Shift+Cmd+C")), a("Encajar contenido proporcionalmente", A::FitContent(Fit::FitProportional), Some("Alt+Shift+Cmd+E")), a("Encajar contenido a marco", A::FitContent(Fit::ContentToFrame), None), a("Encajar marco a contenido", A::FitContent(Fit::FrameToContent), None), a("Centrar contenido", A::FitContent(Fit::Center), None)]),
                     sub("Efectos", vec![a("Sombra paralela", A::DropShadow, None), a("Resplandor exterior", A::OuterGlow, None), a("Borrar efectos", A::ClearEffects, None), S(), a("Panel Efectos", A::ShowTab(0, crate::studio::P_EFFECTS), None)]),
-                    // Guides (TraceDraw's guidelines editor, in the right bar).
+                    // Guides (the guidelines editor, in the right bar).
                     S(),
                     MItem::Act { label: "Crear guías a partir de objetos".into(), act: A::GuidesFromObjects, key: None, checked: None, enabled: tab.is_some_and(|t| !t.sel.is_empty()) },
                     MItem::Act { label: "Editar líneas guía".into(), act: A::EditGuides, key: None, checked: None, enabled: tab.is_some() },
@@ -907,9 +905,9 @@ impl App {
                     v
                 },
             ),
-            ("Ayuda".to_string(), vec![a("Ayuda de PressCraft", A::Help, None), a("Atajos de teclado", A::Shortcuts, None), S(), a("Acerca de PressCraft", A::About, None)]),
+            ("Ayuda".to_string(), vec![a("Ayuda de YA! Design", A::Help, None), a("Atajos de teclado", A::Shortcuts, None), S(), a("Acerca de YA! Design", A::About, None)]),
         ];
-        // Form: Revisión first in Texto (LibreOffice's and OnlyOffice's review tools).
+        // Form: Revisión first in Texto (the review tools).
         if self.persona == Persona::Layout {
             if let Some(m) = menus.iter_mut().find(|m| m.0 == "Texto") {
                 let auto = self.settings.auto_spell;
@@ -1064,6 +1062,8 @@ impl App {
                         if let Some(t) = self.tab_mut() {
                             t.sel.clear();
                         }
+                        // The chosen guide too: back to its own colour.
+                        self.guide_ui.chosen = None;
                     }
                 }
                 K::Enter => {
@@ -1081,18 +1081,17 @@ impl App {
                     }
                 }
                 K::Backspace | K::Delete => {
-                    if let (crate::tools::Tool::Node, Some((id, _, _))) = (self.tool(), self.node_sel) {
-                        // Every node chosen goes (from the last, so the others keep their place).
-                        let mut chosen = self.nodes_chosen(id);
+                    if let (crate::tools::Tool::Node, Some(_)) = (self.tool(), self.node_sel) {
+                        // Every node chosen goes, in each path (from the last, so the others keep
+                        // their place); on a curve, the stretch left follows the curve as it was.
+                        let mut chosen = self.chosen_keys();
                         chosen.sort();
                         chosen.reverse();
                         self.edit("Eliminar nodo", |t| {
-                            if let Some(crate::model::Node { kind: crate::model::Kind::Shape(crate::model::ShapeData { geom: crate::model::Geom::Path(p), .. }), .. }) = t.doc.get_mut(id) {
-                                for (si, ni) in chosen {
+                            for (id, si, ni) in chosen {
+                                if let Some(crate::model::Node { kind: crate::model::Kind::Shape(crate::model::ShapeData { geom: crate::model::Geom::Path(p), .. }), .. }) = t.doc.get_mut(id) {
                                     if let Some(s) = p.subs.get_mut(si) {
-                                        if ni < s.nodes.len() && s.nodes.len() > 2 {
-                                            s.nodes.remove(ni);
-                                        }
+                                        crate::pennodes::delete_node(s, ni);
                                     }
                                 }
                             }
@@ -1142,15 +1141,6 @@ impl App {
                 }
             }
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn has_native_menu(&self) -> bool {
-        self.native_menu.is_some()
-    }
-    #[cfg(not(target_os = "macos"))]
-    fn has_native_menu(&self) -> bool {
-        false
     }
 
     /// Menu choices from macOS's menu bar; also rebuilds it when its state changed.
@@ -1386,15 +1376,15 @@ mod native {
         pub fn rebuild(&mut self, model: &[(String, Vec<MItem>)]) {
             self.actions.clear();
             let menu = Menu::new();
-            let app_menu = Submenu::new("PressCraft", true);
-            self.add(&app_menu, &[MItem::Act { label: "Acerca de PressCraft".into(), act: Action::About, key: None, checked: None, enabled: true }, MItem::Sep, MItem::Act { label: "Ajustes…".into(), act: Action::Settings, key: Some("Cmd+,"), checked: None, enabled: true }, MItem::Sep]);
+            let app_menu = Submenu::new("YA! Design", true);
+            self.add(&app_menu, &[MItem::Act { label: "Acerca de YA! Design".into(), act: Action::About, key: None, checked: None, enabled: true }, MItem::Sep, MItem::Act { label: "Ajustes…".into(), act: Action::Settings, key: Some("Cmd+,"), checked: None, enabled: true }, MItem::Sep]);
             let _ = app_menu.append(&PredefinedMenuItem::services(Some("Servicios")));
             let _ = app_menu.append(&PredefinedMenuItem::separator());
-            let _ = app_menu.append(&PredefinedMenuItem::hide(Some("Ocultar PressCraft")));
+            let _ = app_menu.append(&PredefinedMenuItem::hide(Some("Ocultar YA! Design")));
             let _ = app_menu.append(&PredefinedMenuItem::hide_others(Some("Ocultar otras")));
             let _ = app_menu.append(&PredefinedMenuItem::show_all(Some("Mostrar todo")));
             let _ = app_menu.append(&PredefinedMenuItem::separator());
-            self.add(&app_menu, &[MItem::Act { label: "Salir de PressCraft".into(), act: Action::Quit, key: Some("Cmd+Q"), checked: None, enabled: true }]);
+            self.add(&app_menu, &[MItem::Act { label: "Salir de YA! Design".into(), act: Action::Quit, key: Some("Cmd+Q"), checked: None, enabled: true }]);
             let _ = menu.append(&app_menu);
             for (title, items) in model {
                 let s = Submenu::new(title, true);

@@ -120,7 +120,7 @@ impl App {
         let sel = tab.sel.clone();
         let mut select: Option<(u64, bool)> = None;
         let mut toggle: Option<(u64, u8)> = None;
-        let rename_key = ui.id().with("rename");
+        let rename_key = ui.scope_id().with("rename");
         let renaming: Option<u64> = ui.data(|d| d.get_temp(rename_key));
         for (id, depth, name, icon, visible, locked, has_kids, expanded, masked) in rows {
             let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
@@ -135,7 +135,7 @@ impl App {
             if has_kids {
                 let cr = Rect::from_center_size(egui::pos2(x0 + 6.0, r.center().y), Vec2::splat(12.0));
                 crate::theme::chevron(ui.painter(), cr.center(), 8.0, if expanded { crate::theme::Dir::Down } else { crate::theme::Dir::Right }, pal.muted);
-                if ui.interact(cr.expand(3.0), ui.id().with(("exp", id)), Sense::click()).clicked() {
+                if ui.interact(cr.expand(3.0), ui.scope_id().with(("exp", id)), Sense::click()).clicked() {
                     toggle = Some((id, 0));
                 }
             }
@@ -184,9 +184,9 @@ impl App {
             let lr = Rect::from_center_size(egui::pos2(r.right() - 14.0, r.center().y), Vec2::splat(13.0));
             crate::icons::paint(ui, if visible { "eye" } else { "eye-off" }, er, pal.muted);
             crate::icons::paint(ui, if locked { "lock" } else { "lock-open" }, lr, if locked { pal.ink } else { pal.faint });
-            if ui.interact(er.expand(3.0), ui.id().with(("eye", id)), Sense::click()).clicked() {
+            if ui.interact(er.expand(3.0), ui.scope_id().with(("eye", id)), Sense::click()).clicked() {
                 toggle = Some((id, 1));
-            } else if ui.interact(lr.expand(3.0), ui.id().with(("lock", id)), Sense::click()).clicked() {
+            } else if ui.interact(lr.expand(3.0), ui.scope_id().with(("lock", id)), Sense::click()).clicked() {
                 toggle = Some((id, 2));
             } else if resp.double_clicked() {
                 ui.data_mut(|d| d.insert_temp(rename_key, id));
@@ -314,7 +314,7 @@ impl App {
         let before = fx.clone();
         // The effects turned on last come first; while the pointer is down the list keeps its
         // order (a control never moves under it).
-        let key = ui.id().with(("fx-order", id));
+        let key = ui.scope_id().with(("fx-order", id));
         let down = ui.input(|i| i.pointer.any_down());
         let kept: Option<Vec<u8>> = if down { ui.data(|d| d.get_temp(key)) } else { None };
         let keys = kept.unwrap_or_else(|| fx.listed(&[0, 1, 2, 6, 7, 3, 4, 8, 5, 9, 13], opacity, &vfx));
@@ -476,7 +476,7 @@ impl App {
         if changed {
             self.set_box_fields(was, [x, y, w, h]);
         }
-        // The reference point (InDesign's proxy, in Pixelmator's look): the corner, side or
+        // The reference point (a proxy of the box): the corner, side or
         // centre the fields measure from and that turning, flipping and scaling go round.
         ui.add_space(2.0);
         ui.horizontal(|ui| {
@@ -648,7 +648,7 @@ impl App {
         out
     }
 
-    /// The fonts, Affinity's way: the family is a field to type in (a few letters or the
+    /// The fonts: the family is a field to type in (a few letters or the
     /// initials find it at once; ↑ ↓ move, ↩ chooses, Esc leaves it as it was), its list shows
     /// each family in its own type, and the text shows the family under the pointer before it's
     /// chosen; then the styles.
@@ -658,7 +658,7 @@ impl App {
         let row = ui.available_width() - ui.spacing().item_spacing.x - 8.0;
         let (fw, sw) = ((row * 0.6).max(100.0), (row * 0.4).max(70.0));
         let tall = (ui.ctx().content_rect().height() - 220.0).clamp(200.0, 560.0);
-        let id = ui.id().with("font-field");
+        let id = ui.scope_id().with("font-field");
         let (typed_id, open_id, hi_id, rect_id, orig_id) = (id.with("typed"), id.with("open"), id.with("hi"), id.with("list-rect"), id.with("orig"));
         let mut typed: Option<String> = ui.data(|d| d.get_temp(typed_id));
         let mut open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(false);
@@ -776,7 +776,7 @@ impl App {
             }
             // A press outside the field and the list closes it.
             // (The list's place is read first: asking egui for it while reading the pointer locked
-            // it up — clicking a font froze PressCraft.)
+            // it up — clicking a font froze YA! Design.)
             let list_rect: Option<egui::Rect> = ui.data(|d| d.get_temp(rect_id));
             let outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().map(|p| !resp.rect.contains(p) && !list_rect.map(|r| r.contains(p)).unwrap_or(false)).unwrap_or(false));
             if outside && pick.is_none() {
@@ -816,11 +816,11 @@ impl App {
             }
         });
         let styles = self.fonts.styles(&cf.family);
-        // An entry pressed through Accessibility (FontCraft chooses a style this way) is taken
+        // An entry pressed through Accessibility (YA! Font chooses a style this way) is taken
         // first: when the menu is pressed again in the same moment to close it, egui closes the
         // list before its entries answer, and the choice was lost. The entries' ids are the
         // previous frame's, as the request names them.
-        let ids_key = ui.id().with("font-style-entries");
+        let ids_key = ui.scope_id().with("font-style-entries");
         #[cfg(not(target_os = "android"))]
         {
             let before: Vec<(egui::Id, String)> = ui.data(|d| d.get_temp(ids_key)).unwrap_or_default();
@@ -913,8 +913,8 @@ impl App {
                 apply_p = Some(name.clone());
             }
         }
-        // The styles' actions on the text at the caret or selected (Pixelmator's buttons under
-        // a list; dimmed without a text).
+        // The styles' actions on the text at the caret or selected (buttons under the list;
+        // dimmed without a text).
         let now = ui.input(|i| i.time);
         let has_text = current.is_some();
         ui.add_space(2.0);
@@ -985,8 +985,8 @@ impl App {
     pub(crate) fn panel_glyphs(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
         // Its own font (or the text's) and a set of characters (Unicode blocks).
-        let key_font = egui::Id::new("glyphs-font");
-        let key_sub = egui::Id::new("glyphs-subset");
+        let key_font = egui::Id::unique("glyphs-font");
+        let key_sub = egui::Id::unique("glyphs-subset");
         let chosen: Option<String> = ui.data(|d| d.get_temp::<Option<String>>(key_font)).flatten();
         let old_sub: usize = ui.data(|d| d.get_temp(key_sub)).unwrap_or(0);
         let mut subset = old_sub;
@@ -1070,7 +1070,7 @@ impl App {
             if let Some(ch) = chars.get(i) {
                 let cr = Rect::from_min_size(egui::pos2(r.left() + c as f32 * cell, r.top() + rr as f32 * cell), Vec2::splat(cell));
                 ui.painter().rect_stroke(cr, CornerRadius::same(4), egui::Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
-                // The glyph under the pointer, large, at once (FontCraft's preview): beside the
+                // The glyph under the pointer, large, at once (YA! Font's preview): beside the
                 // palette, with the font's lines.
                 if !resp.is_pointer_button_down_on() {
                     self.glyph_hover_preview(ui, *ch, cr);
@@ -1101,7 +1101,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
         // The picture, made once per glyph (kept while the pointer stays on it).
-        let key = egui::Id::new(("glyph-hover", self.glyph_family.clone(), ch as u32, pal.dark));
+        let key = egui::Id::unique(("glyph-hover", self.glyph_family.clone(), ch as u32, pal.dark));
         let tex: Option<egui::TextureHandle> = ctx.data(|d| d.get_temp(key));
         let em = side * 0.58;
         let base = side * 0.70;
@@ -1132,7 +1132,7 @@ impl App {
         let pos = egui::pos2(x, (cell.center().y - outer.y / 2.0).clamp(screen.top() + 4.0, screen.bottom() - outer.y - 4.0));
         let (cap, xh, asc, desc) = (font.cap as f32, font.xheight as f32, font.ascent as f32, font.descent as f32);
         let family = self.glyph_family.clone();
-        egui::Area::new(egui::Id::new("glyph-hover-preview")).order(egui::Order::Tooltip).fixed_pos(pos).interactable(false).show(&ctx, |ui| {
+        egui::Area::new(egui::Id::unique("glyph-hover-preview")).order(egui::Order::Tooltip).fixed_pos(pos).interactable(false).show(&ctx, |ui| {
             egui::Frame::new()
                 .fill(pal.card)
                 .stroke(egui::Stroke::new(1.0, pal.line))
@@ -1253,7 +1253,7 @@ impl App {
 pub const REF_NAMES: [&str; 9] = ["Arriba a la izquierda", "Arriba al centro", "Arriba a la derecha", "Centro a la izquierda", "Centro", "Centro a la derecha", "Abajo a la izquierda", "Abajo al centro", "Abajo a la derecha"];
 
 /// The reference point picker: a box with its corners, the middles of its sides and its centre
-/// (InDesign's proxy, drawn as Pixelmator's controls); the chosen one filled. Returns a new one.
+/// (a proxy of the object's box); the chosen one filled. Returns a new one.
 pub fn ref_proxy(ui: &mut egui::Ui, pal: &crate::theme::Pal, current: u8) -> Option<u8> {
     let size = 56.0;
     let (r, resp) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());

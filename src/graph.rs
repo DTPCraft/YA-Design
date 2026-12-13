@@ -1,5 +1,5 @@
 //! Graph: diagrams that lay themselves out — mind maps, org charts, flowcharts, trees, radial maps
-//! and networks (the work of OmniGraffle, Lucidchart, MindNode and XMind, done by PressCraft's own
+//! and networks (the work of diagramming and mind-mapping apps, done by YA! Design's own
 //! engine). A diagram is one object of the document (a shape whose geometry is the diagram), so
 //! Draw, Form and Pixel place, move, scale, style, print and export it like any other, and Graph
 //! edits it node by node. Every change lays it out again:
@@ -502,8 +502,8 @@ impl LineDash {
     }
 }
 
-/// One line's own look over the diagram's (Visio's, OmniGraffle's and LibreOffice's connector
-/// options): its route, its two ends, its stroke, colour and width. None: the diagram's.
+/// One line's own look over the diagram's (the connector options): its route, its two ends,
+/// its stroke, colour and width. None: the diagram's.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct LineLook {

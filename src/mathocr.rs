@@ -191,12 +191,40 @@ pub(crate) fn ink_of(lum: &Gray) -> Gray {
 /// Ink above this counts as part of a sign.
 pub(crate) const INK: f32 = 0.35;
 
+/// A tuning value: fixed in the program; the tests may try others (MATHOCR_<NAME>=value).
+#[cfg(test)]
+fn knob(name: &str, v: f32) -> f32 {
+    std::env::var(format!("MATHOCR_{name}")).ok().and_then(|s| s.parse().ok()).unwrap_or(v)
+}
+#[cfg(not(test))]
+#[inline]
+fn knob(_name: &str, v: f32) -> f32 {
+    v
+}
+
+/// Small type's faint strokes made plain: a stroke thinner than a pixel is light grey (a
+/// fraction bar, a bar of =, the thin parts of a small 0), and would be lost as paper. Where the
+/// darkest ink around a pixel (its 3 × 3) is light, it counts against that: ink half as dark as
+/// its neighbourhood's darkest is ink, the paper between two faint strokes stays paper, and the
+/// paper's own speckle (below `floor`) is never raised to ink.
+fn lift_faint(ink: &Gray, rel: f32, floor: f32) -> Gray {
+    let peak = max_filter(ink, 3);
+    let mut out = ink.clone();
+    for (v, p) in out.v.iter_mut().zip(&peak.v) {
+        let thr = (rel * p).clamp(floor, INK);
+        if thr < INK {
+            *v = (*v * INK / thr).min(1.0);
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------------------------
 // Straightening
 
 /// The tilt (degrees) that lines the ink up best with the rows: the one whose rows' ink is
-/// most uneven (signs on lines, paper between them).
-fn skew(mask: &[bool], w: usize, h: usize) -> f32 {
+/// most uneven (signs on lines, paper between them); and how much better than level it does.
+fn skew(mask: &[bool], w: usize, h: usize) -> (f32, f64) {
     let mut pts: Vec<(f32, f32)> = vec![];
     let total = mask.iter().filter(|m| **m).count();
     let step = (total / 40000).max(1);
@@ -212,7 +240,7 @@ fn skew(mask: &[bool], w: usize, h: usize) -> f32 {
         }
     }
     if pts.len() < 50 {
-        return 0.0;
+        return (0.0, 1.0);
     }
     let n = (w + h) * 2 + 4;
     let score = |deg: f32| -> f64 {
@@ -244,10 +272,87 @@ fn skew(mask: &[bool], w: usize, h: usize) -> f32 {
         }
         a += 0.05;
     }
-    if best.0.abs() < 0.3 || best.1 < base * 1.03 {
+    (best.0, best.1 / base.max(1.0))
+}
+
+/// The tilt (degrees, a line going down to the right is positive) of a formula's picture. Its
+/// bars (=, −, fraction bars, arrows) tell it best: the direction of each (from how its ink
+/// spreads), the longer ones counting more. Without bars, the rows of ink tell it, when they line
+/// up clearly better turned (a formula's few signs on several heights line up a little better at
+/// some angle by chance).
+fn tilt(ink: &Gray, mask: &[bool], comps: &[Comp]) -> f32 {
+    let mut hs: Vec<f32> = comps.iter().filter(|c| c.bx.h() >= 3.0 && c.px.len() >= 4).map(|c| c.bx.h()).collect();
+    hs.sort_by(f32::total_cmp);
+    let typical = hs.get(hs.len() / 2).copied().unwrap_or(10.0);
+    let mut bars: Vec<(f32, f32)> = vec![];
+    for c in comps {
+        // A root's roof is a bar too.
+        if let Some((_, slope, len)) = roof_fit(c, ink.w) {
+            bars.push((slope.atan().to_degrees(), len));
+            continue;
+        }
+        if c.px.len() < 8 || c.bx.w() < (0.8 * typical).max(10.0) || c.bx.h() > 0.5 * c.bx.w() {
+            continue;
+        }
+        let at = |p: u32| ((p as usize % ink.w) as f64, (p as usize / ink.w) as f64, ink.v[p as usize] as f64);
+        let (mut sw, mut sx, mut sy) = (0.0f64, 0.0f64, 0.0f64);
+        for &p in &c.px {
+            let (x, y, v) = at(p);
+            (sw, sx, sy) = (sw + v, sx + v * x, sy + v * y);
+        }
+        let (mx, my) = (sx / sw, sy / sw);
+        let (mut xx, mut yy, mut xy) = (0.0f64, 0.0f64, 0.0f64);
+        for &p in &c.px {
+            let (x, y, v) = at(p);
+            (xx, yy, xy) = (xx + v * (x - mx) * (x - mx), yy + v * (y - my) * (y - my), xy + v * (x - mx) * (y - my));
+        }
+        let (xx, yy, xy) = (xx / sw, yy / sw, xy / sw);
+        let d = ((xx - yy) * (xx - yy) / 4.0 + xy * xy).sqrt();
+        let (l1, l2) = ((xx + yy) / 2.0 + d, ((xx + yy) / 2.0 - d).max(1e-3));
+        // A bar: at least five times as long as thick, nearly level.
+        let deg = (0.5 * (2.0 * xy).atan2(xx - yy)).to_degrees() as f32;
+        if l1 / l2 < 25.0 || deg.abs() > 10.0 {
+            continue;
+        }
+        // Straight: all its ink close to its middle line (not a tick joined to a long stroke).
+        let (sn, cs) = (deg as f64).to_radians().sin_cos();
+        let half = (12.0 * l2).sqrt() / 2.0 + 1.5;
+        if c.px.iter().any(|&p| {
+            let (x, y, _) = at(p);
+            ((y - my) * cs - (x - mx) * sn).abs() > half
+        }) {
+            continue;
+        }
+        bars.push((deg, (12.0 * l1).sqrt() as f32));
+    }
+    let a = if bars.is_empty() {
+        let (a, gain) = skew(mask, ink.w, ink.h);
+        if gain >= knob("SKEWMIN", 1.25) as f64 {
+            a
+        } else {
+            0.0
+        }
+    } else {
+        // The middle angle, by length.
+        bars.sort_by(|p, q| p.0.total_cmp(&q.0));
+        let half = bars.iter().map(|b| b.1).sum::<f32>() / 2.0;
+        let mut acc = 0.0;
+        bars.iter()
+            .find(|b| {
+                acc += b.1;
+                acc >= half
+            })
+            .map(|b| b.0)
+            .unwrap_or(0.0)
+    };
+    #[cfg(test)]
+    if std::env::var("MATHOCR_DEBUG").is_ok() {
+        println!("inclinación: {a:.2}° ({} barras)", bars.len());
+    }
+    if a.abs() < 0.3 {
         0.0
     } else {
-        best.0
+        a
     }
 }
 
@@ -590,18 +695,16 @@ fn holes(g: &Gray, b: Bx) -> u8 {
 }
 
 fn feat_distance(a: &Feat, b: &Feat) -> f32 {
-    let mut d1 = 0.0f32;
-    for i in 0..IMG {
-        let t = a.img[i] - b.img[i];
-        d1 += t * t;
-    }
-    let mut d2 = 0.0f32;
-    for i in 0..DIR {
-        let t = a.dir[i] - b.dir[i];
-        d2 += t * t;
+    // Eight sums side by side (the processor adds them at once).
+    let mut acc = [0.0f32; 8];
+    for (x, y) in a.img.chunks_exact(8).zip(b.img.chunks_exact(8)).chain(a.dir.chunks_exact(8).zip(b.dir.chunks_exact(8))) {
+        for k in 0..8 {
+            let t = x[k] - y[k];
+            acc[k] += t * t;
+        }
     }
     let da = a.aspect - b.aspect;
-    d1 + d2 + 0.25 * da * da + 0.08 * (a.holes as f32 - b.holes as f32).abs()
+    acc.iter().sum::<f32>() + 0.25 * da * da + 0.08 * (a.holes as f32 - b.holes as f32).abs()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -728,6 +831,9 @@ pub(crate) fn classes() -> &'static [Class] {
             add(c, t, K::Punct, p);
         }
         add('′', "'", K::Prime, 0.02);
+        // Two or three primes close enough to touch.
+        add('″', "''", K::Prime, 0.05);
+        add('‴', "'''", K::Prime, 0.08);
         for (c, t, p) in [('∞', "\\infty", 0.01), ('∂', "\\partial", 0.01), ('∇', "\\nabla", 0.03), ('∀', "\\forall", 0.05), ('∃', "\\exists", 0.05), ('∅', "\\emptyset", 0.06), ('ℓ', "\\ell", 0.06), ('ℏ', "\\hbar", 0.07), ('%', "\\%", 0.03), ('/', "/", 0.01), ('°', "^{\\circ}", 0.06), ('∠', "\\angle", 0.08), ('¬', "\\neg", 0.08), ('ℝ', "\\mathbb{R}", 0.04), ('ℕ', "\\mathbb{N}", 0.05), ('ℤ', "\\mathbb{Z}", 0.05), ('ℚ', "\\mathbb{Q}", 0.06), ('ℂ', "\\mathbb{C}", 0.06)] {
             add(c, t, K::Ord, p);
         }
@@ -1041,16 +1147,52 @@ pub(crate) struct Page {
 }
 
 /// Whether a piece is a filled horizontal bar: its height hardly more than its stroke (soft
-/// rows above and below it allowed; a long thin one may waver by a row in a photo).
+/// rows above and below it allowed; a long thin one may waver by a row in a photo, a flat one
+/// may have a speck of the photo's noise on its edge).
 pub(crate) fn is_bar(c: &Comp) -> bool {
     let (w, h) = (c.bx.w(), c.bx.h());
     let stroke = c.px.len() as f32 / w.max(1.0);
-    w >= 2.4 * h && w >= 4.0 && (h <= 1.35 * stroke + 0.8 || (w >= 12.0 * h && h <= stroke + 2.0))
+    w >= 2.4 * h && w >= 4.0 && (h <= 1.35 * stroke + 0.8 || (w >= 12.0 * h && h <= stroke + 2.0) || (w >= 5.0 * h && h <= 1.35 * stroke + 1.6))
+}
+
+/// A flat piece with a head at one end, too small to stand out of the bar (small type: the arrow
+/// of a vector): its end heavier with ink, column by column, than the rest along it. → or ←.
+fn arrow_head(ink: &Gray, c: &Comp) -> Option<char> {
+    let (x0, bw) = (c.bx.x0 as usize, c.bx.w() as usize);
+    if bw < 10 {
+        return None;
+    }
+    let mut cols = vec![0.0f32; bw];
+    for &p in &c.px {
+        cols[p as usize % ink.w - x0] += ink.v[p as usize];
+    }
+    let mut mid: Vec<f32> = cols[bw / 4..bw - bw / 4].to_vec();
+    mid.sort_by(f32::total_cmp);
+    let m = mid[mid.len() / 2].max(0.5);
+    // Each end's second heaviest column (one speck of noise is no head).
+    let end = |r: std::ops::Range<usize>| {
+        let mut v: Vec<f32> = cols[r].to_vec();
+        v.sort_by(|a, b| b.total_cmp(a));
+        v.get(1).copied().unwrap_or(0.0) / m
+    };
+    let (left, right) = (end(0..bw * 3 / 10), end(bw - bw * 3 / 10..bw));
+    let head = knob("HEAD", 1.6);
+    match (left >= head, right >= head) {
+        (false, true) if left < 1.25 => Some('→'),
+        (true, false) if right < 1.25 => Some('←'),
+        _ => None,
+    }
 }
 
 /// Where a root sign's roof starts, when the piece is a root drawn with its roof (√ and a bar
 /// to the right along its top, nothing under the bar).
 fn roof_of(c: &Comp, w: usize) -> Option<f32> {
+    roof_fit(c, w).map(|r| r.0)
+}
+
+/// A root sign drawn with its roof: where the roof starts (x), its slope (rows per column: a
+/// picture a little askew tilts it) and its length.
+fn roof_fit(c: &Comp, w: usize) -> Option<(f32, f32, f32)> {
     let (x0, y0) = (c.bx.x0 as usize, c.bx.y0 as usize);
     let (bw, bh) = (c.bx.w() as usize, c.bx.h() as usize);
     if bw < 6 || bh < 6 {
@@ -1074,11 +1216,20 @@ fn roof_of(c: &Comp, w: usize) -> Option<f32> {
         return None;
     }
     // The roof is straight and even (not the curl at the top of an integral) past where the
-    // stroke joins it.
-    let run = (xv + (bw - xv) * 3 / 10).max(xv + 1)..(bw - 1);
-    let spread = |v: &dyn Fn(usize) -> usize| run.clone().map(v).max().unwrap_or(0) - run.clone().map(v).min().unwrap_or(0);
+    // stroke joins it: its top close to a line, nearly level, its thickness even.
+    let xs: Vec<usize> = ((xv + (bw - xv) * 3 / 10).max(xv + 1)..(bw - 1)).collect();
+    if xs.len() < 2 {
+        return None;
+    }
+    let n = xs.len() as f32;
+    let (mx, my) = (xs.iter().map(|&x| x as f32).sum::<f32>() / n, xs.iter().map(|&x| top[x] as f32).sum::<f32>() / n);
+    let sxx: f32 = xs.iter().map(|&x| (x as f32 - mx).powi(2)).sum();
+    let slope = if sxx > 0.0 { xs.iter().map(|&x| (x as f32 - mx) * (top[x] as f32 - my)).sum::<f32>() / sxx } else { 0.0 };
+    let off: Vec<f32> = xs.iter().map(|&x| top[x] as f32 - my - slope * (x as f32 - mx)).collect();
+    let off_spread = off.iter().copied().fold(f32::MIN, f32::max) - off.iter().copied().fold(f32::MAX, f32::min);
+    let thick: Vec<usize> = xs.iter().map(|&x| bottom[x] - top[x]).collect();
     let slack = 1 + bh / 40;
-    if spread(&|x| top[x]) > slack || spread(&|x| bottom[x] - top[x]) > slack {
+    if slope.abs() > 0.08 || off_spread > slack as f32 + 0.5 || thick.iter().max().unwrap_or(&0) - thick.iter().min().unwrap_or(&0) > slack {
         return None;
     }
     // The tick: the leftmost columns have ink low, not in the top band.
@@ -1095,7 +1246,7 @@ fn roof_of(c: &Comp, w: usize) -> Option<f32> {
     if !(xv.saturating_sub(3)..xv).any(|x| top[x] <= band) {
         return None;
     }
-    Some(c.bx.x0 + xv as f32)
+    Some((c.bx.x0 + xv as f32, slope, (bw - xv) as f32))
 }
 
 /// Some pixels' ink cut out of the picture, with the soft edge beside them that no piece holds:
@@ -1236,11 +1387,18 @@ fn split(ink: &Gray, label: &[u32], px: &[u32], tm: &Templates, em: f32, whole: 
                 break;
             }
             let (g, inner, page) = cut_pixels(ink, label, &side);
-            if page.w() < 0.12 * em {
+            // Slivers are no signs (a bar, tall, may be thin: the | of «|x»).
+            if page.w() < 0.12 * em && page.h() < 0.6 * em {
                 parts.clear();
                 break;
             }
-            let c = tm.classify(&features(&g, inner), 1, &any);
+            let mut c = tm.classify(&features(&g, inner), 1, &any);
+            // A stem with its dot joined to it by grey (small type: the i of «iπ»).
+            if c.first().is_some_and(|f| f.1 > 0.15 && "l1I]|′".contains(classes()[f.0].ch)) {
+                if let Some(d) = fused_dot(ink, label, &side, tm).filter(|d| d[0].1 < c[0].1 + 0.15) {
+                    c = d;
+                }
+            }
             let Some(&(class, dist, upright)) = c.first() else {
                 parts.clear();
                 break;
@@ -1261,6 +1419,124 @@ fn split(ink: &Gray, label: &[u32], px: &[u32], tm: &Templates, em: f32, whole: 
         }
     }
     best.filter(|b| b.0 < whole - 0.1 && b.0 < 0.6 * whole).map(|b| b.1)
+}
+
+/// A big operator whose limits touch it (an integral's upper limit at the end of its hook,
+/// small type): the piece's thin joins worn away (`r` pixels from its edge; with `darker`, only
+/// its ink at least that dark counts: a dot joined to its stem by grey), the parts that remain,
+/// each grown back with the ink nearest to it, the largest first (parts other than the largest
+/// that touch each other are one). None when it stays one piece.
+fn peel(px: &[u32], w: usize, r: usize, darker: Option<(&Gray, f32)>) -> Option<Vec<Vec<u32>>> {
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+    for &p in px {
+        let (x, y) = (p as usize % w, p as usize / w);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+    let mut m = vec![false; bw * bh];
+    for &p in px {
+        m[(p as usize / w - y0) * bw + p as usize % w - x0] = true;
+    }
+    let near = |i: usize| -> Vec<usize> {
+        let (x, y) = ((i % bw) as isize, (i / bw) as isize);
+        let mut v = Vec::with_capacity(8);
+        for dy in -1isize..=1 {
+            for dx in -1isize..=1 {
+                let (xx, yy) = (x + dx, y + dy);
+                if (dx != 0 || dy != 0) && xx >= 0 && yy >= 0 && (xx as usize) < bw && (yy as usize) < bh {
+                    v.push(yy as usize * bw + xx as usize);
+                }
+            }
+        }
+        v
+    };
+    let mut e = m.clone();
+    if let Some((ink, level)) = darker {
+        for &p in px {
+            if ink.v[p as usize] < level {
+                e[(p as usize / w - y0) * bw + p as usize % w - x0] = false;
+            }
+        }
+    }
+    for _ in 0..r {
+        let prev = e.clone();
+        for i in 0..bw * bh {
+            e[i] = prev[i] && near(i).len() == 8 && near(i).iter().all(|&j| prev[j]);
+        }
+    }
+    let (cs, lab) = components(&e, bw, bh);
+    if cs.len() < 2 {
+        return None;
+    }
+    // Grown back through the ink, each pixel from the nearest part.
+    let mut owner = lab;
+    let mut queue: std::collections::VecDeque<usize> = (0..bw * bh).filter(|&i| owner[i] != 0).collect();
+    while let Some(i) = queue.pop_front() {
+        for j in near(i) {
+            if m[j] && owner[j] == 0 {
+                owner[j] = owner[i];
+                queue.push_back(j);
+            }
+        }
+    }
+    let mut size = vec![0usize; cs.len() + 1];
+    for &o in &owner {
+        size[o as usize] += 1;
+    }
+    let big = (1..=cs.len()).max_by_key(|&o| size[o]).unwrap_or(1) as u32;
+    // The other parts that touch are one (a limit worn into pieces).
+    let mut parent: Vec<u32> = (0..=cs.len() as u32).collect();
+    fn top(p: &mut [u32], mut i: u32) -> u32 {
+        while p[i as usize] != i {
+            i = p[i as usize];
+        }
+        i
+    }
+    for i in 0..bw * bh {
+        if owner[i] == 0 || owner[i] == big {
+            continue;
+        }
+        for j in near(i) {
+            if owner[j] != 0 && owner[j] != big && owner[j] != owner[i] {
+                let (a, b) = (top(&mut parent, owner[i]), top(&mut parent, owner[j]));
+                parent[a as usize] = b;
+            }
+        }
+    }
+    let mut parts: std::collections::BTreeMap<u32, Vec<u32>> = std::collections::BTreeMap::new();
+    for &p in px {
+        let o = owner[(p as usize / w - y0) * bw + p as usize % w - x0];
+        if o != 0 {
+            let t = if o == big { big } else { top(&mut parent, o) };
+            parts.entry(t).or_default().push(p);
+        }
+    }
+    let mut out: Vec<Vec<u32>> = parts.into_values().collect();
+    out.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    (out.len() >= 2).then_some(out)
+}
+
+/// A dot joined to its stem by grey (small type, the paper between them blurred: i, j, !): the
+/// readings of the piece as the sign of two pieces it is, when its darker ink shows a dot right
+/// above or below a stem at least twice as tall as wide.
+fn fused_dot(ink: &Gray, label: &[u32], px: &[u32], tm: &Templates) -> Option<Vec<(usize, f32, bool)>> {
+    let table = classes();
+    let (g, inner, whole) = cut_pixels(ink, label, px);
+    if whole.h() < 2.0 * whole.w() || knob("DOTS", 1.0) < 0.5 {
+        return None;
+    }
+    [0.5f32, 0.62].iter().find_map(|&level| {
+        let parts = peel(px, ink.w, 0, Some((ink, level)))?;
+        let bxs: Vec<Bx> = parts.iter().map(|p| cut_pixels(ink, label, p).2).collect();
+        let (stem, dot) = (bxs[0], *bxs.get(1)?);
+        let apart = dot.y1 <= stem.y0 + 2.0 || dot.y0 >= stem.y1 - 2.0;
+        let centred = dot.cx() > stem.x0 && dot.cx() < stem.x1;
+        if parts.len() != 2 || dot.h() > 0.45 * stem.h() || dot.w() > 2.0 * stem.w() || !apart || !centred {
+            return None;
+        }
+        let c = tm.classify(&features(&g, inner), 2, &|_| true);
+        c.first().filter(|f| "ij!?;".contains(table[f.0].ch) && f.1 < knob("DOTMAX", 0.5)).map(|_| c.clone())
+    })
 }
 
 /// The ink above INK and the fainter ink (above `low`) that reaches it: the thin strokes of
@@ -1303,7 +1579,7 @@ fn join_strokes(ink: &Gray, comps: Vec<Comp>, label: Vec<u32>, em: f32) -> (Vec<
             }
             let j = ny as usize * w + nx as usize;
             if owner[j] == 0 {
-                if ink.v[j] >= 0.18 {
+                if ink.v[j] >= knob("JOIN", 0.18) {
                     owner[j] = owner[i];
                     queue.push_back(j);
                 }
@@ -1346,20 +1622,49 @@ fn join_strokes(ink: &Gray, comps: Vec<Comp>, label: Vec<u32>, em: f32) -> (Vec<
     (out, label)
 }
 
+/// Small type's strokes so thin they are only light grey all along (a fraction bar, a bar of =,
+/// a small index or limit): their faint ink that touches no darker piece makes a piece of its
+/// own, darkened like the rest, unless it is a speck.
+fn rescue_faint(ink: &mut Gray, comps: &mut Vec<Comp>, label: &mut [u32]) {
+    let low = knob("FAINT", 0.18);
+    let mask: Vec<bool> = ink.v.iter().map(|v| *v >= low).collect();
+    let (weak, _) = components(&mask, ink.w, ink.h);
+    let mut hs: Vec<f32> = comps.iter().filter(|c| c.bx.h() >= 3.0 && c.px.len() >= 4).map(|c| c.bx.h()).collect();
+    hs.sort_by(f32::total_cmp);
+    let typical = hs.get(hs.len() / 2).copied().unwrap_or(10.0);
+    for c in weak {
+        if c.px.len() < 12 || c.bx.w().max(c.bx.h()) < knob("FAINTSIZE", 0.3) * typical || c.px.iter().any(|&p| label[p as usize] != 0) {
+            continue;
+        }
+        let peak = c.px.iter().map(|&p| ink.v[p as usize]).fold(0.0f32, f32::max);
+        let k = 1.0 / (0.8 * peak).max(low);
+        let id = comps.len() as u32 + 1;
+        for &p in &c.px {
+            ink.v[p as usize] = (ink.v[p as usize] * k).min(1.0);
+            label[p as usize] = id;
+        }
+        comps.push(Comp { bx: c.bx, px: c.px });
+    }
+}
+
 /// The signs of a formula's picture (`small_type`: small type read larger).
 pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<Page> {
     let mut ink = ink.clone();
-    let mask: Vec<bool> = ink.v.iter().map(|v| *v >= INK).collect();
-    let a = skew(&mask, ink.w, ink.h);
-    if a != 0.0 {
-        ink = rotate(&ink, -a);
-    }
     let mask: Vec<bool> = ink.v.iter().map(|v| *v >= INK).collect();
     let (mut comps, mut label) = components(&mask, ink.w, ink.h);
     if comps.is_empty() {
         return None;
     }
-    if small_type {
+    let a = tilt(&ink, &mask, &comps);
+    if a != 0.0 {
+        ink = rotate(&ink, a);
+        let mask: Vec<bool> = ink.v.iter().map(|v| *v >= INK).collect();
+        (comps, label) = components(&mask, ink.w, ink.h);
+    }
+    if small_type && knob("RESCUE", 1.0) > 0.5 {
+        rescue_faint(&mut ink, &mut comps, &mut label);
+    }
+    if small_type && knob("JOINON", 1.0) > 0.5 {
         let mut hs: Vec<f32> = comps.iter().filter(|c| c.bx.h() >= 3.0 && c.px.len() >= 4).map(|c| c.bx.h()).collect();
         hs.sort_by(f32::total_cmp);
         if let Some(t) = hs.get(hs.len() / 2) {
@@ -1393,7 +1698,10 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
     for &i in &keep {
         let mut roof = roof_of(&comps[i], ink.w);
         let cands = if is_bar(&comps[i]) {
-            vec![(minus, 0.0, true)]
+            match arrow_head(&ink, &comps[i]).and_then(class_of) {
+                Some(arrow) => vec![(arrow, 0.1, true), (minus, 0.2, true)],
+                None => vec![(minus, 0.0, true)],
+            }
         } else {
             let (g, b) = cut_out(&ink, &label, &comps, &[i]);
             let c = tm.classify(&features(&g, b), 1, &any);
@@ -1410,12 +1718,23 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
         alone.push(cands);
         roofs.push(roof);
     }
+    let n = keep.len();
+    // The letters' size from the pieces read clearly (the typical height misleads when tall
+    // signs are many, or small ones: scripts, arrows over letters).
+    let mut ems: Vec<f32> = (0..n)
+        .filter_map(|k| alone[k].first().filter(|b| b.1 < 0.3 && matches!(table[b.0].kind, K::Digit | K::Lower | K::Upper | K::Greek | K::GreekUp)).map(|b| (k, b.0)))
+        .filter_map(|(k, c)| {
+            let h = tm.height(c);
+            (h > 0.3).then(|| comps[keep[k]].bx.h() / h)
+        })
+        .collect();
+    ems.sort_by(f32::total_cmp);
+    let em1 = if ems.is_empty() { em0 } else { ems[(ems.len() * 7 / 10).min(ems.len() - 1)] };
     // Pieces that may make one sign: one above the other (or crossing), close, at least one of
     // them small or a bar; or pieces of one stroke, joined by fainter ink (small type).
-    let n = keep.len();
-    let small = |i: usize| comps[keep[i]].bx.w().max(comps[keep[i]].bx.h()) <= 0.34 * em0;
+    let small = |i: usize| comps[keep[i]].bx.w().max(comps[keep[i]].bx.h()) <= 0.34 * em1;
     let barish = |i: usize| is_bar(&comps[keep[i]]);
-    let (_, faint) = components(&joined_ink(&ink, 0.18), ink.w, ink.h);
+    let (_, faint) = components(&joined_ink(&ink, knob("JOIN", 0.18)), ink.w, ink.h);
     let stroke = |i: usize| faint[comps[keep[i]].px[0] as usize];
     let mut pairs: Vec<Vec<usize>> = vec![vec![]; n];
     for i in 0..n {
@@ -1423,17 +1742,22 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
             let (a, b) = (&comps[keep[i]].bx, &comps[keep[j]].bx);
             let ov = a.x_overlap(b);
             let narrow = a.w().min(b.w());
-            let across = ov >= 0.25 * narrow || (a.cx() - b.cx()).abs() <= 0.5 * a.w().max(b.w()) + 0.08 * em0;
+            let across = ov >= 0.25 * narrow || (a.cx() - b.cx()).abs() <= 0.5 * a.w().max(b.w()) + 0.08 * em1;
             let gap = -a.y_overlap(b);
             let crossing = a.x_overlap(b) > 0.0 && a.y_overlap(b) > 0.0;
             let joined = stroke(i) == stroke(j);
-            if !((across && gap <= 0.45 * em0) || crossing || joined) {
+            if !((across && gap <= 0.45 * em1) || crossing || joined) {
                 continue;
             }
             if !(small(i) || small(j) || barish(i) || barish(j) || crossing || joined) {
                 continue;
             }
             if roofs[i].is_some() || roofs[j].is_some() {
+                continue;
+            }
+            // A big operator is one piece: what is small beside it is its limit.
+            let tall = |k: usize| comps[keep[k]].bx.h() > 1.3 * em1;
+            if (tall(i) && small(j)) || (tall(j) && small(i)) {
                 continue;
             }
             pairs[i].push(j);
@@ -1468,7 +1792,7 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
                 if bars.len() == g.len() {
                     let mut ys = bars.clone();
                     ys.sort_by(|a, b| a.y0.total_cmp(&b.y0));
-                    if g.len() <= 3 && ys.windows(2).all(|p| p[1].y0 - p[0].y1 < 0.4 * em0 && p[1].y0 > p[0].y1 - 0.5) {
+                    if g.len() <= 3 && ys.windows(2).all(|p| p[1].y0 - p[0].y1 < 0.4 * em1 && p[1].y0 > p[0].y1 - 0.5) {
                         if let Some(c) = class_of(if g.len() == 2 { '=' } else { '≡' }) {
                             groups.push((g, vec![(c, 0.02, true)]));
                         }
@@ -1491,6 +1815,11 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
                 }
                 if let Some(best) = c.first() {
                     let parts_best: f32 = g.iter().map(|&k| alone[k].first().map(|x| x.1).unwrap_or(1.0)).sum::<f32>() / g.len() as f32;
+                    #[cfg(test)]
+                    if std::env::var("MATHOCR_DEBUG").is_ok() {
+                        let alts: Vec<String> = c.iter().take(3).map(|a| format!("{} {:.2}", table[a.0].ch, a.1)).collect();
+                        println!("grupo {:?}: {} (partes {parts_best:.2})", g.iter().map(|&k| comps[keep[k]].bx).map(|b| (b.x0, b.y0)).collect::<Vec<_>>(), alts.join(" | "));
+                    }
                     if best.1 < 0.42 && best.1 < parts_best + 0.12 {
                         groups.push((g, c));
                     }
@@ -1499,17 +1828,6 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
         }
     }
     groups.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then(a.1[0].1.total_cmp(&b.1[0].1)));
-    // The letters' size from the pieces read clearly (the typical height misleads when tall
-    // signs are many).
-    let mut ems: Vec<f32> = (0..n)
-        .filter_map(|k| alone[k].first().filter(|b| b.1 < 0.3 && matches!(table[b.0].kind, K::Digit | K::Lower | K::Upper | K::Greek | K::GreekUp)).map(|b| (k, b.0)))
-        .filter_map(|(k, c)| {
-            let h = tm.height(c);
-            (h > 0.3).then(|| comps[keep[k]].bx.h() / h)
-        })
-        .collect();
-    ems.sort_by(f32::total_cmp);
-    let em1 = if ems.is_empty() { em0 } else { ems[(ems.len() * 7 / 10).min(ems.len() - 1)] };
     let mut taken = vec![false; n];
     let mut signs = vec![];
     for (g, c) in groups {
@@ -1535,6 +1853,61 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
         if best.1 > 0.9 && small(k) && comps[keep[k]].px.len() < 12 {
             continue;
         }
+        // Small type: a dot joined to its stem by grey (the paper between them blurred), read
+        // as the sign of two pieces it is (i, j, !).
+        let pb = comps[keep[k]].bx;
+        if small_type && best.1 > 0.15 && pb.h() < 1.2 * em1 {
+            if let Some(c) = fused_dot(&ink, &label, &comps[keep[k]].px, tm).filter(|c| c[0].1 < best.1 + 0.15) {
+                signs.push(Sign { bx: pb, class: c[0].0, dist: c[0].1, upright: c[0].2, alts: c, roof: None });
+                continue;
+            }
+        }
+        // A big operator with its limits touching it, peeled apart (the operator reads clearly
+        // better alone, each limit as a sign).
+        // Its thin joins worn away, or (small type, the paper between blurred) only its darker
+        // ink kept.
+        let cores: &[(usize, Option<f32>)] = if small_type { &[(2, None), (0, Some(0.6)), (1, Some(0.6)), (0, Some(0.75))] } else { &[(1, None), (0, Some(0.6))] };
+        let operator = (roofs[k].is_none() && !barish(k) && best.1 > 0.2 && comps[keep[k]].bx.h() > 1.3 * em1 && knob("PEEL", 1.0) > 0.5)
+            .then(|| {
+                cores.iter().find_map(|&(r, level)| {
+                    let mut parts = peel(&comps[keep[k]].px, ink.w, r, level.map(|l| (&ink, l)))?;
+                    // Crumbs worn off the operator go back to it.
+                    let mut i = 1;
+                    while i < parts.len() {
+                        let (mut lo, mut hi) = ((u32::MAX, u32::MAX), (0u32, 0u32));
+                        for &p in &parts[i] {
+                            let (x, y) = (p % ink.w as u32, p / ink.w as u32);
+                            (lo, hi) = ((lo.0.min(x), lo.1.min(y)), (hi.0.max(x), hi.1.max(y)));
+                        }
+                        if ((hi.0 - lo.0).max(hi.1 - lo.1) as f32) < 0.15 * em1 {
+                            let crumb = parts.remove(i);
+                            parts[0].extend(crumb);
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    let read: Vec<Sign> = parts
+                        .iter()
+                        .filter_map(|p| {
+                            let (g, inner, page) = cut_pixels(&ink, &label, p);
+                            let cands = tm.classify(&features(&g, inner), 1, &any);
+                            cands.first().copied().map(|(class, dist, upright)| Sign { bx: page, class, dist, alts: cands, upright, roof: None })
+                        })
+                        .collect();
+                    let op = read.first().filter(|s| (table[s.class].kind == K::Big || table[s.class].ch == 'f') && s.dist < best.1 - 0.05);
+                    #[cfg(test)]
+                    if std::env::var("MATHOCR_DEBUG").is_ok() {
+                        let rd: Vec<String> = read.iter().map(|s| format!("{} {:.2}", table[s.class].ch, s.dist)).collect();
+                        println!("operador pelado ({r}, {level:?}): {}", rd.join(" | "));
+                    }
+                    (read.len() == parts.len() && read.len() >= 2 && op.is_some() && read[1..].iter().all(|s| s.dist < 0.45)).then_some(read)
+                })
+            })
+            .flatten();
+        if let Some(read) = operator {
+            signs.extend(read);
+            continue;
+        }
         // Signs that touch, cut apart.
         if roofs[k].is_none() && !barish(k) && best.1 > 0.18 {
             if let Some(parts) = split(&ink, &label, &comps[keep[k]].px, tm, em1, best.1, 0) {
@@ -1543,6 +1916,46 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
             }
         }
         signs.push(Sign { bx: comps[keep[k]].bx, class: best.0, dist: best.1, upright: best.2, alts: c.clone(), roof: roofs[k] });
+    }
+    // A dot over a stem read on its own (the stem cut from the letter it touched: «in» of
+    // «sin»): an i, or a j when the stem was read as one with a hook.
+    if let (Some(ci), Some(cj)) = (class_of('i'), class_of('j')) {
+        let mut gone = vec![];
+        for d in 0..signs.len() {
+            let db = signs[d].bx;
+            if table[signs[d].class].ch != '.' || db.w().max(db.h()) > 0.3 * em1 {
+                continue;
+            }
+            let stem = (0..signs.len()).find(|&s| {
+                let sb = signs[s].bx;
+                s != d && !gone.contains(&s) && "l1Iı|′ι]J".contains(table[signs[s].class].ch) && sb.y0 >= db.y1 - 1.0 && sb.y0 - db.y1 < 0.3 * em1 && sb.x_overlap(&db) >= 0.5 * db.w() && sb.h() < 0.75 * em1
+            });
+            if let Some(s) = stem {
+                signs[s].class = if "]J".contains(table[signs[s].class].ch) { cj } else { ci };
+                signs[s].bx = signs[s].bx.union(&db);
+                gone.push(d);
+                continue;
+            }
+            // Over the first stem of an m: an i touching an n («sin» in small type).
+            let m = (0..signs.len()).find(|&s| {
+                let sb = signs[s].bx;
+                s != d && !gone.contains(&s) && table[signs[s].class].ch == 'm' && sb.y0 >= db.y1 - 1.0 && sb.y0 - db.y1 < 0.3 * em1 && db.cx() > sb.x0 && db.cx() < sb.x0 + 0.3 * sb.w()
+            });
+            if let (Some(s), Some(cn)) = (m, class_of('n')) {
+                let sb = signs[s].bx;
+                let cut = db.x1 + 0.3 * db.w();
+                let mut n = signs[s].clone();
+                (n.class, n.bx) = (cn, Bx { x0: cut, ..sb });
+                (signs[s].class, signs[s].bx) = (ci, Bx { x1: cut, ..sb }.union(&db));
+                signs.push(n);
+                gone.push(d);
+            }
+        }
+        let mut k = 0;
+        signs.retain(|_| {
+            k += 1;
+            !gone.contains(&(k - 1))
+        });
     }
     // The letters' size: from signs whose height in em is known.
     let mut ems: Vec<f32> = signs
@@ -1558,11 +1971,17 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
     // An upright letter alone (letters alone are italic; upright ones make words as «lim») that
     // looks almost as much like a digit is the digit: l and 1, O and 0, θ and 0.
     let letter = |s: &Sign| matches!(table[s.class].kind, K::Lower | K::Upper);
+    // Where a sign stands (its baseline: a g's tail hangs below it); the upright letters beside
+    // it on that line make a word with it.
+    let foot = |s: &Sign| s.bx.y1 - tm.metrics[s.class].1 * em;
     let digits: Vec<(usize, (usize, f32, bool))> = (0..signs.len())
         .filter(|&i| signs[i].upright && (letter(&signs[i]) || table[signs[i].class].kind == K::Greek))
-        .filter(|&i| !signs.iter().enumerate().any(|(j, o)| j != i && letter(o) && (o.bx.y1 - signs[i].bx.y1).abs() < 0.12 * em && (o.bx.x0 - signs[i].bx.x1).max(signs[i].bx.x0 - o.bx.x1) < 0.35 * em))
+        .filter(|&i| !signs.iter().enumerate().any(|(j, o)| j != i && letter(o) && o.upright && (foot(o) - foot(&signs[i])).abs() < 0.12 * em && (o.bx.x0 - signs[i].bx.x1).max(signs[i].bx.x0 - o.bx.x1) < 0.35 * em))
         .filter_map(|i| {
-            let margin = if letter(&signs[i]) { 0.12 } else { 0.06 };
+            // l, I, O, S, Z alone are hardly ever letters in a formula (an upright capital
+            // letter alone even less): digits drawn alike win more easily.
+            let twin = "lIOoSZ".contains(table[signs[i].class].ch);
+            let margin = if twin { knob("TWIN", 0.2) } else if letter(&signs[i]) { 0.12 } else { 0.06 };
             // An upright o alone is an old-style 0.
             let zero = (table[signs[i].class].ch == 'o').then(|| class_of('0')).flatten().map(|z| (i, (z, signs[i].dist, true)));
             signs[i].alts.iter().find(|a| table[a.0].kind == K::Digit && a.1 < signs[i].dist + margin).map(|a| (i, *a)).or(zero)
@@ -1570,6 +1989,47 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
         .collect();
     for (i, (class, dist, upright)) in digits {
         (signs[i].class, signs[i].dist, signs[i].upright) = (class, dist, upright);
+    }
+    // Greek among Greek: a formula with other Greek letters read clearly (α + β = γ) has an α
+    // rather than an a that looks almost the same (and ν, ω, ρ, κ… rather than v, w, p, k).
+    let greek = |s: &Sign| matches!(table[s.class].kind, K::Greek) && table[s.class].ch != 'π';
+    for i in 0..signs.len() {
+        // Only italic letters (upright ones make words: cos, sin), among two Greek letters at
+        // least (|x − a| < δ keeps its a).
+        if signs[i].upright || !matches!(table[signs[i].class].kind, K::Lower) || signs.iter().enumerate().filter(|(j, o)| *j != i && greek(o) && o.dist < 0.3).count() < 2 {
+            continue;
+        }
+        let near = signs[i].alts.iter().find(|a| table[a.0].kind == K::Greek && a.1 < signs[i].dist + knob("GREEK", 0.1)).copied();
+        if let Some((class, dist, upright)) = near {
+            (signs[i].class, signs[i].dist, signs[i].upright) = (class, dist, upright);
+        }
+    }
+    // Bars round something (|x|, |x − a|): two tall strokes alike on one line, read as l, I, 1,
+    // [ or ] but looking almost as much like |, with signs between them, are both bars.
+    if let Some(bar) = class_of('|') {
+        // One of the two at least looks almost as much like a bar (a speck of noise on the
+        // other may make it read as a bracket).
+        let like = |s: &Sign| table[s.class].ch == '|' || ("lI1[]⌊⌋⌈⌉".contains(table[s.class].ch) && s.alts.iter().any(|a| a.0 == bar && a.1 < s.dist + knob("BARALT", 0.15)));
+        let stroke = |s: &Sign| like(s) || "lI1[]⌊⌋⌈⌉".contains(table[s.class].ch);
+        let mut tall: Vec<usize> = (0..signs.len()).filter(|&i| stroke(&signs[i]) && signs[i].bx.h() > 2.5 * signs[i].bx.w() && signs[i].bx.h() > 0.6 * em).collect();
+        tall.sort_by(|a, b| signs[*a].bx.x0.total_cmp(&signs[*b].bx.x0));
+        let mut pairs: Vec<(usize, usize)> = vec![];
+        for (k, &a) in tall.iter().enumerate() {
+            let pa = signs[a].bx;
+            let Some(&b) = tall[k + 1..].iter().find(|&&b| (signs[b].bx.y0 - pa.y0).abs() < 0.12 * em && (signs[b].bx.y1 - pa.y1).abs() < 0.12 * em) else { continue };
+            let pb = signs[b].bx;
+            if (like(&signs[a]) || like(&signs[b])) && signs.iter().any(|o| o.bx.x0 >= pa.x1 - 1.0 && o.bx.x1 <= pb.x0 + 1.0 && o.bx.cy() > pa.y0 && o.bx.cy() < pa.y1) {
+                pairs.push((a, b));
+            }
+        }
+        for (a, b) in pairs {
+            for i in [a, b] {
+                if table[signs[i].class].ch != '|' {
+                    let d = signs[i].alts.iter().find(|x| x.0 == bar).map(|x| x.1).unwrap_or(signs[i].dist);
+                    (signs[i].class, signs[i].dist, signs[i].upright) = (bar, d, true);
+                }
+            }
+        }
     }
     Some(Page { signs, em })
 }
@@ -1733,82 +2193,68 @@ fn parse(cx: &Ctx, ids: Vec<usize>, em_hint: f32) -> Vec<Item> {
             items.push(Item { bx, ..it });
         }
     }
-    // Fraction bars: the widest first, with what is above and below them, centred.
+    // Fraction bars and roots, the widest first (the outer one holds the inner ones: a root over
+    // a fraction, a fraction with a root above or below its bar). A bar takes what is above and
+    // below it, centred; a root what is under its roof, and the index on its left arm.
     {
-        let mut bars: Vec<usize> = free.iter().copied().filter(|&s| cx.kind(s) == K::Minus).collect();
-        bars.sort_by(|a, b| sg(*b).bx.w().total_cmp(&sg(*a).bx.w()));
-        for b in bars {
-            if !free.contains(&b) {
+        // A √ glyph with its roof as a separate bar along its top right.
+        let roof_bar = |r: usize, free: &Vec<usize>| -> Option<usize> {
+            let rb = sg(r).bx;
+            free.iter().copied().filter(|&s| cx.kind(s) == K::Minus && (sg(s).bx.x0 - rb.x1).abs() < 0.3 * em && (sg(s).bx.cy() - rb.y0).abs() < 0.2 * em + sg(s).bx.h()).max_by(|a, b| sg(*a).bx.w().total_cmp(&sg(*b).bx.w()))
+        };
+        // A bar a little ahead of a root as wide (a root in a numerator spans it all).
+        let width = |s: usize| -> f32 {
+            if cx.kind(s) == K::Minus {
+                sg(s).bx.w() + 0.3 * em
+            } else if sg(s).roof.is_none() {
+                roof_bar(s, &free).map(|b| sg(s).bx.union(&sg(b).bx).w()).unwrap_or(sg(s).bx.w())
+            } else {
+                sg(s).bx.w()
+            }
+        };
+        let mut order: Vec<(usize, f32)> = free.iter().copied().filter(|&s| matches!(cx.kind(s), K::Minus | K::Root)).map(|s| (s, width(s))).collect();
+        order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (s, _) in order {
+            if !free.contains(&s) {
                 continue;
             }
-            let bb = sg(b).bx;
-            let tol = 0.12 * em + 1.0;
-            let within = |s: usize| sg(s).bx.x0 >= bb.x0 - tol && sg(s).bx.x1 <= bb.x1 + tol;
-            let pick = |above: bool, free: &Vec<usize>| -> Vec<usize> {
-                let mut c: Vec<usize> = free.iter().copied().filter(|&s| s != b && within(s) && if above { sg(s).bx.y1 <= bb.cy() } else { sg(s).bx.y0 >= bb.cy() }).collect();
-                // Only what is stacked close to the bar.
-                c.sort_by(|p, q| if above { sg(*q).bx.y1.total_cmp(&sg(*p).bx.y1) } else { sg(*p).bx.y0.total_cmp(&sg(*q).bx.y0) });
-                let mut out = vec![];
-                let mut edge = if above { bb.y0 } else { bb.y1 };
-                for s in c {
-                    let gap = if above { edge - sg(s).bx.y1 } else { sg(s).bx.y0 - edge };
-                    if gap > 0.9 * em {
-                        break;
+            if cx.kind(s) == K::Root {
+                let r = s;
+                let mut rb = sg(r).bx;
+                let mut start = sg(r).roof;
+                if start.is_none() {
+                    if let Some(bar) = roof_bar(r, &free) {
+                        start = Some(rb.x1 - 0.15 * rb.w());
+                        rb = rb.union(&sg(bar).bx);
+                        free.retain(|s| *s != bar);
                     }
-                    edge = if above { edge.min(sg(s).bx.y0) } else { edge.max(sg(s).bx.y1) };
-                    out.push(s);
                 }
-                out
-            };
-            let (up, down) = (pick(true, &free), pick(false, &free));
-            if up.is_empty() || down.is_empty() {
+                let Some(xv) = start else {
+                    free.retain(|s| *s != r);
+                    items.push(Item::new(Atom::Root(vec![], vec![], true), rb));
+                    continue;
+                };
+                let body: Vec<usize> = free.iter().copied().filter(|&s| s != r && sg(s).bx.cx() > xv - 0.05 * em && sg(s).bx.cx() < rb.x1 && sg(s).bx.x1 <= rb.x1 + 0.2 * em && sg(s).bx.cy() > rb.y0 && sg(s).bx.y0 >= rb.y0 - 0.1 * em && sg(s).bx.y1 <= rb.y1 + 0.25 * em).collect();
+                // The index reaches into the sign's left arm (what ends before the sign is not
+                // its index).
+                let index: Vec<usize> = free.iter().copied().filter(|&s| s != r && !body.contains(&s) && sg(s).bx.cx() < xv && sg(s).bx.x1 <= xv + 0.1 * em && sg(s).bx.x1 >= rb.x0 + 0.2 * (xv - rb.x0) && sg(s).bx.x0 >= rb.x0 - 1.5 * em && sg(s).bx.y1 <= rb.y0 + 0.62 * rb.h() && sg(s).bx.y1 >= rb.y0 - 0.6 * em && sg(s).bx.h() < 0.62 * rb.h()).collect();
+                free.retain(|s| *s != r && !body.contains(s) && !index.contains(s));
+                let mut bx = rb;
+                for &s in index.iter().chain(body.iter()) {
+                    bx = bx.union(&sg(s).bx);
+                }
+                let body_items = parse(cx, body, em);
+                let index_items = parse(cx, index, em * 0.5);
+                items.push(Item::new(Atom::Root(index_items, body_items, false), bx));
                 continue;
             }
-            let (ub, db) = (cx.bx_of(&up), cx.bx_of(&down));
-            if (ub.cx() - bb.cx()).abs() > 0.3 * bb.w() + 0.15 * em || (db.cx() - bb.cx()).abs() > 0.3 * bb.w() + 0.15 * em {
-                continue;
-            }
+            let b = s;
+            let Some((up, down)) = fraction_of(cx, b, &free, em) else { continue };
             free.retain(|s| *s != b && !up.contains(s) && !down.contains(s));
-            let bx = bb.union(&ub).union(&db);
+            let bx = sg(b).bx.union(&cx.bx_of(&up)).union(&cx.bx_of(&down));
             let num = parse(cx, up, em);
             let den = parse(cx, down, em);
             items.push(Item::new(Atom::Frac(num, den), bx));
-        }
-    }
-    // Roots: what is under the roof, and the index on the left arm.
-    {
-        let mut roots: Vec<usize> = free.iter().copied().filter(|&s| cx.kind(s) == K::Root).collect();
-        roots.sort_by(|a, b| (sg(*b).bx.w() * sg(*b).bx.h()).total_cmp(&(sg(*a).bx.w() * sg(*a).bx.h())));
-        for r in roots {
-            if !free.contains(&r) {
-                continue;
-            }
-            let mut rb = sg(r).bx;
-            let mut start = sg(r).roof;
-            if start.is_none() {
-                // A √ glyph with its roof as a separate bar along its top right.
-                let bar = free.iter().copied().filter(|&s| cx.kind(s) == K::Minus && (sg(s).bx.x0 - rb.x1).abs() < 0.3 * em && (sg(s).bx.cy() - rb.y0).abs() < 0.2 * em + sg(s).bx.h()).max_by(|a, b| sg(*a).bx.w().total_cmp(&sg(*b).bx.w()));
-                if let Some(bar) = bar {
-                    start = Some(rb.x1 - 0.15 * rb.w());
-                    rb = rb.union(&sg(bar).bx);
-                    free.retain(|s| *s != bar);
-                }
-            }
-            let Some(xv) = start else {
-                free.retain(|s| *s != r);
-                items.push(Item::new(Atom::Root(vec![], vec![], true), rb));
-                continue;
-            };
-            let body: Vec<usize> = free.iter().copied().filter(|&s| s != r && sg(s).bx.cx() > xv - 0.05 * em && sg(s).bx.cx() < rb.x1 && sg(s).bx.x1 <= rb.x1 + 0.2 * em && sg(s).bx.cy() > rb.y0 && sg(s).bx.y0 >= rb.y0 - 0.1 * em && sg(s).bx.y1 <= rb.y1 + 0.25 * em).collect();
-            let index: Vec<usize> = free.iter().copied().filter(|&s| s != r && !body.contains(&s) && sg(s).bx.cx() < xv && sg(s).bx.x1 <= xv + 0.1 * em && sg(s).bx.x0 >= rb.x0 - 1.5 * em && sg(s).bx.y1 <= rb.y0 + 0.62 * rb.h() && sg(s).bx.y1 >= rb.y0 - 0.6 * em && sg(s).bx.h() < 0.62 * rb.h()).collect();
-            free.retain(|s| *s != r && !body.contains(s) && !index.contains(s));
-            let mut bx = rb;
-            for &s in index.iter().chain(body.iter()) {
-                bx = bx.union(&sg(s).bx);
-            }
-            let body_items = parse(cx, body, em);
-            let index_items = parse(cx, index, em * 0.5);
-            items.push(Item::new(Atom::Root(index_items, body_items, false), bx));
         }
     }
     // Big operators and their limits (above and below; integrals' at their right).
@@ -1823,20 +2269,23 @@ fn parse(cx: &Ctx, ids: Vec<usize>, em_hint: f32) -> Vec<Item> {
             })
             .collect();
         bigs.sort_by(|a, b| sg(*b).bx.h().total_cmp(&sg(*a).bx.h()));
+        let all_bigs = bigs.clone();
         for o in bigs {
             if !free.contains(&o) {
                 continue;
             }
             let ob = sg(o).bx;
             let integral = matches!(cx.ch(o), '∫' | '∬' | '∭' | '∮' | 'f');
+            // Limits side by side (∑∑): each goes with the operator nearest to it.
+            let mine = |s: usize| all_bigs.iter().all(|&p| p == o || (sg(p).bx.cx() - sg(s).bx.cx()).abs() >= (ob.cx() - sg(s).bx.cx()).abs());
             let grow = |seed: Vec<usize>, free: &Vec<usize>, ok: &dyn Fn(usize) -> bool| -> Vec<usize> {
-                let mut set = seed;
+                let mut set: Vec<usize> = seed.into_iter().filter(|&s| mine(s)).collect();
                 loop {
                     if set.is_empty() {
                         break;
                     }
                     let b = cx.bx_of(&set);
-                    let more: Vec<usize> = free.iter().copied().filter(|&s| s != o && !set.contains(&s) && ok(s) && sg(s).bx.y_overlap(&b) > 0.4 * sg(s).bx.h().min(b.h()) && (sg(s).bx.x0 - b.x1).max(b.x0 - sg(s).bx.x1) < 0.45 * em).collect();
+                    let more: Vec<usize> = free.iter().copied().filter(|&s| s != o && !set.contains(&s) && ok(s) && mine(s) && sg(s).bx.y_overlap(&b) > 0.4 * sg(s).bx.h().min(b.h()) && (sg(s).bx.x0 - b.x1).max(b.x0 - sg(s).bx.x1) < 0.45 * em).collect();
                     if more.is_empty() {
                         break;
                     }
@@ -1883,6 +2332,40 @@ fn parse(cx: &Ctx, ids: Vec<usize>, em_hint: f32) -> Vec<Item> {
     walk(cx, items, em)
 }
 
+/// What a bar has above and below it, stacked close to it and centred on it: a fraction's
+/// numerator and denominator, when it has both.
+fn fraction_of(cx: &Ctx, b: usize, free: &[usize], em: f32) -> Option<(Vec<usize>, Vec<usize>)> {
+    let sg = |s: usize| &cx.signs[s];
+    let bb = sg(b).bx;
+    let tol = 0.12 * em + 1.0;
+    let within = |s: usize| sg(s).bx.x0 >= bb.x0 - tol && sg(s).bx.x1 <= bb.x1 + tol;
+    let pick = |above: bool| -> Vec<usize> {
+        let mut c: Vec<usize> = free.iter().copied().filter(|&s| s != b && within(s) && if above { sg(s).bx.y1 <= bb.cy() } else { sg(s).bx.y0 >= bb.cy() }).collect();
+        // Only what is stacked close to the bar.
+        c.sort_by(|p, q| if above { sg(*q).bx.y1.total_cmp(&sg(*p).bx.y1) } else { sg(*p).bx.y0.total_cmp(&sg(*q).bx.y0) });
+        let mut out = vec![];
+        let mut edge = if above { bb.y0 } else { bb.y1 };
+        for s in c {
+            let gap = if above { edge - sg(s).bx.y1 } else { sg(s).bx.y0 - edge };
+            if gap > 0.9 * em {
+                break;
+            }
+            edge = if above { edge.min(sg(s).bx.y0) } else { edge.max(sg(s).bx.y1) };
+            out.push(s);
+        }
+        out
+    };
+    let (up, down) = (pick(true), pick(false));
+    if up.is_empty() || down.is_empty() {
+        return None;
+    }
+    let (ub, db) = (cx.bx_of(&up), cx.bx_of(&down));
+    if (ub.cx() - bb.cx()).abs() > 0.3 * bb.w() + 0.15 * em || (db.cx() - bb.cx()).abs() > 0.3 * bb.w() + 0.15 * em {
+        return None;
+    }
+    Some((up, down))
+}
+
 /// A fence's content: a matrix when it is rows and columns, else a row.
 fn fence_or_matrix(cx: &Ctx, l: Option<usize>, r: Option<usize>, inside: Vec<usize>, em: f32) -> Item {
     let plain = |inside: Vec<usize>| Item::new(Atom::Fence(l, r, parse(cx, inside, em)), Bx::default());
@@ -1891,11 +2374,30 @@ fn fence_or_matrix(cx: &Ctx, l: Option<usize>, r: Option<usize>, inside: Vec<usi
     }
     // Rows: bands of ink across, apart; a band made of bars only (fraction bars) joins the
     // bands around it.
+    // A fraction inside (its bar close between what is above and below it) is one piece: its
+    // numerator and denominator are not rows.
+    let mut unit: std::collections::HashMap<usize, Bx> = inside.iter().map(|&s| (s, cx.signs[s].bx)).collect();
+    let mut bars: Vec<usize> = inside.iter().copied().filter(|&s| cx.kind(s) == K::Minus).collect();
+    bars.sort_by(|a, b| cx.signs[*b].bx.w().total_cmp(&cx.signs[*a].bx.w()));
+    for b in bars {
+        let Some((up, down)) = fraction_of(cx, b, &inside, em) else { continue };
+        let bb = cx.signs[b].bx;
+        if bb.y0 - cx.bx_of(&up).y1 > 0.6 * em || cx.bx_of(&down).y0 - bb.y1 > 0.6 * em {
+            continue;
+        }
+        let all: Vec<usize> = up.iter().chain(down.iter()).copied().chain([b]).collect();
+        let u = cx.bx_of(&all);
+        for s in all {
+            if let Some(e) = unit.get_mut(&s) {
+                *e = e.union(&u);
+            }
+        }
+    }
     let mut order = inside.clone();
-    order.sort_by(|a, b| cx.signs[*a].bx.y0.total_cmp(&cx.signs[*b].bx.y0));
+    order.sort_by(|a, b| unit[a].y0.total_cmp(&unit[b].y0));
     let mut bands: Vec<(f32, f32, Vec<usize>)> = vec![];
     for s in order {
-        let b = cx.signs[s].bx;
+        let b = unit[&s];
         match bands.last_mut() {
             Some(last) if b.y0 < last.1 - 0.05 * em => {
                 last.1 = last.1.max(b.y1);
@@ -1975,12 +2477,26 @@ fn fence_or_matrix(cx: &Ctx, l: Option<usize>, r: Option<usize>, inside: Vec<usi
 fn words(cx: &Ctx, items: &mut Vec<Item>, em: f32) {
     const NAMES: [&str; 28] = ["arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp", "lim", "max", "min", "sup", "inf", "det", "gcd", "deg", "dim", "ker", "arg", "lg", "Pr"];
     items.sort_by(|a, b| a.bx.x0.total_cmp(&b.bx.x0));
-    let letter = |it: &Item| -> Option<char> {
-        match it.atom {
-            Atom::Sign(s) if matches!(cx.kind(s), K::Lower | K::Upper) => Some(cx.ch(s)),
-            _ => None,
+    // The letters a sign may be: its own; also (`exact` false) letters it looks almost as much
+    // like, upright ones (a small l read as 1, I or ], the i of «sin» as ı).
+    let could = |it: &Item, exact: bool| -> Vec<char> {
+        let Atom::Sign(s) = it.atom else { return vec![] };
+        let mut v = vec![];
+        if matches!(cx.kind(s), K::Lower | K::Upper) {
+            v.push(cx.ch(s));
         }
+        if !exact && cx.signs[s].upright {
+            let sg = &cx.signs[s];
+            for a in &sg.alts {
+                let k = &classes()[a.0];
+                if a.2 && a.1 < sg.dist + knob("WORDALT", 0.15) && matches!(k.kind, K::Lower | K::Upper) && !v.contains(&k.ch) {
+                    v.push(k.ch);
+                }
+            }
+        }
+        v
     };
+    let letter = |it: &Item| -> Option<char> { could(it, true).first().copied() };
     let mut i = 0;
     while i < items.len() {
         // A run of letters side by side on one line (what is wholly above or below the line
@@ -1989,7 +2505,7 @@ fn words(cx: &Ctx, items: &mut Vec<Item>, em: f32) {
         let mut j = i;
         while j < items.len() {
             let Some(&p) = run.last() else {
-                if letter(&items[j]).is_none() {
+                if could(&items[j], false).is_empty() {
                     break;
                 }
                 run.push(j);
@@ -2005,10 +2521,12 @@ fn words(cx: &Ctx, items: &mut Vec<Item>, em: f32) {
             let twin = |it: &Item| letter(it).is_some_and(|c| "COSVWXZ".contains(c));
             let (lo, hi) = if twin(a) || twin(b) { (0.55, 1.8) } else { (0.7, 1.43) };
             let same = match (a.line, b.line) {
+                // A sign that may be a letter has the line of what it was read as: by its foot.
+                _ if letter(a).is_none() || letter(b).is_none() => (a.bx.y1 - b.bx.y1).abs() < 0.15 * a_em && (b.bx.h() / a.bx.h()) > 0.5 && (b.bx.h() / a.bx.h()) < 2.0,
                 (Some(la), Some(lb)) => (la.0 - lb.0).abs() < 0.18 * la.1.max(lb.1) && (lb.1 / la.1) > lo && (lb.1 / la.1) < hi,
                 _ => false,
             };
-            if letter(b).is_some() && same {
+            if !could(b, false).is_empty() && same {
                 run.push(j);
             } else if !a.line.is_some_and(|la| b.bx.y0 >= la.0 - 0.1 * la.1 || b.bx.y1 <= la.0 - 0.8 * la.1) {
                 break;
@@ -2019,13 +2537,21 @@ fn words(cx: &Ctx, items: &mut Vec<Item>, em: f32) {
             i += 1;
             continue;
         }
-        let text: String = run.iter().filter_map(|&k| letter(&items[k])).collect();
-        // Upright c, o, s, x… look the same as capitals: names are matched either way.
-        let lower = text.to_ascii_lowercase();
+        // Upright c, o, s, x… look the same as capitals: names are matched either way. A name
+        // read with one letter by its look-alike counts when all its letters are upright.
+        let fits = |k: usize, ch: char, exact: bool| could(&items[k], exact).iter().any(|&c| c == ch || c.to_ascii_lowercase() == ch);
+        let upright = |k: usize| matches!(items[k].atom, Atom::Sign(s) if cx.signs[s].upright);
         let mut found = None;
-        'look: for start in 0..text.len() {
-            for name in NAMES {
-                if text[start..].starts_with(name) || lower[start..].starts_with(name) {
+        'look: for exact in [true, false] {
+            for start in 0..run.len() {
+                for name in NAMES {
+                    let chars: Vec<char> = name.chars().collect();
+                    if start + chars.len() > run.len() || !chars.iter().enumerate().all(|(k, &ch)| fits(run[start + k], ch, exact)) {
+                        continue;
+                    }
+                    if !exact && (chars.iter().enumerate().filter(|(k, &ch)| !fits(run[start + k], ch, true)).count() > 1 || !(0..chars.len()).all(|k| upright(run[start + k]))) {
+                        continue;
+                    }
                     found = Some((start, name));
                     break 'look;
                 }
@@ -2136,6 +2662,21 @@ fn accents(cx: &Ctx, items: &mut Vec<Item>, em: f32) {
     }
 }
 
+/// The type size of an item's letters, when it has some (a sign's own; a fraction's, a root's,
+/// a fence's: the largest inside).
+fn item_em(it: &Item) -> Option<f32> {
+    if it.char_like() {
+        return it.line.map(|l| l.1);
+    }
+    let inner: Vec<&Item> = match &it.atom {
+        Atom::Frac(n, d) => n.iter().chain(d.iter()).collect(),
+        Atom::Root(_, b, _) | Atom::Fence(_, _, b) | Atom::Accent(_, b) => b.iter().collect(),
+        Atom::Matrix(_, rows) => rows.iter().flatten().flatten().collect(),
+        _ => vec![],
+    };
+    inner.into_iter().filter_map(item_em).reduce(f32::max)
+}
+
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 enum Rel {
     Right,
@@ -2147,7 +2688,11 @@ enum Rel {
 fn relation(cx: &Ctx, c: &Item, n: &Item, line: (f32, f32)) -> Rel {
     let (base, em) = line;
     let axis = base - cx.tm.axis * em;
-    let n_small = n.line.map_or(n.bx.h() < 0.62 * em, |l| l.1 < 0.86 * em);
+    // Smaller type: by its letters (a fraction in an exponent is tall, its letters small).
+    let n_small = match n.line {
+        Some(l) => l.1 < 0.86 * em,
+        None => item_em(n).map_or(n.bx.h() < 0.62 * em, |e| e < 0.86 * em),
+    };
     let accent = matches!(c.atom, Atom::Accent(..));
     if !c.char_like() || accent {
         // A fraction, a fence, a root, a big operator: scripts by its box.
@@ -2182,7 +2727,9 @@ fn relation(cx: &Ctx, c: &Item, n: &Item, line: (f32, f32)) -> Rel {
         }
     }
     let d = (n.bx.cy() - axis) / em;
-    if d < -0.33 && n_small {
+    // A fraction or a root in an exponent: small letters, all of it above the line.
+    let raised = !matches!(n.atom, Atom::Sign(_)) && d < -0.25 && n.bx.y1 < base - 0.05 * em;
+    if (d < -0.33 || raised) && n_small {
         Rel::Sup
     } else if d > 0.3 && n_small {
         Rel::Sub
@@ -2253,7 +2800,12 @@ fn walk(cx: &Ctx, mut items: Vec<Item>, em_hint: f32) -> Vec<Item> {
                 }
             }
         }
-        match relation(cx, c, &n, line) {
+        let rel = relation(cx, c, &n, line);
+        #[cfg(test)]
+        if std::env::var("MATHOCR_DEBUG").is_ok() {
+            println!("  {:?} → {:?} (línea {:.0} em {:.1}; su línea {:?})", n.atom, rel, line.0, line.1, n.line);
+        }
+        match rel {
             Rel::Sup => {
                 c.sup.push(n);
                 open = Some(true);
@@ -2336,7 +2888,7 @@ fn tex_row(cx: &Ctx, items: &[Item]) -> String {
         let next = items.get(i + 1);
         // The thin space before the d of a differential (dx), when the picture shows it.
         if let (Some(p), Some(n), Atom::Sign(s), Some((_, em))) = (prev, next, &it.atom, it.line) {
-            let right = p.sub.iter().chain(p.sup.iter()).map(|q| q.bx.x1).fold(p.bx.x1, f32::max);
+            let right = right_edge(p);
             if cx.ch(*s) == 'd' && matches!(n.atom, Atom::Sign(t) if matches!(cx.kind(t), K::Lower | K::Greek)) && it.bx.x0 - right > 0.15 * em {
                 push_tex(&mut out, "\\,");
                 out.push(' ');
@@ -2353,6 +2905,11 @@ fn tex_row(cx: &Ctx, items: &[Item]) -> String {
         clean.push(c);
     }
     clean.replace("( ", "(").replace(" )", ")")
+}
+
+/// Where an item ends on the right, its scripts (and theirs) included.
+fn right_edge(it: &Item) -> f32 {
+    it.sub.iter().chain(it.sup.iter()).map(right_edge).fold(it.bx.x1, f32::max)
 }
 
 fn digit_item(cx: &Ctx, it: Option<&Item>) -> bool {
@@ -2377,7 +2934,7 @@ fn tex_item(cx: &Ctx, it: &Item, prev: Option<&Item>, next: Option<&Item>) -> St
                 (K::Punct, ',' | ';') => format!("{} ", class.tex),
                 (K::Minus, _) | (K::Bin, _) if unary => class.tex.clone(),
                 (K::Minus, _) | (K::Bin, _) | (K::Rel, _) => format!(" {} ", class.tex),
-                (K::Prime, _) => "'".to_string(),
+                (K::Prime, _) => class.tex.clone(),
                 _ => class.tex.clone(),
             }
         }
@@ -2433,7 +2990,7 @@ fn tex_item(cx: &Ctx, it: &Item, prev: Option<&Item>, next: Option<&Item>) -> St
         if cx.kind(*p) != K::Prime {
             break;
         }
-        s.push('\'');
+        s.push_str(&table[cx.signs[*p].class].tex);
         sup = &sup[1..];
     }
     if !it.sub.is_empty() {
@@ -2453,17 +3010,7 @@ fn tex_item(cx: &Ctx, it: &Item, prev: Option<&Item>, next: Option<&Item>) -> St
 
 /// Reads a picture as a formula.
 fn read_formula(pm: &tiny_skia::Pixmap, tm: &Templates) -> Reading {
-    let (_, lum) = colours(pm);
-    let mut ink = ink_of(&lum);
-    // Small type is read larger (its pieces come apart better).
-    let mut zoom = 1.0f32;
-    if let Some(t) = typical_height(&ink) {
-        if t < 16.0 && ink.w * ink.h < 2_000_000 {
-            let k = if t < 9.0 { 3 } else { 2 };
-            ink = upscale(&ink, k);
-            zoom = k as f32;
-        }
-    }
+    let (ink, zoom) = prepared_ink(pm);
     let nothing = || Reading::Nothing("No se encontró ninguna fórmula legible en la imagen.".into());
     let Some(page) = signs_of(&ink, tm, zoom > 1.0) else { return nothing() };
     if page.signs.is_empty() {
@@ -2481,6 +3028,25 @@ fn read_formula(pm: &tiny_skia::Pixmap, tm: &Templates) -> Reading {
         return nothing();
     }
     Reading::Formula { latex, em: (page.em / zoom) as f64, signs: page.signs.len(), unsure }
+}
+
+/// A formula's ink, small type read larger (its pieces come apart better, its faint strokes
+/// kept): the ink and how many times larger it is.
+pub(crate) fn prepared_ink(pm: &tiny_skia::Pixmap) -> (Gray, f32) {
+    let (_, lum) = colours(pm);
+    let mut ink = ink_of(&lum);
+    let mut zoom = 1.0f32;
+    if let Some(t) = typical_height(&ink) {
+        if t < knob("SMALL", 16.0) && ink.w * ink.h < 2_000_000 {
+            let k = if t < knob("K3", 9.0) { 3 } else { 2 };
+            if knob("LIFT", 0.0) > 0.0 {
+                ink = lift_faint(&ink, knob("LIFT", 0.0), knob("FLOOR", 0.15));
+            }
+            ink = if knob("CUBIC", 1.0) > 0.5 { upscale_cubic(&ink, k) } else { upscale(&ink, k) };
+            zoom = k as f32;
+        }
+    }
+    (ink, zoom)
 }
 
 /// The usual height of the ink's pieces (pixels), when it has some.
@@ -2508,6 +3074,40 @@ pub(crate) fn upscale(g: &Gray, k: usize) -> Gray {
             let (x0, fx) = (sx.floor() as usize, sx - sx.floor());
             let x1 = (x0 + 1).min(g.w - 1);
             out.v[y * w + x] = g.at(x0, y0) * (1.0 - fx) * (1.0 - fy) + g.at(x1, y0) * fx * (1.0 - fy) + g.at(x0, y1) * (1.0 - fx) * fy + g.at(x1, y1) * fx * fy;
+        }
+    }
+    out
+}
+
+/// The picture `k` times larger, by a smooth curve through four pixels each way (Catmull-Rom):
+/// edges stay sharper than with straight lines, and the paper between close strokes stays
+/// lighter.
+pub(crate) fn upscale_cubic(g: &Gray, k: usize) -> Gray {
+    // For each new column (or row): its four old ones and their weights.
+    let taps = |n_old: usize| -> Vec<([usize; 4], [f32; 4])> {
+        (0..n_old * k)
+            .map(|x| {
+                let s = (x as f32 + 0.5) / k as f32 - 0.5;
+                let i = s.floor();
+                let t = s - i;
+                let w = [(-t * t * t + 2.0 * t * t - t) / 2.0, (3.0 * t * t * t - 5.0 * t * t + 2.0) / 2.0, (-3.0 * t * t * t + 4.0 * t * t + t) / 2.0, (t * t * t - t * t) / 2.0];
+                let at = |d: isize| (i as isize + d).clamp(0, n_old as isize - 1) as usize;
+                ([at(-1), at(0), at(1), at(2)], w)
+            })
+            .collect()
+    };
+    let (tx, ty) = (taps(g.w), taps(g.h));
+    let w = g.w * k;
+    let mut rows = Gray::new(w, g.h);
+    for y in 0..g.h {
+        for (x, (i, wt)) in tx.iter().enumerate() {
+            rows.v[y * w + x] = (0..4).map(|j| wt[j] * g.v[y * g.w + i[j]]).sum();
+        }
+    }
+    let mut out = Gray::new(w, g.h * k);
+    for (y, (i, wt)) in ty.iter().enumerate() {
+        for x in 0..w {
+            out.v[y * w + x] = (0..4).map(|j| wt[j] * rows.v[i[j] * w + x]).sum::<f32>().clamp(0.0, 1.0);
         }
     }
     out
@@ -2590,6 +3190,18 @@ pub(crate) mod samples {
         paint.set_color_rgba8(0, 0, 0, 255);
         pm.fill_path(&path, &paint, FillRule::Winding, Transform::from_row(px, 0.0, 0.0, px, m, m), None);
         Some(pm)
+    }
+
+    /// A picture turned by `deg` degrees (a page photographed a little askew), on white.
+    pub(crate) fn tilted(pm: &Pixmap, deg: f32) -> Option<Pixmap> {
+        let (w, h) = (pm.width() as f32, pm.height() as f32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let (nw, nh) = ((w * c.abs() + h * s.abs()).ceil() + 4.0, (w * s.abs() + h * c.abs()).ceil() + 4.0);
+        let mut out = Pixmap::new(nw as u32, nh as u32)?;
+        out.fill(Color::WHITE);
+        let tr = Transform::from_translate(-w / 2.0, -h / 2.0).post_rotate(deg).post_translate(nw / 2.0, nh / 2.0);
+        out.draw_pixmap(0, 0, pm.as_ref(), &tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() }, tr, None);
+        Some(out)
     }
 
     /// A graph as the Gráfica tab draws it (plot.rs), `px` pixels per point, its numbers in the
@@ -2742,13 +3354,59 @@ pub(crate) mod tests {
         "\\log_2 8 = 3",
     ];
 
-    /// Reads each test formula at a size (and with noise, in a family); prints what went
-    /// wrong; returns how many were read exactly.
-    pub(crate) fn formula_round(faces: &[FaceInfo], db: &FontDb, family: &str, render_family: Option<&str>, px: f32, noise: bool, verbose: bool) -> (usize, usize) {
+    /// Harder ones: longer, nested fractions and roots, sums and integrals with both limits,
+    /// matrices and cases, Greek, scripts with both indexes, primes, absolute values,
+    /// derivatives and limits.
+    pub(crate) const HARD: [&str; 30] = [
+        "\\frac{d}{dx} x^n = nx^{n - 1}",
+        "\\int_0^{\\infty} e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}",
+        "\\sum_{k=0}^{\\infty} \\frac{x^k}{k!} = e^x",
+        "\\lim_{n \\to \\infty} \\left(1 + \\frac{1}{n}\\right)^n = e",
+        "\\sqrt{1 + \\sqrt{x}}",
+        "\\frac{1}{1 + \\frac{1}{x}}",
+        "\\begin{bmatrix} 1 & 0 & 0 \\\\ 0 & 1 & 0 \\\\ 0 & 0 & 1 \\end{bmatrix}",
+        "|x - a| < \\delta",
+        "f'(x) = 2x",
+        "x_i^2 + y_j^2 = 1",
+        "\\sigma = \\sqrt{\\frac{1}{N} \\sum_{i=1}^{N} (x_i - \\mu)^2}",
+        "\\cos(\\alpha + \\beta) = \\cos\\alpha \\cos\\beta - \\sin\\alpha \\sin\\beta",
+        "\\frac{\\partial^2 u}{\\partial t^2} = c^2 \\frac{\\partial^2 u}{\\partial x^2}",
+        "a^2 - b^2 = (a + b)(a - b)",
+        "\\det(A - \\lambda I) = 0",
+        "\\int_a^b f(x) \\, dx = F(b) - F(a)",
+        "e^{i\\theta} = \\cos\\theta + i\\sin\\theta",
+        "\\Gamma(n) = (n - 1)!",
+        "\\lim_{x \\to 0} \\frac{1 - \\cos x}{x^2} = \\frac{1}{2}",
+        "y'' + \\omega^2 y = 0",
+        "\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix} = ad - bc",
+        "\\sqrt[n]{a^m} = a^{\\frac{m}{n}}",
+        "\\log_b x = \\frac{\\ln x}{\\ln b}",
+        "\\tan\\theta = \\frac{\\sin\\theta}{\\cos\\theta}",
+        "\\int_0^{2\\pi} \\sin^2 t \\, dt = \\pi",
+        "\\sum_{i=1}^{n} \\sum_{j=1}^{m} a_{ij}",
+        "\\lambda^2 - 3\\lambda + 2 = 0",
+        "\\frac{a}{b} \\cdot \\frac{c}{d} = \\frac{ac}{bd}",
+        "|x| = \\begin{cases} x & x \\geq 0 \\\\ -x & x < 0 \\end{cases}",
+        "\\vec{F} = m\\vec{a}",
+    ];
+
+    /// Reads each formula of a list at a size (and with noise, in a family); returns how many
+    /// were read exactly, how many were tried, what went wrong and the slowest reading (ms).
+    pub(crate) fn formula_round(faces: &[FaceInfo], db: &FontDb, family: &str, list: &[&str], render_family: Option<&str>, px: f32, noise: bool, tilt: f32) -> (usize, usize, Vec<String>, u128) {
         let mut ok = 0;
         let mut n = 0;
-        for (i, src) in FORMULAS.iter().enumerate() {
-            let Some(mut pm) = render_formula(db, src, render_family, px) else { continue };
+        let mut wrong = vec![];
+        let mut slowest = 0;
+        for (i, src) in list.iter().enumerate() {
+            let Some(mut pm) = render_formula(db, src, render_family, px) else {
+                wrong.push(format!("  ? {src}: no se pudo dibujar"));
+                continue;
+            };
+            if tilt != 0.0 {
+                // Turned one way and the other.
+                let Some(t) = tilted(&pm, if i % 2 == 0 { tilt } else { -tilt }) else { continue };
+                pm = t;
+            }
             if noise {
                 jpeg_like(&mut pm, i as u64 + 7);
             }
@@ -2759,13 +3417,36 @@ pub(crate) mod tests {
                 other => format!("{other:?}"),
             };
             let dt = t.elapsed().as_millis();
+            slowest = slowest.max(dt);
             if loose(&got) == loose(src) {
                 ok += 1;
-            } else if verbose {
-                println!("  ✗ [{px} px/pt{}] {src}  →  {got}   ({dt} ms)", if noise { ", ruido" } else { "" });
+            } else {
+                wrong.push(format!("  ✗ [{px} px/pt{}{}{}] {src}  →  {got}   ({dt} ms)", if noise { ", ruido" } else { "" }, if tilt != 0.0 { format!(", girada {tilt}°") } else { String::new() }, render_family.map(|f| format!(", {f}")).unwrap_or_default()));
             }
         }
-        (ok, n)
+        (ok, n, wrong, slowest)
+    }
+
+    /// The report's rounds: (name, list, family drawn in, pixels per point, noise). ROUNDS
+    /// (names apart by commas, or their starts) keeps some.
+    fn rounds(db: &FontDb) -> Vec<(String, &'static [&'static str], Option<&'static str>, f32, bool, f32)> {
+        let mut out = vec![];
+        let sets: [(&str, &'static [&'static str]); 2] = [("b", &FORMULAS), ("h", &HARD)];
+        for (set, list) in sets {
+            for (px, noise, tilt) in [(1.0f32, false, 0.0f32), (2.0, false, 0.0), (0.6, false, 0.0), (1.5, true, 0.0), (0.8, true, 0.0), (0.5, false, 0.0), (1.5, false, 3.0), (1.2, true, 1.5)] {
+                out.push((format!("{set}{px}{}{}", if noise { "n" } else { "" }, if tilt != 0.0 { format!("t{tilt}") } else { String::new() }), list, None, px, noise, tilt));
+            }
+            for other in ["Georgia", "Palatino", "Helvetica Neue", "Baskerville", "Charter", "Iowan Old Style", "Hoefler Text"] {
+                if db.has_family(other) {
+                    out.push((format!("{set}-{other}"), list, Some(other), 1.5, false, 0.0));
+                }
+            }
+        }
+        let keep = std::env::var("ROUNDS").unwrap_or_default();
+        if !keep.is_empty() {
+            out.retain(|r| keep.split(',').any(|k| r.0.starts_with(k.trim())));
+        }
+        out
     }
 
     #[test]
@@ -2776,20 +3457,48 @@ pub(crate) mod tests {
         let t = std::time::Instant::now();
         let tm = templates(&faces, &family);
         println!("familia: {family}; {} dibujos de signos en {} ms", tm.list.len(), t.elapsed().as_millis());
-        for (px, noise) in [(1.0f32, false), (2.0, false), (0.6, false), (1.5, true), (0.8, true)] {
-            let (ok, n) = formula_round(&faces, &db, &family, None, px, noise, true);
-            println!("{px} px/pt{}: {ok}/{n}", if noise { " ruido" } else { "" });
+        // How long a reading takes, one after another.
+        if std::env::var("NOTIME").is_err() {
+            let t = std::time::Instant::now();
+            let (_, n, _, slowest) = formula_round(&faces, &db, &family, &HARD, None, 1.5, false, 0.0);
+            println!("tiempo: {} ms por fórmula (la más lenta {slowest} ms)", t.elapsed().as_millis() / n.max(1) as u128);
         }
-        for other in ["Georgia", "Palatino", "Helvetica Neue", "Baskerville", "Charter"] {
-            if db.has_family(other) {
-                let (ok, n) = formula_round(&faces, &db, &family, Some(other), 1.5, false, true);
-                println!("{other} 1.5 px/pt: {ok}/{n}");
+        // The rounds side by side, each with its own fonts.
+        let all = rounds(&db);
+        let results: Vec<(usize, usize, Vec<String>, u128)> = std::thread::scope(|s| {
+            let work: Vec<_> = all
+                .iter()
+                .map(|(_, list, fam, px, noise, tilt)| {
+                    let (faces, family) = (&faces, &family);
+                    s.spawn(move || {
+                        let mut db = FontDb::new();
+                        db.set_faces(faces.to_vec());
+                        formula_round(faces, &db, family, list, *fam, *px, *noise, *tilt)
+                    })
+                })
+                .collect();
+            work.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let quiet = std::env::var("QUIET").is_ok();
+        for ((name, ..), (_, _, wrong, _)) in all.iter().zip(&results) {
+            if !quiet && !wrong.is_empty() {
+                println!("— {name}");
+                for w in wrong {
+                    println!("{w}");
+                }
             }
         }
+        let mut total = (0, 0);
+        for ((name, ..), (ok, n, _, slowest)) in all.iter().zip(&results) {
+            println!("{name:<20} {ok:>2}/{n}   ({slowest} ms)");
+            total = (total.0 + ok, total.1 + n);
+        }
+        println!("total {}/{}", total.0, total.1);
     }
 
     /// The signs found in formulas (FORMULA: sources apart by «;;», each «@px» and «!» for
-    /// noise at its end).
+    /// noise at its end, «#family» to draw it in another family). DUMP=x0,y0,x1,y1 prints the
+    /// ink of that part of the (enlarged) picture.
     #[test]
     #[ignore]
     fn formula_signs() {
@@ -2802,22 +3511,40 @@ pub(crate) mod tests {
                 Some((a, b)) => (a, Some(b.trim())),
                 None => (one, None),
             };
+            let (one, tilt) = match one.split_once('%') {
+                Some((a, b)) => (a, b.trim().parse().unwrap_or(0.0f32)),
+                None => (one, 0.0),
+            };
             let noise = one.ends_with('!');
             let one = one.trim_end_matches('!');
             let (src, px) = one.rsplit_once('@').map(|(s, p)| (s.trim(), p.parse().unwrap_or(1.0))).unwrap_or((one.trim(), 1.0f32));
             let Some(mut pm) = render_formula(&db, src, fam, px) else { continue };
+            if tilt != 0.0 {
+                let Some(t) = tilted(&pm, tilt) else { continue };
+                pm = t;
+            }
             if noise {
-                jpeg_like(&mut pm, 7);
+                jpeg_like(&mut pm, std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(7));
             }
             let _ = pm.save_png(format!("/tmp/mathocr-signs-{n}.png"));
-            let (_, lum) = colours(&pm);
-            let mut ink = ink_of(&lum);
-            let t = typical_height(&ink).unwrap_or(0.0);
-            if t < 16.0 {
-                ink = upscale(&ink, if t < 9.0 { 3 } else { 2 });
+            let (ink, zoom) = prepared_ink(&pm);
+            if let Ok(d) = std::env::var("DUMP") {
+                let v: Vec<usize> = d.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if v.len() == 4 {
+                    for y in v[1]..v[3].min(ink.h) {
+                        let row: String = (v[0]..v[2].min(ink.w)).map(|x| {
+                            let a = ink.at(x, y);
+                            // DIGITS: the ink in tenths.
+                            if std::env::var("DIGITS").is_ok() {
+                                if a < 0.08 { ' ' } else { char::from_digit(((a * 10.0) as u32).min(9), 10).unwrap_or('9') }
+                            } else if a >= INK { '#' } else if a >= 0.18 { '+' } else if a >= 0.08 { '.' } else { ' ' }
+                        }).collect();
+                        println!("{y:>4} {row}");
+                    }
+                }
             }
-            let page = signs_of(&ink, &tm, t < 16.0).unwrap();
-            println!("— {src} @{px}{}: altura típica {t}, em {}", if noise { " ruido" } else { "" }, page.em);
+            let page = signs_of(&ink, &tm, zoom > 1.0).unwrap();
+            println!("— {src} @{px}{}: ×{zoom}, em {}", if noise { " ruido" } else { "" }, page.em);
             for s in &page.signs {
                 let alts: Vec<String> = s.alts.iter().take(4).map(|a| format!("{}{} {:.2}", classes()[a.0].ch, if a.2 { "" } else { "ᵢ" }, a.1)).collect();
                 println!("{:>6.1} {:>6.1} {:>5.1}×{:<5.1} {}  {}", s.bx.x0, s.bx.y0, s.bx.w(), s.bx.h(), classes()[s.class].ch, alts.join(" | "));

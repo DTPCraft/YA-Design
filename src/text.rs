@@ -198,8 +198,8 @@ pub fn fonts_fingerprint() -> u64 {
 }
 
 /// Watches the font folders for the app's life, as design apps listen for font changes: when a
-/// font is added, removed or changed (a font manager such as FontCraft turning one on in
-/// ~/Library/Fonts/FontCraft), the new list is sent, so the font field lists it at once.
+/// font is added, removed or changed (a font manager such as YA! Font turning one on in
+/// ~/Library/Fonts/YA! Font), the new list is sent, so the font field lists it at once.
 pub fn watch_fonts(tx: std::sync::mpsc::Sender<Vec<FaceInfo>>) {
     std::thread::spawn(move || {
         let mut last = fonts_fingerprint();

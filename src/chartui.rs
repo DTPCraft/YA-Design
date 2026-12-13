@@ -1,7 +1,7 @@
 //! Chart's interface: the Chart tool (a click or a drag makes a chart; a click on a chart picks
 //! its series and value), the options cards (the chart and its kind, its look, titles and
 //! legend, each kind's own settings, the axes, numbers, data labels and the chosen series), the
-//! floating «Datos del gráfico» table (Keynote's chart data editor, with pasting from a
+//! floating «Datos del gráfico» table (the chart's data editor, with pasting from a
 //! spreadsheet), and «Convertir en objetos» for Draw, Form and Pixel.
 
 use crate::app::App;
@@ -461,7 +461,7 @@ impl App {
         let target = self.chart_target();
         let current: Option<Chart> = target.and_then(|id| self.chart_of(id).map(|(c, _, _)| c.clone()));
         let w = ui.available_width();
-        // The kind: sixteen tiles with their pictures (Numbers' chart types).
+        // The kind: sixteen tiles with their pictures.
         section(ui, &pal, "Gráfico", None, |ui| {
             let kind_now = current.as_ref().map(|c| c.kind).unwrap_or(self.shape_opts.chart);
             // Four to a row, as wide as the card's inside (three 4-point gaps between them).
@@ -1241,7 +1241,7 @@ impl App {
         let mut sel_row: Option<usize> = None;
         let mut sel_col: Option<usize> = None;
         let mut editing = self.chart.cell.clone();
-        let area = egui::Area::new(egui::Id::new("chart-data")).order(egui::Order::Foreground).default_pos(pos).movable(true).constrain(true).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("chart-data")).order(egui::Order::Foreground).default_pos(pos).movable(true).constrain(true).show(ctx, |ui| {
             egui::Frame::popup(&ctx.global_style()).corner_radius(12).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                 ui.set_max_width(640.0);
                 ui.horizontal(|ui| {
@@ -1459,7 +1459,7 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=chartkinds: one example of every kind of chart on a large page.
+    /// YADESIGN_TEST=chartkinds: one example of every kind of chart on a large page.
     pub(crate) fn test_chart_kinds(&mut self) {
         self.set_persona(crate::app::Persona::Chart);
         let mut tab = self.chart_sample_tab();
@@ -1500,7 +1500,7 @@ impl App {
         self.active = self.docs.len() - 1;
     }
 
-    /// PRESSCRAFT_TEST=chartdata: Chart's sample with its first chart chosen and its data table
+    /// YADESIGN_TEST=chartdata: Chart's sample with its first chart chosen and its data table
     /// open (=chartsel: a series picked with the Chart tool).
     pub(crate) fn test_chart_data(&mut self, table: bool) {
         self.set_persona(crate::app::Persona::Chart);
@@ -1517,7 +1517,7 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=chartpart: Chart's sample with the selection on its first chart's title
+    /// YADESIGN_TEST=chartpart: Chart's sample with the selection on its first chart's title
     /// (larger, red, chosen) and its legend moved down and bold, as clicks and a drag would.
     pub(crate) fn test_chart_part(&mut self) {
         self.test_chart_data(true);

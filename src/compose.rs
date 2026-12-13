@@ -1,4 +1,4 @@
-//! Setting a story into its frames, with the best of InDesign's and Affinity's typesetting:
+//! Setting a story into its frames, with professional typesetting:
 //! - characters: OpenType features (ligatures, small caps, figures, fractions, ordinals,
 //!   stylistic sets, swashes...), kerning from the font or none, manual kerning, tracking,
 //!   horizontal and vertical scale, a slant, superscript and subscript, and glyphs the font lacks
@@ -1088,7 +1088,7 @@ pub fn wrap_exclusions(doc: &Document, node: u64) -> Vec<Rect> {
     let Some(fx) = frame.xf() else { return vec![] };
     let inv = fx.inverse();
     let mut out = vec![];
-    // Only objects above the frame in the layer stack push its text away (as Affinity does).
+    // Only objects above the frame in the layer stack push its text away.
     let mut above = false;
     let mut visit = |n: &crate::model::Node| {
         if n.id == node {
@@ -1139,7 +1139,7 @@ fn free_spans(x0: f64, x1: f64, y0: f64, y1: f64, ex: &[Rect]) -> Vec<(f64, f64)
     spans
 }
 
-/// A column break and a frame break (InDesign's Insert Break Character): the text after it starts
+/// A column break and a frame break (break characters): the text after it starts
 /// in the next column, or the next frame.
 pub const COLUMN_BREAK: &str = "\u{E000}";
 pub const FRAME_BREAK: &str = "\u{E001}";
@@ -1605,7 +1605,7 @@ fn set_on_path(f: &mut FrameLayout, tp: &TextPath, align: Align) {
             g.x + adv / 2.0
         };
         let s = origin + along;
-        // Letters past the brackets are hidden (as Illustrator's overset path text).
+        // Letters past the brackets are hidden (overset path text).
         if s < from - 0.5 || s > to + 0.5 {
             continue;
         }
@@ -2119,7 +2119,7 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks) ->
             }
             let asc = if n == 0 { line_size * 0.8 } else { (start..end.max(start + 1).min(n)).map(|k| if k < drop_n { 0.0 } else { sp.ascent[k] }).fold(0.0, f64::max).max(line_size * 0.7) };
             let desc = if n == 0 { line_size * 0.2 } else { (start..end.max(start + 1).min(n)).map(|k| sp.descent[k]).fold(0.0, f64::max) };
-            // The first line of a column: where its baseline sits (InDesign's First Baseline).
+            // The first line of a column: where its baseline sits (first baseline offset).
             let first_of_col = first_in_col && cur.lines.len() == col_lines_start;
             let baseline = if first_of_col {
                 match frames[fi].1.opts.first_baseline {
@@ -2501,8 +2501,8 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks) ->
     (out, notes.placed)
 }
 
-/// A paragraph's shading behind its lines and its rules above and below (InDesign's Paragraph
-/// Shading and Rules): the lines from `from` that belong to paragraph `pi`.
+/// A paragraph's shading behind its lines and its rules above and below: the lines from `from`
+/// that belong to paragraph `pi`.
 fn decorate_para(cur: &mut FrameLayout, from: usize, pi: usize, pf: &ParaFmt, cols: &[(f64, f64, f64, f64)]) {
     if pf.shading.is_none() && pf.rule_above.is_none() && pf.rule_below.is_none() && pf.border.is_none() {
         return;

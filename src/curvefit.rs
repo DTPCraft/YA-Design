@@ -623,7 +623,7 @@ pub fn stray(a: &BezPath, b: &BezPath, ft: f64) -> f64 {
 }
 
 impl crate::app::App {
-    /// PRESSCRAFT_TEST=outlinefit: a circle, an ellipse, a rounded rectangle, an S curve with
+    /// YADESIGN_TEST=outlinefit: a circle, an ellipse, a rounded rectangle, an S curve with
     /// round ends, a dashed one, a zigzag with round joins and a text; then (`convert`) their lines
     /// as outlines («Contornear trazado») and the text's letters («Crear contornos»), all chosen
     /// with the node tool so their nodes show.

@@ -1009,9 +1009,9 @@ impl App {
         tab
     }
 
-    /// PRESSCRAFT_TEST=stitchsample / stitchsim / stitchdesign: Stitch's sample (half sewn, or
+    /// YADESIGN_TEST=stitchsample / stitchsim / stitchdesign: Stitch's sample (half sewn, or
     /// seen as objects).
-    /// PRESSCRAFT_TEST=stitchkinds: a 200 mm hoop with each newer kind of stitch: a motif fill,
+    /// YADESIGN_TEST=stitchkinds: a 200 mm hoop with each newer kind of stitch: a motif fill,
     /// a program split, a carving stamp, a motif run, an appliqué, a word on an arc and a
     /// monogram.
     pub(crate) fn test_stitch_kinds(&mut self) {

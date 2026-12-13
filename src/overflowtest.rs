@@ -1,11 +1,11 @@
-//! `PRESSCRAFT_TEST=overflow`: does everything fit inside its palette or window? For each mode:
+//! `YADESIGN_TEST=overflow`: does everything fit inside its palette or window? For each mode:
 //! its sample, each of the sample's objects chosen in turn, each tool (with an object chosen),
 //! each palette of its strip; then the windows (and the three sections of «Crear tabla»). Each
 //! is shown for a few frames, and every card, palette or window whose content ran past its right
 //! edge is listed (mode · what was open · which · by how many points). Then the program quits,
 //! with exit code 1 when something didn't fit.
 //!
-//! Run it on a visible screen: `PRESSCRAFT_TEST=overflow PressCraft`.
+//! Run it on a visible screen: `YADESIGN_TEST=overflow YADesign`.
 
 use crate::app::{App, Persona};
 use crate::menus::Action as A;
@@ -85,7 +85,7 @@ impl App {
         out
     }
 
-    /// One frame of the overflow check (every frame while `PRESSCRAFT_TEST=overflow`).
+    /// One frame of the overflow check (every frame while `YADESIGN_TEST=overflow`).
     pub fn overflow_test_step(&mut self, ctx: &egui::Context) {
         let Some(mut ot) = self.overflowtest.take() else { return };
         ctx.request_repaint();
@@ -189,9 +189,9 @@ impl App {
 // Pictures for the checks
 
 impl App {
-    /// PRESSCRAFT_TEST=cornerlines: Draw's page with a rectangle of each corner kind, and two
+    /// YADESIGN_TEST=cornerlines: Draw's page with a rectangle of each corner kind, and two
     /// outlines of three lines (a closed one, chosen, with its width handle; an open one).
-    /// PRESSCRAFT_TEST=fxwarp: extrusions (behind, in front, a narrowing base, from a thick
+    /// YADESIGN_TEST=fxwarp: extrusions (behind, in front, a narrowing base, from a thick
     /// stroke) and every warp on a rectangle with stripes.
     pub(crate) fn test_fx_warp(&mut self) {
         use crate::model::*;
@@ -233,7 +233,7 @@ impl App {
         self.set_tool(Tool::Move);
     }
 
-    /// PRESSCRAFT_TEST=linepatterns: every corner kind on a small rectangle, every line pattern
+    /// YADESIGN_TEST=linepatterns: every corner kind on a small rectangle, every line pattern
     /// on a wavy path, and dots spaced twice as far.
     pub(crate) fn test_line_patterns(&mut self) {
         use crate::model::*;
@@ -326,7 +326,7 @@ impl App {
         self.set_tool(Tool::Move);
     }
 
-    /// PRESSCRAFT_TEST=threads: Form's sample with the text frame whose story goes on in another
+    /// YADESIGN_TEST=threads: Form's sample with the text frame whose story goes on in another
     /// one chosen: the line from one to the next shows.
     pub(crate) fn test_threads(&mut self) {
         self.set_persona(Persona::Layout);

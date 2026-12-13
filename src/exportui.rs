@@ -69,8 +69,8 @@ fn format_list(ui: &mut egui::Ui, pal: &Pal, kind: &mut ExportKind) {
     });
     let id = r.response.id;
     r.response.tip(kind.tip());
-    // PRESSCRAFT_TEST=export:<format>:list shows the list open (a check of its sections).
-    if std::env::var("PRESSCRAFT_TEST").is_ok_and(|t| t.starts_with("export:") && t.ends_with(":list")) && !egui::ComboBox::is_open(ui.ctx(), id) {
+    // YADESIGN_TEST=export:<format>:list shows the list open (a check of its sections).
+    if std::env::var("YADESIGN_TEST").is_ok_and(|t| t.starts_with("export:") && t.ends_with(":list")) && !egui::ComboBox::is_open(ui.ctx(), id) {
         egui::Popup::open_id(ui.ctx(), id.with("popup"));
     }
 }
@@ -245,8 +245,8 @@ fn options(ui: &mut egui::Ui, pal: &Pal, st: &mut ExportState) {
     ui.end_row();
     let o = &mut st.img;
     match k {
-        ExportKind::Pdf => check(ui, &mut st.keep_editing, "Conservar la edición en PressCraft", "El PDF lleva también el documento editable, como al guardar.", true, ""),
-        ExportKind::Ai => check(ui, &mut st.keep_editing, "Conservar la edición en PressCraft", "El archivo lleva también el documento editable, como al guardar.", true, ""),
+        ExportKind::Pdf => check(ui, &mut st.keep_editing, "Conservar la edición en YA! Design", "El PDF lleva también el documento editable, como al guardar.", true, ""),
+        ExportKind::Ai => check(ui, &mut st.keep_editing, "Conservar la edición en YA! Design", "El archivo lleva también el documento editable, como al guardar.", true, ""),
         ExportKind::Eps | ExportKind::Ps | ExportKind::Cdr | ExportKind::Cmx | ExportKind::Wmf | ExportKind::Emf | ExportKind::Dxf | ExportKind::Plt => vector_options(ui, pal, k, &mut st.vec),
         ExportKind::Svg | ExportKind::Pict => {}
         ExportKind::Png => {

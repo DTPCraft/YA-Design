@@ -20,11 +20,11 @@ impl App {
                     if let Some(t) = crate::icons::app_icon(ui.ctx(), 256) {
                         ui.add(egui::Image::new((t.id(), Vec2::splat(96.0))));
                     }
-                    ui.label(RichText::new("PressCraft").font(crate::theme::semibold(22.0)));
+                    ui.label(RichText::new("YA! Design").font(crate::theme::semibold(22.0)));
                     ui.label(RichText::new(format!("Versión {}", env!("CARGO_PKG_VERSION"))).color(pal.muted));
                     ui.add_space(6.0);
                     ui.label("Draw, Form y Pixel en una sola app modular.");
-                    ui.label(RichText::new("De la familia de FontCraft. Iconos de interfaz: Lucide (licencia ISC), la familia que usan las apps ArtCraft.").small().color(pal.muted));
+                    ui.label(RichText::new("Iconos de interfaz: Lucide (licencia ISC).").small().color(pal.muted));
                     ui.add_space(10.0);
                     if primary(ui, &pal, "Aceptar") {
                         close = true;
@@ -91,13 +91,13 @@ impl App {
                 egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                     for (h, t) in [
                         ("Modos", "Arriba, en la barra del título, eliges el modo, siempre en este orden: Draw (ilustración: pluma, formas, operaciones booleanas, rellenos y efectos), Form (publicaciones: Lienzos, marcos de texto, tablas, Lienzos maestros y estilos) y Pixel (fotografía: capas de píxeles, pinceles, selecciones, ajustes y filtros). Todos trabajan sobre el mismo documento. Los tres puntos a su izquierda abren Modos, donde muestras u ocultas cada uno y ves los que vienen: Trace, Graph y Chart. ⌃1, ⌃2 y ⌃3 cambian de modo."),
-                        ("Ventana de inicio", "Al abrir PressCraft (y con Archivo › Nuevo) eliges el modo y, de cada tipo de documento, el formato: impresión, libros, revistas, pantalla, redes sociales, dispositivos, fotografía… A la derecha ajustas tamaño, orientación, resolución, color, Lienzos, márgenes y columnas. También abre los documentos recientes y las muestras."),
+                        ("Ventana de inicio", "Al abrir YA! Design (y con Archivo › Nuevo) eliges el modo y, de cada tipo de documento, el formato: impresión, libros, revistas, pantalla, redes sociales, dispositivos, fotografía… A la derecha ajustas tamaño, orientación, resolución, color, Lienzos, márgenes y columnas. También abre los documentos recientes y las muestras."),
                         ("Herramientas y opciones", "A la izquierda está la barra Herramientas, con los iconos de las herramientas por secciones (selección; marcos, texto y tablas; formas y líneas; relleno y contorno; efectos; Lienzo; vista) y, debajo, las opciones de la que usas y de lo que tienes elegido. Un icono con un triángulo en la esquina tiene más herramientas: mantenlo pulsado o haz clic derecho. A la derecha están las Capas (y los Lienzos en Form). Los iconos del pie de Herramientas abren más paneles al pasar el puntero; el alfiler los deja fijos."),
                         ("Vistas", "En la barra de arriba, los botones de vista: Vector dibuja a la resolución de la pantalla y Píxeles muestra los píxeles que tendrá la imagen exportada (⌥⌘Y; con ⌥⇧⌘Y, el doble para pantallas Retina). Ver › Modo de vista › Contorno (⌘Y) muestra solo los trazados."),
                         ("Barras laterales", "Los botones de los extremos de la barra de arriba muestran u ocultan Capas y Herramientas; la tecla Tab oculta las dos para dejar todo el Lienzo."),
                         ("Texto", "Con Marco de texto arrastra un marco y escribe. Para encadenar marcos, selecciona uno y haz clic en su puerto de salida (abajo a la derecha); luego haz clic en otro marco o en un espacio vacío. Un + rojo indica texto que no cabe."),
                         ("Imágenes", "Archivo › Colocar… pone una imagen o un SVG; si hay un marco seleccionado, lo llena. Objeto › Encaje ajusta la imagen al marco."),
-                        ("Guardar y exportar", "PressCraft guarda en PDF: cualquier visor muestra sus Lienzos y el mismo archivo lleva dentro el documento editable, así que al abrirlo en PressCraft sigues trabajando con capas, textos y estilos. Si otra app vuelve a guardar ese PDF, puede quitarle esos datos: anota sobre una copia. Exporta además a PDF, PNG, JPEG y SVG, y Archivo › Empaquetar reúne el documento, sus imágenes y la lista de fuentes en una carpeta."),
+                        ("Guardar y exportar", "YA! Design guarda en PDF: cualquier visor muestra sus Lienzos y el mismo archivo lleva dentro el documento editable, así que al abrirlo en YA! Design sigues trabajando con capas, textos y estilos. Si otra app vuelve a guardar ese PDF, puede quitarle esos datos: anota sobre una copia. Exporta además a PDF, PNG, JPEG y SVG, y Archivo › Empaquetar reúne el documento, sus imágenes y la lista de fuentes en una carpeta."),
                     ] {
                         ui.label(RichText::new(h).font(crate::theme::semibold(13.5)));
                         ui.label(crate::keys::os(t));
@@ -230,7 +230,7 @@ impl App {
                     ui.label("");
                     ui.horizontal(|ui| {
                         crate::theme::checkbox(ui, case, "Distinguir mayúsculas y minúsculas");
-                        crate::theme::checkbox(ui, grep, "GREP").tip("Buscar con patrones, como InDesign");
+                        crate::theme::checkbox(ui, grep, "GREP").tip("Buscar con patrones");
                     });
                     ui.end_row();
                 });
@@ -313,7 +313,7 @@ impl App {
             }
             Dialog::TextFrame { columns, gutter, inset, valign, opts } => {
                 close = escape;
-                // InDesign's Text Frame Options: columns and their rule, the insets (all round or
+                // The text frame's options: columns and their rule, the insets (all round or
                 // per side), where the first baseline sits, vertical alignment and justification,
                 // and a frame that grows with its text.
                 egui::Grid::new("tframe").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {

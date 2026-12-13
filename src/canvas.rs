@@ -55,7 +55,7 @@ fn glyph_line(painter: &egui::Painter, pts: Vec<Pos2>, c: Color32) {
     painter.add(Shape::line(pts, Stroke::new(1.6, c)));
 }
 
-/// The pointer for turning (Affinity's): an arc with an arrow at each end, round the corner it
+/// The pointer for turning: an arc with an arrow at each end, round the corner it
 /// faces (`out`, away from the box).
 fn rotate_glyph(painter: &egui::Painter, c: Pos2, out: Vec2, col: Color32) {
     let a0 = out.y.atan2(out.x);
@@ -268,7 +268,7 @@ impl App {
         }
         let painter = ui.painter_at(full);
         painter.rect_filled(view, 0.0, pal.pasteboard);
-        let resp = ui.interact(view, ui.id().with("canvas"), Sense::click_and_drag());
+        let resp = ui.interact(view, ui.scope_id().with("canvas"), Sense::click_and_drag());
 
         // Threading text: the next click links a frame (or makes one).
         if self.threading.is_some() && resp.clicked() {
@@ -342,7 +342,7 @@ impl App {
                 Plan::Keep
             } else if same_rest && same_zoom && dx == 0 && dy == 0 {
                 if c.patched && now - c.last_scroll > 0.25 { Plan::Full } else { Plan::Keep }
-            } else if same_rest && same_zoom && !pixel_view && dx.abs() < w as i64 / 2 && dy.abs() < h as i64 / 2 && std::env::var_os("PRESSCRAFT_FULLDRAW").is_none() {
+            } else if same_rest && same_zoom && !pixel_view && dx.abs() < w as i64 / 2 && dy.abs() < h as i64 / 2 && std::env::var_os("YADESIGN_FULLDRAW").is_none() {
                 Plan::Shift(dx, dy)
             } else if same_rest && !same_zoom && now - c.zoom_changed < 0.15 && now - c.drawn_at < 0.25 {
                 Plan::Scaled
@@ -540,6 +540,19 @@ impl App {
         if rulers {
             self.rulers(ui, full, view);
         }
+        // The tool's own pointer (interact.rs), where its cross still stands: over a handle, a
+        // line or a guide the pointer those ask for shows instead.
+        let pending = ui.ctx().data_mut(|d| {
+            let id = egui::Id::unique("tool-pointer");
+            let p = d.get_temp::<(Tool, Pos2, u64)>(id);
+            d.remove::<(Tool, Pos2, u64)>(id);
+            p
+        });
+        if let Some((tool, at, frame)) = pending {
+            if frame == self.frame_no && ui.ctx().output(|o| o.cursor_icon) == egui::CursorIcon::Crosshair {
+                crate::interact::paint_tool_pointer(ui.ctx(), tool, at);
+            }
+        }
     }
 
     /// Clicking a selected text frame's out-port starts threading.
@@ -623,7 +636,7 @@ impl App {
         });
     }
 
-    /// The hidden characters of the text in view (InDesign's Show Hidden Characters): · spaces,
+    /// The hidden characters of the text in view (Mostrar caracteres ocultos): · spaces,
     /// ° fixed spaces, » tabs, ¬ line breaks, ↓ column and ⇣ frame breaks, ¶ paragraph ends, # the
     /// story's end.
     fn hidden_chars(&self, painter: &egui::Painter, view: Rect) {
@@ -695,7 +708,7 @@ impl App {
             if !pr.intersects(view) {
                 continue;
             }
-            // The baseline grid (InDesign's, Affinity's): thin lines the text can sit on, shown
+            // The baseline grid: thin lines the text can sit on, shown
             // while there's room between them on screen.
             let bg = &tab.doc.baseline_grid;
             if bg.show && bg.every >= 1.0 && !tab.masters_view {
@@ -769,7 +782,7 @@ impl App {
                 }
             }
         }
-        // Guides in dashes (TraceDraw's way), as thin as before, across the part of the board
+        // Guides in dashes, as thin as before, across the part of the board
         // nearest their Lienzo; the master's guides show on its pages too (src/guides.rs).
         if self.settings.guides {
             self.paint_guides(painter, view, guide_c);
@@ -793,7 +806,9 @@ impl App {
             }
         }
         // The selection.
-        let pixel_tool = crate::tools::is_pixel_brush(tool) || matches!(tool, Tool::MarqueeRect | Tool::MarqueeEllipse | Tool::Lasso | Tool::PolyLasso | Tool::Wand | Tool::Crop | Tool::Bucket);
+        // Recortar crops the chosen objects in Draw and Form (their box stays), the Lienzo elsewhere.
+        let crops_lienzo = tool == Tool::Crop && !matches!(self.persona, crate::app::Persona::Vector | crate::app::Persona::Layout);
+        let pixel_tool = crate::tools::is_pixel_brush(tool) || matches!(tool, Tool::MarqueeRect | Tool::MarqueeEllipse | Tool::Lasso | Tool::PolyLasso | Tool::Wand | Tool::Bucket) || crops_lienzo;
         if !pixel_tool && tab.text.is_none() {
             if let (Some((frame, b)), Some(page)) = (tab.sel_box(), tab.sel_page()) {
                 // No halo round the chosen objects' outlines: the handles show them. With several
@@ -832,7 +847,7 @@ impl App {
                         let hr = Rect::from_center_size(h, Vec2::splat(7.0));
                         painter.rect_filled(hr, CornerRadius::same(2), sel_c);
                     }
-                    // Affinity's way: near a corner its rotation handle shows, near a side's middle
+                    // Near a corner its rotation handle shows, near a side's middle
                     // handle its skew handle; the pointer becomes a turning or slanting arrow.
                     let hover = ui.ctx().input(|i| i.pointer.hover_pos());
                     let zone = match &self.drag {
@@ -875,10 +890,11 @@ impl App {
                             }
                         }
                     }
-                    // The centre point (Affinity's transform origin): what turning, flipping and
+                    // The centre point (the transform origin): what turning, flipping and
                     // scaling from the centre (⌥) go round. Drag it anywhere; a double click puts
-                    // it back in the middle.
-                    if let Some(c) = tab.pivot_point() {
+                    // it back in the middle. The Cut group's tools leave it out (a drag from an
+                    // object's middle is theirs).
+                    if let Some(c) = tab.pivot_point().filter(|_| !crate::tools::is_cut_tool(tool)) {
                         let c = page_to_screen(tab, view, page, c);
                         painter.circle_stroke(c, 5.0, Stroke::new(1.5, sel_c));
                         painter.circle_filled(c, 1.6, sel_c);
@@ -917,7 +933,7 @@ impl App {
             }
         }
         // Threaded text frames: a line from each frame's out-port to the next one's in-port
-        // (InDesign's text threads), for the stories of the frames chosen.
+        // (the text thread), for the stories of the frames chosen.
         {
             let mut stories: Vec<u64> = vec![];
             for id in &tab.sel {
@@ -941,7 +957,7 @@ impl App {
                 };
                 for w in story.frames.windows(2) {
                     let (Some(a), Some(b)) = (port(w[0], true), port(w[1], false)) else { continue };
-                    // A gentle curve, as InDesign's threads, with a dot at each end.
+                    // A gentle curve, with a dot at each end.
                     let bend = ((b.x - a.x).abs() * 0.35).max(24.0);
                     let curve = egui::epaint::CubicBezierShape::from_points_stroke([a, a + Vec2::new(bend, 0.0), b - Vec2::new(bend, 0.0), b], false, Color32::TRANSPARENT, Stroke::new(1.4, sel_c));
                     painter.add(curve);
@@ -950,9 +966,9 @@ impl App {
                 }
             }
         }
-        // A live shape's own handles (Affinity's orange ones): a rectangle's corners (filled
+        // A live shape's own handles (the orange ones): a rectangle's corners (filled
         // when chosen with ⇧), a star's inner point, the rounding, the outer point.
-        if tool == Tool::Node || (crate::tools::shows_handles(tool) && tool != Tool::Move) {
+        if tool == Tool::Node || (crate::tools::shows_handles(tool) && tool != Tool::Move && !crate::tools::is_cut_tool(tool)) {
             for id in &tab.sel {
                 let Some(Node { kind: Kind::Shape(s), .. }) = tab.doc.get(*id) else { continue };
                 if !crate::tools::has_shape_handles(&s.geom) {
@@ -1088,7 +1104,18 @@ impl App {
                         let a = xf_to_screen(tab, view, page) * xf.a();
                         let lp = pt(a * Point::new(last.p[0], last.p[1]));
                         let c = pt(a * Point::new(last.cout[0], last.cout[1]));
-                        painter.add(egui::epaint::CubicBezierShape::from_points_stroke([lp, c, hp, hp], false, Color32::TRANSPARENT, Stroke::new(1.0, sel_c)));
+                        // On the first node: the closing stretch as it will be and the close cue.
+                        let close = matches!(self.drag, Drag::None).then(|| crate::pennodes::pen_close_target(tab, view, hp)).flatten();
+                        match (close, p.subs.last().and_then(|s| s.nodes.first())) {
+                            (Some((_, fs, smooth)), Some(first)) => {
+                                let ci = pt(a * Point::new(first.cin[0], first.cin[1]));
+                                painter.add(egui::epaint::CubicBezierShape::from_points_stroke([lp, c, ci, fs], false, Color32::TRANSPARENT, Stroke::new(1.0, sel_c)));
+                                crate::pennodes::paint_close_cue(painter, fs, smooth, hp, sel_c);
+                            }
+                            _ => {
+                                painter.add(egui::epaint::CubicBezierShape::from_points_stroke([lp, c, hp, hp], false, Color32::TRANSPARENT, Stroke::new(1.0, sel_c)));
+                            }
+                        }
                     }
                 }
             }
@@ -1151,7 +1178,7 @@ impl App {
             }
             _ => {}
         }
-        // Where it snapped: the lines, and a node it landed on (Inkscape's square marker).
+        // Where it snapped: the lines, and a node it landed on (a square marker).
         let snap_c = Color32::from_rgb(0xFF, 0x2D, 0x8A);
         for (vertical, v) in &self.snap_lines {
             if let Some(page) = self.snap_at.or(tab.sel_page()) {
@@ -1299,8 +1326,8 @@ impl App {
                 break;
             }
         }
-        // Marks and numbers in strong contrast with the ruler (Pixelmator's rulers read at a
-        // glance): the main marks almost as bright as the text, the small ones clearly visible.
+        // Marks and numbers in strong contrast with the ruler, so the rulers read at a
+        // glance: the main marks almost as bright as the text, the small ones clearly visible.
         let font = FontId::proportional(10.0);
         let tick = if pal.dark { Color32::from_gray(205) } else { Color32::from_gray(55) };
         let numbers = if pal.dark { Color32::from_gray(235) } else { Color32::from_gray(35) };
@@ -1337,7 +1364,7 @@ impl App {
         // The rulers' zero point: dragged out of the corner to anywhere on the page or the
         // pasteboard, snapping to objects, guides, margins and the bleed; a double click puts it
         // back in the page's corner. With ⌥ (or from the corner's menu), on every page.
-        let rc = ui.interact(corner, ui.id().with("ruler-corner"), Sense::click_and_drag());
+        let rc = ui.interact(corner, ui.scope_id().with("ruler-corner"), Sense::click_and_drag());
         let cc = corner.center();
         let ccol = if rc.hovered() || rc.dragged() { pal.ink } else { pal.muted };
         painter.line_segment([Pos2::new(cc.x - 6.0, cc.y), Pos2::new(cc.x + 6.0, cc.y)], Stroke::new(1.0, ccol));
@@ -1405,8 +1432,8 @@ impl App {
             });
         }
         // Dragging a guide out of a ruler (it snaps like the zero point).
-        let rt = ui.interact(top, ui.id().with("ruler-top"), Sense::drag());
-        let rl = ui.interact(left, ui.id().with("ruler-left"), Sense::drag());
+        let rt = ui.interact(top, ui.scope_id().with("ruler-top"), Sense::drag());
+        let rl = ui.interact(left, ui.scope_id().with("ruler-left"), Sense::drag());
         for (resp, vertical) in [(rt, false), (rl, true)] {
             if resp.drag_started() {
                 self.guide_drag = Some((vertical, 0.0));
@@ -1421,12 +1448,15 @@ impl App {
                         let (sp, _) = crate::tools::snap_point(tab, page, raw, 6.0 / tab.zoom, &[]);
                         let pos = if vertical { sp.x } else { sp.y };
                         self.guide_drag = Some((vertical, pos));
-                        let a = page_to_screen(tab, view, page, if vertical { Point::new(pos, 0.0) } else { Point::new(0.0, pos) });
+                        // It shows on the Lienzo only, as guides do.
+                        let (w, h) = tab.pages().get(page).map_or((0.0, 0.0), |p| (p.w, p.h));
+                        let a = page_to_screen(tab, view, page, Point::ZERO);
+                        let z = page_to_screen(tab, view, page, Point::new(w, h));
+                        let a2 = page_to_screen(tab, view, page, if vertical { Point::new(pos, 0.0) } else { Point::new(0.0, pos) });
                         let p = ui.painter_at(view);
-                        if vertical {
-                            p.line_segment([Pos2::new(a.x, view.top()), Pos2::new(a.x, view.bottom())], Stroke::new(1.0, Color32::from_rgb(0x00, 0xB4, 0xE6)));
-                        } else {
-                            p.line_segment([Pos2::new(view.left(), a.y), Pos2::new(view.right(), a.y)], Stroke::new(1.0, Color32::from_rgb(0x00, 0xB4, 0xE6)));
+                        if (0.0..=if vertical { w } else { h }).contains(&pos) {
+                            let line = if vertical { [Pos2::new(a2.x, a.y), Pos2::new(a2.x, z.y)] } else { [Pos2::new(a.x, a2.y), Pos2::new(z.x, a2.y)] };
+                            p.line_segment(line, Stroke::new(1.0, Color32::from_rgb(0x00, 0xB4, 0xE6)));
                         }
                     }
                 }
@@ -1434,7 +1464,9 @@ impl App {
             if resp.drag_stopped() {
                 if let Some((v, pos)) = self.guide_drag.take() {
                     let inside = resp.interact_pointer_pos().map(|p| view.contains(p)).unwrap_or(false);
-                    if inside {
+                    // Let go off the Lienzo, no guide is made.
+                    let on_page = self.docs[self.active].pages().get(page).is_some_and(|p| (0.0..=if v { p.w } else { p.h }).contains(&pos));
+                    if inside && on_page {
                         // On every page with ⌥, or when the page options say so; its centre point
                         // where it was let go.
                         let all = ui.input(|i| i.modifiers.alt) || self.docs[self.active].doc.look.guides_all;
@@ -1447,7 +1479,8 @@ impl App {
                         self.edit(if all { "Nueva guía en todos los Lienzos" } else { "Nueva guía" }, |tab| {
                             let cur = tab.page;
                             for (i, p) in tab.pages_mut().iter_mut().enumerate() {
-                                if all || i == cur {
+                                // Only where it falls on the Lienzo (elsewhere it wouldn't show).
+                                if (all || i == cur) && (0.0..=if v { p.w } else { p.h }).contains(&pos) {
                                     p.guides.push(Guide { at: at.unwrap_or(0.0), ..Guide::new(v, pos) });
                                 }
                             }

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- PressCraft's icon: the *Craft family's rounded square with a diagonal gradient (violet for
-       PressCraft) and a white glyph: a page with a picture and lines of text, and a pen nib. -->
+  <!-- YA! Design's icon: a rounded square with a diagonal violet gradient and a white glyph: a
+       page with a picture and lines of text, and a pen nib. -->
   <defs>
     <linearGradient id="bg" x1="1" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#B595FF"/>

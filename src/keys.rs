@@ -1,4 +1,4 @@
-//! Keys as the system PressCraft runs on names them. On Apple systems shortcuts keep the Mac's
+//! Keys as the system YA! Design runs on names them. On Apple systems shortcuts keep the Mac's
 //! symbols (⌘ ⌥ ⌃ ⇧). Elsewhere (Windows, Linux, Android) Control stands for Command and Alt for
 //! Option: «⌥⇧⌘W» reads «Ctrl+Alt+Mayús+W», «⌥ clic» reads «Alt+clic». The Mac's own Control
 //! shortcuts move to Alt there (⌃1 → Alt+1), and to Alt+Mayús when they also use Command

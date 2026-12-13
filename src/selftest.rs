@@ -1,4 +1,4 @@
-//! `--selftest`: runs PressCraft's engines without a window (compose, render, save and open,
+//! `--selftest`: runs YA! Design's engines without a window (compose, render, save and open,
 //! export, booleans, filters, adjustments, brushes, selections, text editing, SVG import) and
 //! reports what it checked. Used while building to catch mistakes early.
 
@@ -35,21 +35,21 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
             ev.push(up(b));
         }
     };
-    // PRESSCRAFT_TEST=flyout holds the Shape button down until its flyout opens; =modes opens the
+    // YADESIGN_TEST=flyout holds the Shape button down until its flyout opens; =modes opens the
     // modes bar's popover. Any other value runs the drawing session below.
-    // PRESSCRAFT_HOVER=x,y: the pointer rests there from frame 150 (hover previews, tooltips).
-    if let Some((x, y)) = std::env::var("PRESSCRAFT_HOVER").ok().and_then(|s| {
+    // YADESIGN_HOVER=x,y: the pointer rests there from frame 150 (hover previews, tooltips).
+    if let Some((x, y)) = std::env::var("YADESIGN_HOVER").ok().and_then(|s| {
         let (a, b) = s.split_once(',')?;
         Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))
     }) {
-        // PRESSCRAFT_HOVER_STILL=1 moves it there once and leaves it still (pop-up help shows
+        // YADESIGN_HOVER_STILL=1 moves it there once and leaves it still (pop-up help shows
         // only while the pointer rests).
-        let still = std::env::var_os("PRESSCRAFT_HOVER_STILL").is_some();
+        let still = std::env::var_os("YADESIGN_HOVER_STILL").is_some();
         if (still && frame == 150) || (!still && frame >= 150 && frame % 5 == 0) {
             ev.push(Event::PointerMoved(p(x, y)));
         }
     }
-    match std::env::var("PRESSCRAFT_TEST").as_deref() {
+    match std::env::var("YADESIGN_TEST").as_deref() {
         // Every tool on the canvas: src/tooltest.rs sends its own events. tool:<name> only picks
         // a tool (app.rs).
         Ok("alltools") => return,
@@ -60,7 +60,7 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         Ok("mathread" | "mathgraph") => return,
         // The tab ruler (topbar.rs types in the first text frame): =tabdrag takes the first tab
         // and drags it to the right, still held for the picture; =tabhover rests on the left
-        // indent's triangle. PRESSCRAFT_DEBUG_CURSOR=1 prints the pointer the ruler asks for.
+        // indent's triangle. YADESIGN_DEBUG_CURSOR=1 prints the pointer the ruler asks for.
         // =tabcarry carries the decimal tab's button onto the ruler (still held); =tabdrop lets
         // it go there (a new decimal tab).
         Ok(v @ ("tabcarry" | "tabdrop")) => {
@@ -93,8 +93,8 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         // =flyoutall opens it on «Todas» (app.rs sets the filter first).
         Ok("flyout" | "flyoutall") => {
             // A right click on the Shapes button of the tools bar (frames don't measure the time a
-            // long press needs).
-            let shape = p(31.0, 152.0);
+            // long press needs); YADESIGN_FLYOUT=x,y on another button.
+            let shape = std::env::var("YADESIGN_FLYOUT").ok().and_then(|s| s.split_once(',').and_then(|(a, b)| Some(p(a.trim().parse().ok()?, b.trim().parse().ok()?)))).unwrap_or(p(31.0, 152.0));
             let right = |pos: Pos2, pressed: bool| Event::PointerButton { pos, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
             match frame {
                 20 => ev.push(Event::PointerMoved(shape)),
@@ -106,7 +106,9 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         }
         // Mezclar, the Lienzo's orientation and objects dragged onto another Lienzo send their own
         // events (src/blends.rs, src/pagemove.rs).
-        Ok(t) if t.starts_with("mezclar") || t.starts_with("orient") || t.starts_with("pagedrag") => return,
+        Ok(t) if t.starts_with("mezclar") || t.starts_with("orient") || t.starts_with("pagedrag") || t.starts_with("corte") => return,
+        // The Pen and the node operations send their own events (src/pennodes.rs).
+        Ok(t) if t.starts_with("pluma:") => return,
         Ok("pixelview") => {
             // The Pixels view button, then the Zoom tool on the badge three times.
             let (view, badge) = (p(1264.0, 16.0), p(840.0, 256.0));
@@ -170,7 +172,7 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         // two nodes chosen with ⇧.
         Ok("nodes") => {
             let shift = Modifiers { shift: true, ..Modifiers::NONE };
-            let star = p(std::env::var("PRESSCRAFT_AT_X").ok().and_then(|v| v.parse().ok()).unwrap_or(800.0), std::env::var("PRESSCRAFT_AT_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(650.0));
+            let star = p(std::env::var("YADESIGN_AT_X").ok().and_then(|v| v.parse().ok()).unwrap_or(800.0), std::env::var("YADESIGN_AT_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(650.0));
             match frame {
                 20 => {
                     ev.push(Event::PointerMoved(star));
@@ -203,10 +205,10 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         }
         // A font chosen for real text: the text frame of page 2 picked with the selection tool,
         // the font field clicked, the pointer over a few families (each shown on the text) and
-        // one clicked. PRESSCRAFT_FONTFIELD=x,y places the field.
+        // one clicked. YADESIGN_FONTFIELD=x,y places the field.
         Ok("fontspick") => {
             let text = p(880.0, 170.0);
-            let (fx, fy) = std::env::var("PRESSCRAFT_FONTFIELD").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))).unwrap_or((150.0, 168.0));
+            let (fx, fy) = std::env::var("YADESIGN_FONTFIELD").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))).unwrap_or((150.0, 168.0));
             let field = p(fx, fy);
             match frame {
                 20 => ev.push(Event::PointerMoved(text)),
@@ -235,15 +237,15 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
             }
             return;
         }
-        // Something carried from PRESSCRAFT_FROM to PRESSCRAFT_TO (x,y each: a swatch onto an
+        // Something carried from YADESIGN_FROM to YADESIGN_TO (x,y each: a swatch onto an
         // object...), let go there (=drag) or still held when the picture is taken (=draghold).
-        // PRESSCRAFT_PALETTE=n opens a palette first; PRESSCRAFT_TOOL=x,y clicks a tool button.
+        // YADESIGN_PALETTE=n opens a palette first; YADESIGN_TOOL=x,y clicks a tool button.
         Ok(v @ ("drag" | "draghold")) => {
             let at = |k: &str, d: (f32, f32)| std::env::var(k).ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))).unwrap_or(d);
-            let (a, b) = (at("PRESSCRAFT_FROM", (60.0, 300.0)), at("PRESSCRAFT_TO", (720.0, 450.0)));
+            let (a, b) = (at("YADESIGN_FROM", (60.0, 300.0)), at("YADESIGN_TO", (720.0, 450.0)));
             let (a, b) = (p(a.0, a.1), p(b.0, b.1));
-            // First PRESSCRAFT_SELECT (x,y) clicked and PRESSCRAFT_PREKEY pressed.
-            if let Some(s) = std::env::var("PRESSCRAFT_SELECT").ok().and_then(|v| v.split_once(',').and_then(|(x, y)| Some(p(x.parse().ok()?, y.parse().ok()?)))) {
+            // First YADESIGN_SELECT (x,y) clicked and YADESIGN_PREKEY pressed.
+            if let Some(s) = std::env::var("YADESIGN_SELECT").ok().and_then(|v| v.split_once(',').and_then(|(x, y)| Some(p(x.parse().ok()?, y.parse().ok()?)))) {
                 match frame {
                     40 => {
                         ev.push(Event::PointerMoved(s));
@@ -254,7 +256,7 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
                 }
             }
             if frame == 50 {
-                if let Some(k) = std::env::var("PRESSCRAFT_PREKEY").ok().and_then(|k| Key::from_name(&k.to_uppercase())) {
+                if let Some(k) = std::env::var("YADESIGN_PREKEY").ok().and_then(|k| Key::from_name(&k.to_uppercase())) {
                     ev.push(key(k));
                     ev.push(key_up(k));
                 }
@@ -266,15 +268,15 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
                 120 if v == "drag" => ev.push(up(b)),
                 _ => {}
             }
-            // Then PRESSCRAFT_KEY (a letter: a tool's key) and the clicks of PRESSCRAFT_CLICKS
+            // Then YADESIGN_KEY (a letter: a tool's key) and the clicks of YADESIGN_CLICKS
             // (x,y;x,y...), ten frames apart; a click marked with * is a double click.
             if frame == 125 {
-                if let Some(k) = std::env::var("PRESSCRAFT_KEY").ok().and_then(|k| Key::from_name(&k.to_uppercase())) {
+                if let Some(k) = std::env::var("YADESIGN_KEY").ok().and_then(|k| Key::from_name(&k.to_uppercase())) {
                     ev.push(key(k));
                     ev.push(key_up(k));
                 }
             }
-            let clicks: Vec<(Pos2, bool)> = std::env::var("PRESSCRAFT_CLICKS")
+            let clicks: Vec<(Pos2, bool)> = std::env::var("YADESIGN_CLICKS")
                 .ok()
                 .map(|v| {
                     v.split(';')
@@ -337,8 +339,9 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
             }
             return;
         }
-        // Guides: src/guides.rs sends its own events (=guiderot, =guidemenu...).
-        Ok("guiderot" | "guidemenu" | "guideeditor" | "guideline" | "guidefont" | "guideobjmenu" | "guidectx") => return,
+        // Guides: src/guides.rs sends its own events (=guiderot, =guidemenu...); =fontfamily
+        // (src/fontmode.rs) only opens a window.
+        Ok("guiderot" | "guidemenu" | "guideeditor" | "guideline" | "guidefont" | "guideobjmenu" | "guidectx" | "guidenames" | "guidedeselect" | "fontfamily") => return,
         Ok("modes") => {
             let bar = p(396.0, 16.0);
             match frame {
@@ -364,7 +367,7 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         }
         60..=70 => drag(ev, 60, p(520.0, 300.0), p(690.0, 420.0)),
         80 => ev.push(Event::Text("¡Hola ñandú! ".into())),
-        82 => ev.push(Event::Text("Texto escrito en PressCraft.".into())),
+        82 => ev.push(Event::Text("Texto escrito en YA! Design.".into())),
         // Dead keys, as the system sends them while composing: ´ then a gives á, ~ then n gives ñ.
         83 => ev.push(Event::Text(" Tecla muerta: ".into())),
         84 => ev.push(Event::Ime(eframe::egui::ImeEvent::Preedit { text: "´".into(), active_range_chars: Some(1..1) })),
@@ -392,7 +395,7 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
     }
 }
 
-/// PRESSCRAFT_SHAPES=<file.png>: every shape of «Formas y figuras» drawn on one sheet, to look
+/// YADESIGN_SHAPES=<file.png>: every shape of «Formas y figuras» drawn on one sheet, to look
 /// at them all at once.
 fn shape_sheet(path: &str) {
     let (cols, cell) = (10usize, 80.0f64);
@@ -453,7 +456,7 @@ pub fn font_test() -> bool {
 }
 
 pub fn run() -> bool {
-    if let Ok(path) = std::env::var("PRESSCRAFT_SHAPES") {
+    if let Ok(path) = std::env::var("YADESIGN_SHAPES") {
         shape_sheet(&path);
     }
     let mut r: Vec<String> = vec![];
@@ -471,13 +474,13 @@ pub fn run() -> bool {
             check("dibujar Lienzo", pm.map(|pm| pm.pixels().iter().any(|c| c.red() < 200)).unwrap_or(false), &mut r);
         }
     }
-    // Save and open: PressCraft's own format is a PDF carrying the editable document.
-    let dir = std::env::temp_dir().join("presscraft-selftest");
+    // Save and open: YA! Design's own format is a PDF carrying the editable document.
+    let dir = std::env::temp_dir().join("yadesign-selftest");
     let _ = std::fs::create_dir_all(&dir);
     let f = dir.join("prueba-documento.pdf");
     let saved = crate::export::save_native(&tab, &fonts, &f).is_ok();
     let bytes = std::fs::read(&f).unwrap_or_default();
-    check("guardar como PDF de PressCraft", saved && bytes.starts_with(b"%PDF-") && bytes.ends_with(b"%%EOF\n"), &mut r);
+    check("guardar como PDF de YA! Design", saved && bytes.starts_with(b"%PDF-") && bytes.ends_with(b"%%EOF\n"), &mut r);
     let has = |b: &[u8], what: &str| b.windows(what.len()).any(|w| w == what.as_bytes());
     check("el PDF lleva Lienzos y el documento editable", bytes.windows(10).filter(|w| w == b"/Type /Pag").count() > tab.doc.pages.len() && (has(&bytes, "/PieceInfo") || has(&bytes, "/EmbeddedFile")), &mut r);
     // Saved as PDF/X-4 (the default): PDF 1.6, trim box, XMP marked PDF/X-4, trapping and an id;
@@ -586,7 +589,7 @@ pub fn run() -> bool {
         }
         check(&format!("exportar en formatos vectoriales ({}){}", wrote.join(", "), if bad.is_empty() { String::new() } else { format!("; fallan {}", bad.join(", ")) }), bad.is_empty(), &mut r);
     }
-    // A PDF without PressCraft's data (exported, or from another program) opens with its
+    // A PDF without YA! Design's data (exported, or from another program) opens with its
     // objects editable: here, the exported page's shapes and text come back as objects.
     let reopened = crate::fileio::open_any(&dir.join("prueba.pdf"));
     let objects = reopened.as_ref().map(|d| d.pages.iter().flat_map(|p| p.layers.iter()).map(|l| l.children.len()).sum::<usize>()).unwrap_or(0);
@@ -685,9 +688,9 @@ pub fn run() -> bool {
     {
         let icons = dir.join("iconos");
         let written = crate::icons::write_app_icons(&icons).is_ok();
-        let png = std::fs::read(icons.join("presscraft-1024.png")).unwrap_or_default();
-        let ico = std::fs::read(icons.join("presscraft.ico")).unwrap_or_default();
-        let icns = std::fs::read(icons.join("presscraft.icns")).unwrap_or_default();
+        let png = std::fs::read(icons.join("yadesign-1024.png")).unwrap_or_default();
+        let ico = std::fs::read(icons.join("yadesign.ico")).unwrap_or_default();
+        let icns = std::fs::read(icons.join("yadesign.icns")).unwrap_or_default();
         let u32le = |b: &[u8], i: usize| b.get(i..i + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize).unwrap_or(usize::MAX);
         let ico_ok = ico.len() > 6
             && ico[..6] == [0, 0, 1, 0, 7, 0]
@@ -843,6 +846,11 @@ pub fn run() -> bool {
         node_op(&mut vp, 0, None, NodeOp::Join);
         check("nodos: unir nodos", vp.subs[0].closed && vp.subs[0].nodes.len() == 4, &mut r);
     }
+    // The Pen's node types from the keys, closing with a drag, joining two end nodes and
+    // deleting a node on a curve (src/pennodes.rs).
+    for (name, ok) in crate::pennodes::checks() {
+        check(&name, ok, &mut r);
+    }
     // Tables and connectors.
     {
         let mut t = TableData::new(200.0, 100.0, 3, 2);
@@ -932,7 +940,7 @@ pub fn run() -> bool {
         ps.order = 2;
         let grid = crate::print::compose(&fonts, &tab, &ps, 18.0);
         check("imprimir: cuadrícula 2 × 2, cortar y apilar", grid.len() == tab.doc.pages.len().div_ceil(4), &mut r);
-        // TraceDraw's imposition: with no gutter the pages meet at their trim and share their
+        // Imposition: with no gutter the pages meet at their trim and share their
         // crop marks (12 for a 2 × 2 block); with a wide gutter each page keeps its own 8; the
         // bleed never runs onto the next page.
         ps.order = 0;
@@ -1244,7 +1252,7 @@ pub fn run() -> bool {
     sel.feather(4.0);
     check("selección elíptica, expandir, desvanecer", n0 > 0 && n1 > n0 && !sel.outline().is_empty(), &mut r);
     // Text editing.
-    if let Some(s) = tab.doc.stories.iter_mut().find(|s| s.plain_text().contains("PressCraft reúne")) {
+    if let Some(s) = tab.doc.stories.iter_mut().find(|s| s.plain_text().contains("YA! Design reúne")) {
         let before = s.char_count();
         let fmt = s.paras[0].fmt_at(0).clone();
         let end = crate::textedit::insert_text(s, (0, 3), "¡hola!\nnuevo párrafo ", &fmt);
@@ -1326,7 +1334,7 @@ fn trace_checks(r: &mut Vec<String>) {
     o.stacked = true;
     let stacked = trace_now(colours.clone(), o);
     let (ce, cs) = (exact.as_ref().map(coverage).unwrap_or(0.0), stacked.as_ref().map(coverage).unwrap_or(0.0));
-    if std::env::var_os("PRESSCRAFT_DEBUG").is_some() {
+    if std::env::var_os("YADESIGN_DEBUG").is_some() {
         if let Some(pm) = stacked.as_ref().and_then(|t| crate::trace::render(t, 1.0)) {
             let _ = pm.save_png("research/checks/trace/stacked-test.png");
             let bad: Vec<(u32, u32, u8)> = (0..pm.height()).flat_map(|y| (0..pm.width()).map(move |x| (x, y))).filter_map(|(x, y)| pm.pixel(x, y).filter(|p| p.alpha() < 250).map(|p| (x, y, p.alpha()))).take(40).collect();
@@ -2084,7 +2092,7 @@ fn pack_stitch_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     }
     let st = d.stats();
     check(&format!("bordados: relleno dentro de la forma, corrido en la línea, y DST, PES, PEC, JEF y EXP se leen igual ({} puntadas, {} colores{})", st.stitches, st.colors, if wrong.is_empty() { String::new() } else { format!("; fallan {}", wrong.join(", ")) }), filled && kinds && st.colors == 2 && wrong.is_empty(), r);
-    // Stitch after StitchConsole: motif fill (whole motifs inside), program split (the needle
+    // More of Stitch: motif fill (whole motifs inside), program split (the needle
     // where the rows cross the bricks' joints), the carving stamp (points on the star), appliqué
     // (two stops), the sewing order (fewer thread changes), the repeat's copies sewn, turning
     // the object turns the rows, and text on an arc.
@@ -2233,7 +2241,7 @@ fn pack_stitch_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     };
     check(&format!("tablas en el texto: siguen fila a fila en el marco enlazado, con el encabezado otra vez, y lo editado allí vuelve a la tabla ({split_ok})"), split_ok, r);
     check(
-        &format!("bordados como StitchConsole: motivos dentro ({motifs_in}), dibujo en las juntas ({on_joint} puntos), sello ({stamp_more}), aplicación con dos paradas ({stops}), orden con menos cambios ({fewer}), {sewn_copies} de {copies} copias bordadas, filas que giran con el objeto ({turned}), texto en arco ({arc_ok})"),
+        &format!("bordados avanzados: motivos dentro ({motifs_in}), dibujo en las juntas ({on_joint} puntos), sello ({stamp_more}), aplicación con dos paradas ({stops}), orden con menos cambios ({fewer}), {sewn_copies} de {copies} copias bordadas, filas que giran con el objeto ({turned}), texto en arco ({arc_ok})"),
         motifs_in && on_joint > 30 && stamp_more && stops && fewer && copies > 1 && sewn_copies == copies && turned && arc_ok,
         r,
     );
@@ -2553,9 +2561,190 @@ fn outline_fit_checks(r: &mut Vec<String>) {
     check(&format!("contornear trazado y crear contornos: pocos nodos, a menos de 0,1 pt ({})", report.join("; ")), ok, r);
 }
 
+/// The knife, the eraser and «Geometría»: what they leave is cubic curves with few nodes (no
+/// quadratic ones, no runs of short straight pieces), within a tenth of a point of the exact
+/// result both ways; the knife cuts the chosen objects alone.
+fn cut_fit_checks(r: &mut Vec<String>) {
+    use crate::booleans::{flatten, flatten_tol, merge_areas, run, run_fit, run_polygons, BoolOp, FIT_TOL};
+    use crate::curvefit::{node_count, stray};
+    use kurbo::{BezPath, ParamCurveArclen as _, PathEl, Shape as _, Vec2};
+    /// A result against the exact one: at most `max` nodes, no quadratic curves, within 0.1 pt.
+    fn judge(name: &str, fit: &BezPath, exact: &BezPath, before: usize, max: usize, ok: &mut bool, report: &mut Vec<String>) {
+        let nodes = node_count(fit);
+        let err = stray(fit, exact, 0.005).max(stray(exact, fit, 0.005));
+        let quads = fit.elements().iter().any(|e| matches!(e, PathEl::QuadTo(..)));
+        *ok &= !fit.elements().is_empty() && !quads && err <= 0.1 && nodes <= max;
+        report.push(format!("{name} {nodes} nodos (sin ajustar {before}) a {err:.3} pt{}", if quads { ", con curvas cuadráticas" } else { "" }));
+    }
+    let placed = |g: &Geom, x: f64, y: f64| {
+        let mut b = g.to_bez();
+        b.apply_affine(Affine::translate((x, y)));
+        b
+    };
+    // The exact result (the outlines flattened very finely, nothing smoothed) and the one before
+    // the fitting (as «Geometría» made it: flattened and smoothed into many short pieces).
+    let exact = |op: BoolOp, items: &[&BezPath]| run_polygons(op, &items.iter().map(|p| flatten_tol(p, 1e-3)).collect::<Vec<_>>()).into_iter().next().unwrap_or_default();
+    let unfitted = |op: BoolOp, items: &[&BezPath]| run(op, &items.iter().map(|p| flatten(p)).collect::<Vec<_>>()).into_iter().next().map(|p| node_count(&p)).unwrap_or(0);
+    let star = Geom::Polygon { w: 260.0, h: 250.0, sides: 5, star: true, inner: 0.5, round: 0.0, twist: 0.0 };
+    let mut ok = true;
+    let mut report = vec![];
+    // «Geometría»: a circle taken from a rounded square, a circle added to a star, two crossing
+    // ellipses intersected and excluded.
+    let square = placed(&Geom::Rect { w: 220.0, h: 220.0, r: 30.0, rc: None, ck: None }, 120.0, 120.0);
+    let circle = placed(&Geom::Ellipse { w: 180.0, h: 180.0 }, 250.0, 30.0);
+    let star_p = placed(&star, 100.0, 470.0);
+    let circle2 = placed(&Geom::Ellipse { w: 150.0, h: 150.0 }, 290.0, 520.0);
+    let wide = placed(&Geom::Ellipse { w: 260.0, h: 140.0 }, 40.0, 300.0);
+    let tall = placed(&Geom::Ellipse { w: 140.0, h: 260.0 }, 120.0, 240.0);
+    for (name, op, a, b, max) in [("sustraer", BoolOp::Subtract, &square, &circle, 10), ("añadir", BoolOp::Add, &star_p, &circle2, 16), ("intersección", BoolOp::Intersect, &wide, &tall, 8), ("excluir", BoolOp::Xor, &wide, &tall, 24)] {
+        let fit = run_fit(op, &[a.clone(), b.clone()]).into_iter().next().unwrap_or_default();
+        judge(&format!("geometría {name}"), &fit, &exact(op, &[a, b]), unfitted(op, &[a, b]), max, &mut ok, &mut report);
+    }
+    // The knife: a straight line across a chosen star and a chosen circle, and across a square not
+    // chosen between them, which stays as it was.
+    let nd = crate::sample::NewDoc { title: "Cortar".into(), kind: DocKind::Vector, w: 595.0, h: 842.0, pages: 1, facing: false, margins: 36.0, columns: 1, gutter: 12.0, bleed: 0.0, dpi: 300.0, unit: Unit::Mm, color: ColorMode::Rgb, profile: None, transparent: false };
+    let mut tab = DocTab::new(crate::sample::new_document(&nd), None);
+    let add = |tab: &mut DocTab, geom: Geom, at: (f64, f64)| {
+        let id = tab.doc.new_id();
+        tab.insert(0, Node::new(id, "Figura", Kind::Shape(ShapeData { geom, fill: Paint::Solid(Rgba::BLACK), stroke: StrokeStyle::solid(Rgba::BLACK, 2.0), xf: Xf::translate(at.0, at.1), frame: false })))
+    };
+    let k_star = add(&mut tab, star.clone(), (40.0, 40.0));
+    let k_square = add(&mut tab, Geom::Rect { w: 100.0, h: 100.0, r: 0.0, rc: None, ck: None }, (310.0, 100.0));
+    let k_circle = add(&mut tab, Geom::Ellipse { w: 160.0, h: 160.0 }, (420.0, 60.0));
+    let outline_of = |tab: &DocTab, id: u64| tab.doc.get(id).and_then(crate::booleans::node_outline).unwrap_or_default();
+    let (star_o, square_o, circle_o) = (outline_of(&tab, k_star), outline_of(&tab, k_square), outline_of(&tab, k_circle));
+    tab.sel = vec![k_star, k_circle];
+    let (a, b) = (Point::new(10.0, 120.0), Point::new(590.0, 190.0));
+    let cuts = crate::cutting::knife_cuts(&tab, 0, a, b);
+    let cut_ids: Vec<u64> = cuts.iter().map(|c| c.0).collect();
+    let only_chosen = cut_ids.len() == 2 && cut_ids.contains(&k_star) && cut_ids.contains(&k_circle) && cuts.iter().all(|c| c.1.len() == 2);
+    // Each side of the line, as the knife makes them, against the exact pieces.
+    let dir = (b - a) / (b - a).hypot();
+    let left = Vec2::new(dir.y, -dir.x);
+    let half = |s: f64| {
+        let (p0, p1) = (a - dir * 2000.0, b + dir * 2000.0);
+        let mut h = BezPath::new();
+        h.move_to(p0);
+        h.line_to(p1);
+        h.line_to(p1 + left * 2000.0 * s);
+        h.line_to(p0 + left * 2000.0 * s);
+        h.close_path();
+        h
+    };
+    for (id, name, own, max) in [(k_star, "cuchilla estrella", &star_o, 12), (k_circle, "cuchilla círculo", &circle_o, 6)] {
+        let pieces = cuts.iter().find(|c| c.0 == id).map(|c| c.1.clone()).unwrap_or_default();
+        for (k, piece) in pieces.iter().enumerate() {
+            let fit = crate::booleans::node_outline(piece).unwrap_or_default();
+            let s = if k == 0 { 1.0 } else { -1.0 };
+            judge(&format!("{name} {}", k + 1), &fit, &exact(BoolOp::Intersect, &[own, &half(s)]), unfitted(BoolOp::Intersect, &[own, &half(s)]), max, &mut ok, &mut report);
+        }
+    }
+    crate::cutting::apply_cuts(&mut tab, cuts);
+    let square_kept = tab.doc.get(k_square).and_then(crate::booleans::node_outline).is_some_and(|p| p == square_o);
+    let chosen_pieces = tab.sel.len() == 4 && tab.doc.get(k_star).is_none() && tab.doc.get(k_circle).is_none();
+    ok &= only_chosen && square_kept && chosen_pieces;
+    report.push(format!("solo lo elegido {only_chosen}, el cuadrado sin elegir entero {square_kept}, las 4 piezas elegidas {chosen_pieces}"));
+    // The eraser: a stroke 16 pt wide across a circle (it loses that band), and one down across an
+    // S curve (cut in two where it passes).
+    let ft = FIT_TOL / 10.0;
+    let ring = Node::new(1, "Círculo", Kind::Shape(ShapeData { geom: Geom::Ellipse { w: 200.0, h: 200.0 }, fill: Paint::Solid(Rgba::BLACK), stroke: StrokeStyle::default(), xf: Xf::translate(100.0, 100.0), frame: false }));
+    let ring_o = crate::booleans::node_outline(&ring).unwrap_or_default();
+    let left_of = |n: &Node, nib: &BezPath| crate::cuttools::erase_vector(n, &merge_areas(&[(nib.clone(), false)], ft)).flatten().and_then(|m| crate::booleans::node_outline(&m)).unwrap_or_default();
+    let nib = crate::cuttools::eraser_outline(&[Point::new(80.0, 190.0), Point::new(320.0, 215.0)], 16.0, false, 1.0).unwrap_or_default();
+    let exact_ring = run_polygons(BoolOp::Subtract, &[flatten_tol(&ring_o, 1e-3), merge_areas(&[(nib.clone(), false)], 1e-3)]).into_iter().next().unwrap_or_default();
+    let before = run(BoolOp::Subtract, &[flatten(&ring_o), flatten(&nib)]).into_iter().next().map(|p| node_count(&p)).unwrap_or(0);
+    judge("borrador círculo", &left_of(&ring, &nib), &exact_ring, before, 12, &mut ok, &mut report);
+    let mut s_curve = BezPath::from_svg("M0 80 C40 -10 120 -10 150 50 S260 120 300 20").unwrap_or_default();
+    s_curve.apply_affine(Affine::translate((40.0, 150.0)));
+    let line = Node::new(2, "Línea", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(&s_curve)), fill: Paint::None, stroke: StrokeStyle::solid(Rgba::BLACK, 2.0), xf: Xf::default(), frame: false }));
+    let nib = crate::cuttools::eraser_outline(&[Point::new(190.0, 120.0), Point::new(190.0, 280.0)], 16.0, false, 1.0).unwrap_or_default();
+    let line_left = left_of(&line, &nib);
+    // The pieces lie on the curve, and only the part under the eraser is gone.
+    let len = |p: &BezPath| p.segments().map(|s| s.arclen(1e-6)).sum::<f64>();
+    let mut under = 0.0;
+    let mut prev: Option<Point> = None;
+    kurbo::flatten(s_curve.elements().iter().copied(), 1e-4, |el| {
+        if let PathEl::MoveTo(p) | PathEl::LineTo(p) = el {
+            if let Some(q) = prev.filter(|q| nib.contains(q.midpoint(p))) {
+                under += q.distance(p);
+            }
+            prev = Some(p);
+        }
+    });
+    let lost = len(&s_curve) - under - len(&line_left);
+    let on_curve = stray(&line_left, &s_curve, 0.005);
+    let quads = line_left.elements().iter().any(|e| matches!(e, PathEl::QuadTo(..)));
+    let pieces = line_left.elements().iter().filter(|e| matches!(e, PathEl::MoveTo(_))).count();
+    let line_nodes = node_count(&line_left);
+    ok &= pieces == 2 && !quads && on_curve <= 0.1 && lost.abs() <= 0.3 && line_nodes <= 8;
+    report.push(format!("borrador línea en S {pieces} piezas, {line_nodes} nodos (tenía {}) a {on_curve:.3} pt, longitud perdida de más {lost:.3} pt", node_count(&s_curve)));
+    check(&format!("cuchilla, borrador y geometría: curvas cúbicas de pocos nodos, a menos de 0,1 pt ({})", report.join("; ")), ok, r);
+}
+
+/// An artistic text with a contour (Silueta): it stays text, and its contour goes round its
+/// letters as they are (after a change of size and spacing too), inside its box, in SVG and in PDF.
+fn text_contour_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
+    let nd = crate::sample::NewDoc { title: "Silueta".into(), kind: DocKind::Vector, w: 595.0, h: 842.0, pages: 1, facing: false, margins: 36.0, columns: 1, gutter: 12.0, bleed: 0.0, dpi: 300.0, unit: Unit::Mm, color: ColorMode::Rgb, profile: None, transparent: false };
+    let mut tab = DocTab::new(crate::sample::new_document(&nd), None);
+    let cf = CharFmt { family: crate::text::DEFAULT_FAMILY.into(), style: "Bold".into(), size: 60.0, color: Rgba::hex(0x7B2CBF), ..CharFmt::default() };
+    let (mut n, story) = crate::sample::text_node(&mut tab.doc, "Silueta", 90.0, 110.0, 420.0, 80.0, vec![Para::new("Silueta", "[Párrafo básico]", cf, ParaFmt::default())], 1);
+    if let Kind::Text(t) = &mut n.kind {
+        t.kind = TextKind::Artistic;
+    }
+    let id = tab.insert(0, n);
+    tab.relayout(fonts);
+    let svg_plain = crate::export::svg_page(&tab, 0).matches("<path").count();
+    let pdf_plain = crate::pdfwrite::vector_pdf(&tab, fonts, &[0], None, None).len();
+    let c = Contour { dir: 0, steps: 3, offset: 4.0, corners: 1, fill: Rgba::hex(0xE9DDFB), stroke: Rgba::hex(0x7B5CFF) };
+    if let Some(n) = tab.doc.get_mut(id) {
+        n.vfx.contour = Some(c.clone());
+    }
+    // The outermost step's box, the letters' box and the object's box (page units).
+    let measure = |tab: &DocTab| -> Option<(kurbo::Rect, kurbo::Rect, kurbo::Rect)> {
+        let n = tab.doc.get(id)?;
+        let Kind::Text(t) = &n.kind else { return None };
+        let fl = tab.layouts.get(&t.story).and_then(|l| l.frame(id))?;
+        let outer = crate::contour::text_page_steps(fl, n.vfx.contour.as_ref()?, t.xf.a()).first()?.0.clone();
+        let mut letters = crate::render::glyph_outline(fl);
+        letters.apply_affine(t.xf.a());
+        Some((kurbo::Shape::bounding_box(&outer), kurbo::Shape::bounding_box(&letters), n.box_page_bounds()?))
+    };
+    let reach = c.offset * c.steps as f64;
+    let round = |m: Option<(kurbo::Rect, kurbo::Rect, kurbo::Rect)>| {
+        m.is_some_and(|(o, l, b)| {
+            let want = l.inflate(reach - 0.5, reach - 0.5);
+            o.x0 <= want.x0 && o.y0 <= want.y0 && o.x1 >= want.x1 && o.y1 >= want.y1 && b.x0 <= o.x0 + 0.01 && b.y0 <= o.y0 + 0.01 && b.x1 >= o.x1 - 0.01 && b.y1 >= o.y1 - 0.01
+        })
+    };
+    let before = measure(&tab);
+    let svg_ok = crate::export::svg_page(&tab, 0).matches("<path").count() == svg_plain + 3;
+    let pdf_ok = crate::pdfwrite::vector_pdf(&tab, fonts, &[0], None, None).len() > pdf_plain;
+    // Bigger letters, spaced wider.
+    if let Some(s) = tab.doc.story_mut(story) {
+        for p in &mut s.paras {
+            let n = p.len();
+            p.format_range(0, n, &|c: &mut CharFmt| {
+                c.size = 84.0;
+                c.tracking = 120.0;
+            });
+        }
+    }
+    tab.touch();
+    tab.relayout(fonts);
+    let after = measure(&tab);
+    let grew = before.zip(after).is_some_and(|(b, a)| a.0.width() > b.0.width() + 20.0);
+    let still_text = matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Text(t)) if t.kind == TextKind::Artistic);
+    let (first, second) = (round(before), round(after));
+    check(&format!("silueta en un texto artístico: sigue siendo texto y rodea sus letras, también al cambiar tamaño y espaciado, dentro de su caja, en SVG y en PDF (rodea {first}/{second}, crece {grew}, texto {still_text}, SVG {svg_ok}, PDF {pdf_ok})"), first && second && grew && still_text && svg_ok && pdf_ok, r);
+}
+
 fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     // Guides: inclined ones found and snapped to, older documents', from objects, Font's once.
     for (name, ok) in crate::guides::self_checks() {
+        check(&name, ok, r);
+    }
+    // Font families written and read back; snapping turned on and off by blocks.
+    for (name, ok) in crate::fontmode::self_checks().into_iter().chain(crate::snapping::self_checks()) {
         check(&name, ok, r);
     }
     pack_stitch_checks(fonts, r);
@@ -2569,6 +2758,8 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     table_and_shape_checks(r);
     blend_and_page_checks(fonts, r);
     outline_fit_checks(r);
+    cut_fit_checks(r);
+    text_contour_checks(fonts, r);
     // A rectangle turned 30°: its box turns with it, and scaling along its own sides changes its
     // size (not its turn or its outline).
     {
@@ -2616,7 +2807,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
         };
         check("modos de color RGB, CMYK, LAB, gris y HDR con sus perfiles; simulación CMYK y L*a*b*", modes_ok && lab_ok && proof_ok, r);
     }
-    // The composer: Spanish hyphenation, the Paragraph Composer's even lines, tabs to their stops,
+    // The composer: Spanish hyphenation, the paragraph composer's even lines, tabs to their stops,
     // list numbers in roman, wider letters.
     {
         let mut doc = crate::sample::sample_document();
@@ -2653,7 +2844,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
         let roman = crate::compose::list_number(4, NumStyle::UpperRoman) == "IV" && crate::compose::list_number(28, NumStyle::LowerAlpha) == "ab";
         check(&format!("composición: sílabas en español, párrafo justificado parejo, tabulación a la derecha, escala horizontal, listas romanas ({} líneas; parejo {even}, sílabas {hyphenated}, tab {tab_ok}, ancho {wide_ok}, romanas {roman}; fines {:?})", lines.len(), lines.iter().map(|x| (x.end, x.carets.last().copied().unwrap_or(0.0).round())).collect::<Vec<_>>()), even && hyphenated && tab_ok && wide_ok && roman, r);
     }
-    // Text as InDesign and Affinity lay it out: a footnote at the foot of its column, a table of
+    // Text as professional layout apps lay it out: a footnote at the foot of its column, a table of
     // contents from a heading style with its Lienzo number, a hyperlink live in the PDF, and an
     // RTF document read with its styles (a heading style, bold text, a footnote).
     {

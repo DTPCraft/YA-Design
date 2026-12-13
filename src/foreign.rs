@@ -1,7 +1,7 @@
-//! Opening other programs' files as editable PressCraft documents: PDF and Adobe Illustrator
+//! Opening other programs' files as editable YA! Design documents: PDF and AI
 //! (`.ai`, PDF inside) through pdfread.rs — paths with their fills, strokes and gradients,
 //! pictures, text as editable artistic text, layers (optional content), opacity and blend
-//! modes, clipping — and VectorCraft (`.vectorcraft`) and TraceDraw (`.tdraw`) drawings, their
+//! modes, clipping — and VECTORCRAFT (`.vectorcraft`) and TDRAW (`.tdraw`) drawings, their
 //! layers, groups, paths, fills, strokes, gradients, opacity and pictures.
 
 use crate::model::*;
@@ -34,7 +34,7 @@ fn rgba(c: [f32; 4], alpha: f32) -> Rgba {
     Rgba { r: c[0], g: c[1], b: c[2], a: (c[3] * alpha).clamp(0.0, 1.0) }
 }
 
-/// A PDF paint as a PressCraft one, gradients placed in the shape's own box `bb`.
+/// A PDF paint as a YA! Design one, gradients placed in the shape's own box `bb`.
 fn paint_of(p: &pr::Paint, alpha: f32, bb: Rect) -> Paint {
     let unit = |q: Point| [(q.x - bb.x0) / bb.width().max(1e-6), (q.y - bb.y0) / bb.height().max(1e-6)];
     let stops = |s: &[(f32, [f32; 4])]| -> Vec<(f32, Rgba)> { s.iter().map(|(t, c)| (*t, rgba(*c, alpha))).collect() };
@@ -137,7 +137,7 @@ fn text_node(doc: &mut Document, t: &pr::TextItem) -> Option<Node> {
     Some(n)
 }
 
-/// A PDF or Illustrator file as a document: each page with its layers.
+/// A PDF or AI file as a document: each page with its layers.
 pub fn import_pdf(bytes: &[u8], title: &str) -> Result<Document, String> {
     let pdf = pr::parse(bytes)?;
     let first = pdf.pages.first().ok_or("el PDF no tiene Lienzos")?;
@@ -237,7 +237,7 @@ pub fn import_pdf(bytes: &[u8], title: &str) -> Result<Document, String> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// VectorCraft and TraceDraw (JSON drawings)
+// VECTORCRAFT and TDRAW (JSON drawings)
 
 fn num(v: &serde_json::Value, k: &str) -> Option<f64> {
     v.get(k).and_then(|x| x.as_f64())
@@ -500,10 +500,10 @@ fn json_node(v: &serde_json::Value, parent: Affine, images: &dyn Fn(&str) -> Opt
     out.push(finish(n));
 }
 
-/// A VectorCraft drawing (JSON, its pictures as PNG data after it) or a TraceDraw drawing
+/// A VECTORCRAFT drawing (JSON, its pictures as PNG data after it) or a TDRAW drawing
 /// (gzipped JSON) as a document: its artboards or pages, layers, groups and shapes.
 pub fn import_json_drawing(bytes: &[u8], title: &str) -> Result<Document, String> {
-    // TraceDraw: gzip.
+    // TDRAW: gzip.
     let data: Vec<u8> = if bytes.starts_with(&[0x1F, 0x8B]) {
         let mut d = flate2_gunzip(bytes).ok_or("el dibujo comprimido está dañado")?;
         d.truncate(512 << 20);
@@ -511,7 +511,7 @@ pub fn import_json_drawing(bytes: &[u8], title: &str) -> Result<Document, String
     } else {
         bytes.to_vec()
     };
-    // VectorCraft keeps its pictures after the JSON: the JSON is the first complete value.
+    // VECTORCRAFT keeps its pictures after the JSON: the JSON is the first complete value.
     let mut de = serde_json::Deserializer::from_slice(&data).into_iter::<serde_json::Value>();
     let root = de.next().ok_or("el archivo está vacío")?.map_err(|e| format!("no es un dibujo legible: {e}"))?;
     let json_end = de.byte_offset();
@@ -551,11 +551,11 @@ pub fn import_json_drawing(bytes: &[u8], title: &str) -> Result<Document, String
         crate::fileio::pixmap_from_rgba(img.width(), img.height(), img.as_raw())
     };
     let doc_v = root.get("document").unwrap_or(&root);
-    // Pages: TraceDraw's «pages», VectorCraft's «artboards», or the drawing itself.
+    // Pages: TDRAW's «pages», VECTORCRAFT's «artboards», or the drawing itself.
     let boards: Vec<serde_json::Value> = doc_v.get("pages").or_else(|| doc_v.get("artboards")).and_then(|p| p.as_array()).cloned().unwrap_or_else(|| vec![doc_v.clone()]);
     let mm = |v: &serde_json::Value, k: &str| -> Option<f64> {
         let x = num(v, k)?;
-        // TraceDraw measures pages in millimetres.
+        // TDRAW measures pages in millimetres.
         let unit = v.get("unit").or_else(|| doc_v.get("unit")).and_then(|u| u.as_str()).unwrap_or("");
         Some(if unit == "mm" || (bytes.starts_with(&[0x1F, 0x8B]) && unit.is_empty()) { x * 72.0 / 25.4 } else { x })
     };
@@ -583,7 +583,7 @@ pub fn import_json_drawing(bytes: &[u8], title: &str) -> Result<Document, String
         transparent: false,
     });
     let mut next = doc.next_id.max(1) + 1_000;
-    // Layers shared by every artboard (VectorCraft) or each page's own (TraceDraw).
+    // Layers shared by every artboard (VECTORCRAFT) or each page's own (TDRAW).
     let shared = doc_v.get("layers").and_then(|l| l.as_array()).cloned();
     for (pi, b) in boards.iter().enumerate().take(500) {
         let (w, h) = size(b);
@@ -624,7 +624,7 @@ pub fn import_json_drawing(bytes: &[u8], title: &str) -> Result<Document, String
     Ok(doc)
 }
 
-/// Gzip's members joined (TraceDraw's file).
+/// Gzip's members joined (a TDRAW file).
 fn flate2_gunzip(d: &[u8]) -> Option<Vec<u8>> {
     // Header: magic, method, flags, mtime, xfl, os; then the optional parts flags name.
     if d.len() < 18 || d[0] != 0x1F || d[1] != 0x8B || d[2] != 8 {
@@ -657,18 +657,18 @@ fn find(h: &[u8], n: &[u8], from: usize) -> Option<usize> {
     h[from..].windows(n.len()).position(|w| w == n).map(|p| p + from)
 }
 
-/// Opens a file of another program by what it holds: PDF and Illustrator, VectorCraft and
-/// TraceDraw. CorelDRAW's own format is closed: it says how to bring the drawing in.
+/// Opens a file of another program by what it holds: PDF and AI, VECTORCRAFT and
+/// TDRAW. CDR, CDT and CMX are closed formats: it says how to bring the drawing in.
 pub fn open_foreign(path: &std::path::Path, bytes: &[u8], title: &str) -> Result<Document, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if ext == "cdr" || ext == "cdt" || ext == "cmx" {
-        return Err("Los archivos de CorelDRAW usan un formato cerrado. En CorelDRAW (o TraceDraw) guárdalo como PDF, SVG o AI y ábrelo aquí: se conservan capas, trazados, degradados y transparencias.".into());
+        return Err("Los archivos CDR, CDT y CMX usan un formato cerrado. En su programa, guárdalo como PDF, SVG o AI y ábrelo aquí: se conservan capas, trazados, degradados y transparencias.".into());
     }
     if bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
         return import_pdf(bytes, title);
     }
     if ext == "ai" {
-        return Err("Este archivo de Illustrator se guardó sin contenido PDF; en Illustrator, guárdalo con «Crear archivo compatible con PDF».".into());
+        return Err("Este archivo AI se guardó sin contenido PDF; en su programa, guárdalo con «Crear archivo compatible con PDF».".into());
     }
     import_json_drawing(bytes, title)
 }

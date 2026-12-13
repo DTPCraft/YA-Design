@@ -118,7 +118,7 @@ enum Deform {
     Perspective,
 }
 
-/// The deformations as one list (Illustrator's warps, the envelope's shapes and the perspective),
+/// The deformations as one list (the warps, the envelope's shapes and the perspective),
 /// and the chosen one's controls; their handles on the Lienzo are the Envoltura and Perspectiva
 /// tools'.
 pub fn deform_options(ui: &mut egui::Ui, _pal: &crate::theme::Pal, v: &mut VectorFx) {
@@ -204,7 +204,7 @@ pub fn deform_options(ui: &mut egui::Ui, _pal: &crate::theme::Pal, v: &mut Vecto
     }
 }
 
-/// The extrusion's options (CorelDRAW's and TraceDraw's, in Pixelmator's look): its kind, depth,
+/// The extrusion's options: its kind, depth,
 /// direction and far face, its colour (one, the object's or shaded), the light and a bevel.
 pub fn extrude_options(ui: &mut egui::Ui, pal: &crate::theme::Pal, ex: &mut Option<Extrude>) {
     use crate::theme::{pslider, segmented};

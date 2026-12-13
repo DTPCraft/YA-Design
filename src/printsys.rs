@@ -1,7 +1,7 @@
 //! Sending the sheets to a printer's queue, the way each system does it:
 //!
 //! - macOS and Linux: CUPS. The printers come from `lpstat`, the job goes with `lp` (or `lpr`
-//!   where there's no `lp`) as the PDF PressCraft made, and CUPS answers with the job's number.
+//!   where there's no `lp`) as the PDF YA! Design made, and CUPS answers with the job's number.
 //! - Windows: its own printing. The printers come from the spooler (EnumPrinters, the default from
 //!   GetDefaultPrinter) and each sheet's picture is drawn on the printer (StartDoc, StartPage,
 //!   StretchDIBits, EndPage, EndDoc): the job is in the chosen printer's queue without any other

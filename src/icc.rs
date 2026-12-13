@@ -1,6 +1,6 @@
-//! Colour profiles (ICC) for each colour mode, Affinity's way: the ones built into PressCraft
+//! Colour profiles (ICC) for each colour mode: the ones built into YA! Design
 //! (sRGB, Display P3, Adobe RGB, ProPhoto, Rec. 2020; linear and HDR spaces; grey gammas;
-//! CIE L*a*b*) and the ones installed on this computer (macOS's ColorSync folders and Adobe's,
+//! CIE L*a*b*) and the ones installed on this computer (macOS's ColorSync and application folders,
 //! Windows' colour folder, Linux's). Each one's header says its colour space (CMYK, RGB, grey,
 //! Lab) and what it is for; its description tag gives its name. A document chooses one for its
 //! mode (at creation and in its setup): colours show through it on screen and in what it
@@ -180,7 +180,7 @@ pub const SRGB_LINEAR: &str = "sRGB IEC61966-2.1 (lineal)";
 pub const LAB_D50: &str = "CIE L*a*b* D50";
 pub const GRAY_22: &str = "Gris gamma 2.2";
 
-/// PressCraft's own profiles, for every computer: (name, the mode they serve).
+/// YA! Design's own profiles, for every computer: (name, the mode they serve).
 const BUILTIN: [(&str, ColorMode); 15] = [
     (SRGB, ColorMode::Rgb),
     ("Display P3", ColorMode::Rgb),
@@ -199,7 +199,7 @@ const BUILTIN: [(&str, ColorMode); 15] = [
     (LAB_D50, ColorMode::Lab),
 ];
 
-/// Whether `name` is one of PressCraft's own profiles.
+/// Whether `name` is one of YA! Design's own profiles.
 pub fn is_builtin(name: &str) -> bool {
     BUILTIN.iter().any(|(n, _)| *n == name)
 }
@@ -245,7 +245,7 @@ pub fn space_of(mode: ColorMode) -> Space {
     }
 }
 
-/// The profiles a mode can use: PressCraft's own first, then the ones installed on the computer
+/// The profiles a mode can use: YA! Design's own first, then the ones installed on the computer
 /// in that colour space (an HDR document lists every RGB profile, its linear ones first).
 pub fn choices(mode: ColorMode) -> Vec<String> {
     let mut v: Vec<String> = BUILTIN.iter().filter(|(_, m)| *m == mode).map(|(n, _)| n.to_string()).collect();
@@ -297,7 +297,7 @@ pub fn load(name: &str) -> Option<Arc<moxcms::ColorProfile>> {
     p
 }
 
-/// A profile's bytes, to carry in a PDF: the installed file, or PressCraft's own written out.
+/// A profile's bytes, to carry in a PDF: the installed file, or YA! Design's own written out.
 pub fn bytes(name: &str) -> Option<Vec<u8>> {
     if let Some(p) = builtin(name) {
         return p.encode().ok();

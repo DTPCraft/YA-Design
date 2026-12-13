@@ -1,8 +1,8 @@
-//! macOS: PressCraft started from its bare program file (as Craft Anything and `cargo run` start
-//! it) runs again from an app bundle beside that file, so the system knows it as PressCraft (bundle
-//! id `app.presscraft`). FontCraft finds the running PressCraft by that id; a bare program has none,
-//! and FontCraft never found it. The first process waits for the bundled one and ends with it; the
-//! bundled one ends if the first is stopped.
+//! macOS: YA! Design started from its bare program file (as Craft Anything and `cargo run` start
+//! it) runs again from an app bundle beside that file, so the system knows it as YA! Design (bundle
+//! id `app.yadesign`). YA! Font finds the running YA! Design by that id (and by the one it had as
+//! PressCraft); a bare program has none, and YA! Font never found it. The first process waits for
+//! the bundled one and ends with it; the bundled one ends if the first is stopped.
 
 use std::path::Path;
 
@@ -14,11 +14,11 @@ fn info_plist() -> String {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>app.presscraft</string>
-  <key>CFBundleName</key><string>PressCraft</string>
-  <key>CFBundleDisplayName</key><string>PressCraft</string>
-  <key>CFBundleExecutable</key><string>PressCraft</string>
-  <key>CFBundleIconFile</key><string>PressCraft</string>
+  <key>CFBundleIdentifier</key><string>app.yadesign</string>
+  <key>CFBundleName</key><string>YA! Design</string>
+  <key>CFBundleDisplayName</key><string>YA! Design</string>
+  <key>CFBundleExecutable</key><string>YADesign</string>
+  <key>CFBundleIconFile</key><string>YADesign</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundleVersion</key><string>{version}</string>
@@ -43,11 +43,11 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Runs PressCraft again from `PressCraft.app` beside its program file when it was started from the
+/// Runs YA! Design again from `YA! Design.app` beside its program file when it was started from the
 /// bare file for the person to use; returns the bundled run's exit code (None: carry on here —
 /// already in a bundle, a check or a command-line use, or the bundle couldn't be made).
 pub fn relaunch_in_bundle(args: &[String]) -> Option<i32> {
-    for var in ["PRESSCRAFT_BUNDLED", "PRESSCRAFT_TEST", "PRESSCRAFT_NO_BUNDLE"] {
+    for var in ["YADESIGN_BUNDLED", "YADESIGN_TEST", "YADESIGN_NO_BUNDLE"] {
         if std::env::var_os(var).is_some() {
             return None;
         }
@@ -61,9 +61,9 @@ pub fn relaunch_in_bundle(args: &[String]) -> Option<i32> {
     if exe.to_string_lossy().contains(".app/Contents/MacOS/") {
         return None;
     }
-    let bundle = exe.parent()?.join("PressCraft.app");
+    let bundle = exe.parent()?.join("YA! Design.app");
     let contents = bundle.join("Contents");
-    let inner = contents.join("MacOS/PressCraft");
+    let inner = contents.join("MacOS/YADesign");
     std::fs::create_dir_all(contents.join("MacOS")).ok()?;
     std::fs::create_dir_all(contents.join("Resources")).ok()?;
     let plist = info_plist();
@@ -79,15 +79,15 @@ pub fn relaunch_in_bundle(args: &[String]) -> Option<i32> {
         }
     }
     // Its icon in the Dock and the Finder.
-    let icns = contents.join("Resources/PressCraft.icns");
+    let icns = contents.join("Resources/YADesign.icns");
     if !icns.is_file() {
-        let tmp = std::env::temp_dir().join(format!("presscraft-icons-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("yadesign-icons-{}", std::process::id()));
         if crate::icons::write_app_icons(&tmp).is_ok() {
-            let _ = std::fs::copy(tmp.join("presscraft.icns"), &icns);
+            let _ = std::fs::copy(tmp.join("yadesign.icns"), &icns);
         }
         let _ = std::fs::remove_dir_all(&tmp);
     }
-    let mut child = std::process::Command::new(&inner).args(&args[1..]).env("PRESSCRAFT_BUNDLED", "1").env("PRESSCRAFT_PARENT", std::process::id().to_string()).spawn().ok()?;
+    let mut child = std::process::Command::new(&inner).args(&args[1..]).env("YADESIGN_BUNDLED", "1").env("YADESIGN_PARENT", std::process::id().to_string()).spawn().ok()?;
     let status = child.wait().ok()?;
     Some(status.code().unwrap_or(0))
 }
@@ -95,7 +95,7 @@ pub fn relaunch_in_bundle(args: &[String]) -> Option<i32> {
 /// In the bundled run: when the first process is stopped (Craft Anything closes what it started),
 /// this one ends too.
 pub fn follow_parent() {
-    let Some(parent) = std::env::var("PRESSCRAFT_PARENT").ok().and_then(|p| p.parse::<u32>().ok()) else { return };
+    let Some(parent) = std::env::var("YADESIGN_PARENT").ok().and_then(|p| p.parse::<u32>().ok()) else { return };
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(800));
         if std::os::unix::process::parent_id() != parent {

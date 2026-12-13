@@ -1,7 +1,7 @@
-//! The Deck mode: zooming presentations, Sozi's way. The content is laid out freely on a Lienzo
+//! The Deck mode: zooming presentations. The content is laid out freely on a Lienzo
 //! (as large as wanted); the presentation is a list of views of it (frames: a centre, a width, an
 //! angle) that a camera flies between, zooming, panning and turning, each transition with its
-//! duration and easing, and optionally moving on by itself. It is projected from PressCraft
+//! duration and easing, and optionally moving on by itself. It is projected from YA! Design
 //! (full screen, the keys and clicks move on) and exported as one web page (the Lienzo as SVG
 //! and a small player) that any browser shows the same way.
 
@@ -32,7 +32,7 @@ pub struct DeckFrame {
     pub notes: String,
     /// How the presentation gets to it.
     pub transition: Transition,
-    /// A flight's zoom on the way (Sozi's relative zoom): how far the camera goes out (positive)
+    /// A flight's zoom on the way (a relative zoom): how far the camera goes out (positive)
     /// or in (negative) halfway, in percent.
     pub zoom: f64,
     /// Listed in the player's list of views.
@@ -48,7 +48,7 @@ impl Default for DeckFrame {
 /// How the presentation moves on to a view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Transition {
-    /// The camera flies there, going out on the way (Sozi's).
+    /// The camera flies there, going out on the way.
     #[default]
     Flight,
     /// The camera goes straight there.
@@ -83,7 +83,7 @@ impl Transition {
     }
 }
 
-/// A presentation: its views, its proportions and how it's shown (Sozi's presentation options).
+/// A presentation: its views, its proportions and how it's shown (presentation options).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Deck {
@@ -114,7 +114,7 @@ impl Default for Deck {
 /// The proportions offered (width, height).
 pub const ASPECTS: [(f64, f64); 7] = [(16.0, 9.0), (16.0, 10.0), (4.0, 3.0), (3.2, 2.0), (21.0, 9.0), (1.0, 1.0), (9.0, 16.0)];
 
-/// Sozi's timing functions.
+/// The transitions' timing functions.
 pub const EASES: [&str; 6] = ["Lineal", "Suave", "Con rebote", "Acelerar", "Frenar", "Acelerar y frenar"];
 
 fn ease(kind: u8, t: f64) -> f64 {
@@ -153,7 +153,7 @@ impl Cam {
         Cam { cx: f.cx, cy: f.cy, w: f.w.max(1.0), angle: f.angle }
     }
     /// Between two cameras: the zoom by its logarithm, so the flight feels even (and goes out
-    /// a little when the two are far apart, as Sozi's does: `zoom` percent, 0 straight).
+    /// a little when the two are far apart: `zoom` percent, 0 straight).
     fn lerp(a: Cam, b: Cam, t: f64, zoom: f64) -> Cam {
         let dist = ((b.cx - a.cx).powi(2) + (b.cy - a.cy).powi(2)).sqrt();
         let k = (zoom / 100.0).clamp(-0.9, 2.0);
@@ -423,7 +423,7 @@ impl App {
             }
             crate::theme::checkbox(ui, &mut d.loops, "Al terminar, volver al principio");
         });
-        // Sozi's defaults for new views and its player's options.
+        // The defaults for new views and the player's options.
         crate::theme::fold_section(ui, &pal, "deck-defaults", "Transición por omisión", false, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Transición");
@@ -692,7 +692,7 @@ impl App {
                 }
             }
         }
-        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("deck-show"));
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("deck-show"));
         let painter = ctx.layer_painter(layer);
         painter.rect_filled(screen, 0.0, Color32::from_rgb((d.background.r * 255.0) as u8, (d.background.g * 255.0) as u8, (d.background.b * 255.0) as u8));
         match (&show.sharp, resting) {
@@ -728,7 +728,7 @@ impl App {
         let label = format!("{} / {}{}", show.at + 1, d.frames.len(), if target.name.is_empty() { String::new() } else { format!(" · {}", target.name) });
         painter.text(Pos2::new(screen.center().x, screen.bottom() - 18.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.0), Color32::from_white_alpha(90));
         // The presentation takes the keys and the pointer while it's shown.
-        egui::Area::new(egui::Id::new("deck-show-catch")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("deck-show-catch")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
             ui.allocate_exact_size(screen.size(), egui::Sense::click());
         });
         ctx.request_repaint();

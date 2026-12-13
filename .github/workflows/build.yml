@@ -2,11 +2,11 @@ name: Compilar
 
 # One universal installer per system, each with both processors inside; when installed it sees
 # which one the computer has and installs that one:
-#   macOS    PressCraft-<versión>-macOS.dmg            Apple Silicon and Intel in one app
-#   Windows  PressCraft-<versión>-Windows-Setup.exe    x64 and ARM64
-#   Linux    presscraft_<versión>_all.deb              amd64 and arm64
-#   Android  PressCraft-<versión>-Android.apk          ARM64 and x64
-#   iPhone and iPad  PressCraft-<versión>-iOS.ipa      ARM64, with an ad-hoc signature (AltStore,
+#   macOS    YA-Design-<versión>-macOS.dmg             Apple Silicon and Intel in one app
+#   Windows  YA-Design-<versión>-Windows-Setup.exe     x64 and ARM64
+#   Linux    yadesign_<versión>_all.deb                amd64 and arm64
+#   Android  YA-Design-<versión>-Android.apk           ARM64 and x64
+#   iPhone and iPad  YA-Design-<versión>-iOS.ipa       ARM64, with an ad-hoc signature (AltStore,
 #                                                       Sideloadly or Xcode install it)
 # A tag like v0.3.0 also publishes the installers as a GitHub release.
 
@@ -37,14 +37,14 @@ jobs:
       - name: Compilar la app universal y el .dmg
         run: bash packaging/macos/build-dmg.sh
       - name: Comprobaciones
-        run: target/aarch64-apple-darwin/release/PressCraft --selftest
+        run: target/aarch64-apple-darwin/release/YADesign --selftest
       - name: Probar el .dmg
         env:
           CHECK_DMG_STRICT: "1"
         run: bash packaging/macos/check-dmg.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: PressCraft-macOS
+          name: YA-Design-macOS
           path: target/dist/*.dmg
 
   windows:
@@ -77,7 +77,7 @@ jobs:
         run: ./packaging/windows/check-installer.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: PressCraft-Windows
+          name: YA-Design-Windows
           path: target/dist/*.exe
 
   linux:
@@ -106,7 +106,7 @@ jobs:
         run: docker run --rm --platform linux/arm64 -v "$PWD:/w" -w /w ubuntu:22.04 bash -c "apt-get update -qq > /dev/null && bash packaging/linux/check-deb.sh"
       - uses: actions/upload-artifact@v4
         with:
-          name: PressCraft-Linux
+          name: YA-Design-Linux
           path: target/dist/*.deb
 
   ios:
@@ -125,7 +125,7 @@ jobs:
         run: bash packaging/ipados/check-ipa.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: PressCraft-iOS
+          name: YA-Design-iOS
           path: target/dist/*.ipa
 
   android:
@@ -138,7 +138,7 @@ jobs:
           targets: aarch64-linux-android, x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
       - name: cargo-apk
-        # The version that was checked to build PressCraft's APK.
+        # The version that was checked to build YA! Design's APK.
         run: cargo install cargo-apk --version 0.10.0 --locked
       - name: Plataforma Android 34
         run: |
@@ -152,14 +152,14 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          KS="$RUNNER_TEMP/presscraft.keystore"
+          KS="$RUNNER_TEMP/yadesign.keystore"
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$KS"
             PASS="$KEYSTORE_PASSWORD"
           else
             KEYTOOL="$(command -v keytool || echo "$JAVA_HOME/bin/keytool")"
-            "$KEYTOOL" -genkeypair -keystore "$KS" -alias presscraft -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass android -keypass android -dname "CN=PressCraft, O=PressCraft, C=ES"
+            "$KEYTOOL" -genkeypair -keystore "$KS" -alias yadesign -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android -dname "CN=YA Design, O=YA Design, C=ES"
             PASS=android
           fi
           echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
@@ -167,15 +167,15 @@ jobs:
       - name: Compilar el APK
         # Without --target it builds every processor in mobile/Cargo.toml (ARM64 and x64) into
         # one APK; Android installs the part for its own processor.
-        run: cargo apk build -p presscraft-mobile --release
+        run: cargo apk build -p yadesign-mobile --release
       - name: Nombre con la versión
         run: |
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           mkdir -p target/dist
-          cp target/release/apk/PressCraft.apk "target/dist/PressCraft-$VERSION-Android.apk"
+          cp target/release/apk/YADesign.apk "target/dist/YA-Design-$VERSION-Android.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: PressCraft-Android
+          name: YA-Design-Android
           path: target/dist/*.apk
 
   publicar:
@@ -194,4 +194,4 @@ jobs:
       - name: Crear la versión con los instaladores
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "PressCraft ${GITHUB_REF_NAME#v}" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "YA! Design ${GITHUB_REF_NAME#v}" --generate-notes

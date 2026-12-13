@@ -1,6 +1,6 @@
-//! What the Texto menu's style, note, list and contents commands do (InDesign's and Affinity's):
+//! What the Texto menu's style, note, list and contents commands do:
 //! - a style changed reaches the styles based on it and the text in it, except what they set
-//!   themselves (InDesign's way: a local change stays);
+//!   themselves (a local change stays);
 //! - unused styles go; styles come in from another file;
 //! - footnotes and endnotes are inserted at the caret and edited;
 //! - list levels go up and down, numbering starts again;
@@ -730,7 +730,7 @@ impl App {
                 let line = if ln.letter || ln.pages.is_empty() || !spec.numbers {
                     ln.text.clone()
                 } else if alpha {
-                    // LibreOffice's way: the entry, a comma, its Lienzos.
+                    // The entry, a comma, its Lienzos.
                     format!("{}, {}", ln.text, ln.pages)
                 } else {
                     st.para.tabs = vec![TabStop { pos: frame_w.max(40.0) - st.para.right_indent, align: TabAlign::Right, leader: spec.leader.clone() }];

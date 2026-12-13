@@ -235,7 +235,7 @@ impl App {
         let lib = self.tab().map(|t| t.doc.library.clone()).unwrap_or_default();
         let mut close = escape;
         // The options' height (from the frame before): the view sits in the middle of it.
-        let col_key = egui::Id::new("corner-editor-options-h");
+        let col_key = egui::Id::unique("corner-editor-options-h");
         let col_h: f32 = ui.data(|d| d.get_temp(col_key)).unwrap_or(230.0);
         ui.horizontal_top(|ui| {
             // A rectangle's corner, large: nodes and handles are dragged, its empty space moves
@@ -388,7 +388,7 @@ impl App {
         close
     }
 
-    /// The editor's view: a rectangle's corner cut by the profile (as PressCraft draws it), the
+    /// The editor's view: a rectangle's corner cut by the profile (as YA! Design draws it), the
     /// square corner it replaces, and the profile's nodes and handles to drag.
     fn corner_canvas(&mut self, ui: &mut egui::Ui, r: Rect, resp: &egui::Response, ed: &mut CornerEdit) {
         let pal = self.pal;
@@ -419,7 +419,7 @@ impl App {
             }
         }
         // Keep the view still while a point is dragged (it would run away from the pointer).
-        let key = ui.id().with("corner-view");
+        let key = ui.scope_id().with("corner-view");
         let view: Option<(f64, Point)> = if ed.drag.is_some() { ui.data(|d| d.get_temp(key)) } else { None };
         let (s, c) = view.unwrap_or_else(|| {
             let s = ((r.width() as f64 - 50.0) / bb.width().max(1e-6)).min((r.height() as f64 - 50.0) / bb.height().max(1e-6));
@@ -450,7 +450,7 @@ impl App {
             let v = to_screen * q;
             Pos2::new(v.x as f32, v.y as f32)
         };
-        // The rectangle's corner drawn as PressCraft draws it: its fill and its line.
+        // The rectangle's corner drawn as YA! Design draws it: its fill and its line.
         let ppp = ui.ctx().pixels_per_point();
         let (w, h) = (((r.width() * ppp).ceil() as u32).max(1), ((r.height() * ppp).ceil() as u32).max(1));
         if let Some(mut pm) = tiny_skia::Pixmap::new(w, h) {
@@ -548,7 +548,7 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=cornereditor (the corner editor open on a rectangle's own corner) and
+    /// YADESIGN_TEST=cornereditor (the corner editor open on a rectangle's own corner) and
     /// =cornercustom (rectangles with the document's own corners, one chosen with its options):
     /// corners made from paths drawn on the Lienzo, which stay beside them.
     pub(crate) fn test_custom_corners(&mut self, editor: bool) {

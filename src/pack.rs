@@ -1,4 +1,4 @@
-//! Pack: packaging dielines, as templatemaker.nl and Pacdora make them, in PressCraft's look. A
+//! Pack: packaging dielines, as packaging design tools make them, in YA! Design's look. A
 //! package is an object of any document (Geom::Pack): the flat net of a box drawn from its
 //! measurements — its panels, the folds between them (creases, dashed), its outline (the cut),
 //! glue areas and the bleed — which also folds up in 3D with the document's artwork on its
@@ -3551,7 +3551,7 @@ pub fn pdf(net: &Net, p: &Package) -> Vec<u8> {
         format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
         sep("Corte", p.cut),
         sep("Hendido", p.crease),
-        format!("<< /Title ({}) /Producer (PressCraft) >>", p.kind.name().chars().filter(|c| c.is_ascii()).collect::<String>()),
+        format!("<< /Title ({}) /Producer (YA! Design) >>", p.kind.name().chars().filter(|c| c.is_ascii()).collect::<String>()),
     ];
     let mut out: Vec<u8> = b"%PDF-1.6\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets = vec![];
@@ -3619,11 +3619,11 @@ mod tests {
     }
 
     /// Every kind builds a dieline (faces, a cut, folds), folds up in 3D and exports.
-    /// PRESSCRAFT_PACK_PREVIEW=<folder> also writes each kind's net and folded views there.
+    /// YADESIGN_PACK_PREVIEW=<folder> also writes each kind's net and folded views there.
     #[test]
     fn every_kind_folds_and_renders() {
         let fonts = FontDb::quick();
-        let dir = std::env::var_os("PRESSCRAFT_PACK_PREVIEW").map(std::path::PathBuf::from);
+        let dir = std::env::var_os("YADESIGN_PACK_PREVIEW").map(std::path::PathBuf::from);
         if let Some(d) = &dir {
             let _ = std::fs::create_dir_all(d);
         }

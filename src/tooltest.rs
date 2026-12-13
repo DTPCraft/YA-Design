@@ -1,4 +1,4 @@
-//! `PRESSCRAFT_TEST=alltools`: every tool of the three modes, tried on the real canvas with real
+//! `YADESIGN_TEST=alltools`: every tool of the three modes, tried on the real canvas with real
 //! pointer events, the way a person uses it: a drag on an empty part of the page, a click or a
 //! drag on an object, a few clicks for the pen, Alt+click and a drag for the clone brush... Each
 //! tool starts from a fresh test page (two rectangles and a line in Draw and Form, a photo in
@@ -6,7 +6,7 @@
 //! compared, and one line per tool is printed: «✓ Draw · Corazón: documento» or «✗ … no hizo
 //! nada». Then the program quits, with exit code 1 when some tool did nothing.
 //!
-//! Run it on a visible (unlocked) screen: `PRESSCRAFT_TEST=alltools PressCraft --studio draw`.
+//! Run it on a visible (unlocked) screen: `YADESIGN_TEST=alltools YADesign --studio draw`.
 
 use crate::app::{App, DocTab, Persona};
 use crate::model::*;
@@ -97,8 +97,8 @@ pub struct ToolTest {
 
 impl ToolTest {
     pub fn new() -> ToolTest {
-        // PRESSCRAFT_TOOLS=Rect,Mano tries only the tools whose name contains one of the words.
-        let only: Vec<String> = std::env::var("PRESSCRAFT_TOOLS").map(|s| s.split(',').map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect()).unwrap_or_default();
+        // YADESIGN_TOOLS=Rect,Mano tries only the tools whose name contains one of the words.
+        let only: Vec<String> = std::env::var("YADESIGN_TOOLS").map(|s| s.split(',').map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect()).unwrap_or_default();
         let mut queue = vec![];
         for p in Persona::ALL {
             for t in crate::tools::tools_for(p) {
@@ -288,6 +288,13 @@ impl App {
             let first = self.docs[0].doc.pages[0].layers.iter().flat_map(|l| l.children.iter()).find(|n| matches!(&n.kind, Kind::Shape(s) if matches!(s.geom, Geom::Rect { .. }))).map(|n| n.id);
             self.docs[0].sel = first.into_iter().collect();
         }
+        // Recortar, Cuchilla, Borrador and Silueta work on the chosen objects alone (the grey
+        // square); Mezcla on the two chosen it is dragged between.
+        if self.cut_box(tool) {
+            let rects: Vec<u64> = self.docs[0].doc.pages[0].layers.iter().flat_map(|l| l.children.iter()).filter(|n| matches!(&n.kind, Kind::Shape(s) if matches!(s.geom, Geom::Rect { .. }))).map(|n| n.id).collect();
+            let want = if tool == Tool::Blend { 2 } else { 1 };
+            self.docs[0].sel = rects.into_iter().take(want).collect();
+        }
     }
 
     /// The gesture that uses `tool` (page points turned into screen points now that the page is
@@ -345,10 +352,11 @@ impl App {
             // Trazado keeps the object in edit mode, as Selección: it's moved.
             Tool::Outline if !pixel => drag(&mut plan, &mut f, r1, r1 + kurbo::Vec2::new(60.0, 90.0)),
             Tool::Fill | Tool::Mesh | Tool::Outline => click(&mut plan, &mut f, r1, none),
-            // The eraser across the first square; Silueta outward from its right edge.
-            Tool::VEraser => drag(&mut plan, &mut f, Point::new(R1.x0 - 10.0, r1.y), Point::new(R1.x1 + 10.0, r1.y)),
-            Tool::Contour => drag(&mut plan, &mut f, Point::new(R1.x1 - 1.0, r1.y), Point::new(R1.x1 + 40.0, r1.y)),
-            // Mezclar: from the grey square to the blue one.
+            // The eraser across the (chosen) first square, from inside it, clear of its box's
+            // handles; Silueta outward from inside it.
+            Tool::VEraser => drag(&mut plan, &mut f, Point::new(R1.x0 + 25.0, r1.y + 25.0), Point::new(R1.x1 + 40.0, r1.y + 25.0)),
+            Tool::Contour => drag(&mut plan, &mut f, r1 + kurbo::Vec2::new(20.0, 20.0), Point::new(R1.x1 + 40.0, r1.y)),
+            // Mezclar: from the grey square to the blue one (both chosen).
             Tool::Blend => drag(&mut plan, &mut f, r1, r2),
             // Medir: across the first square.
             Tool::Measure => drag(&mut plan, &mut f, Point::new(R1.x0 - 20.0, r1.y), Point::new(R1.x1 + 20.0, r1.y)),
@@ -358,7 +366,9 @@ impl App {
                 click(&mut plan, &mut f, Point::new(R1.x1, R1.y0), none);
                 click(&mut plan, &mut f, Point::new(r1.x, R1.y0 - 30.0), none);
             }
-            Tool::Knife => click(&mut plan, &mut f, Point::new(150.0, 300.0), none),
+            // The knife: a straight line across the chosen square (from well outside its box's
+            // turning and slanting zones).
+            Tool::Knife => drag(&mut plan, &mut f, Point::new(R1.x0 - 50.0, r1.y - 30.0), Point::new(R1.x1 + 50.0, r1.y + 30.0)),
             Tool::Gradient if !pixel => drag(&mut plan, &mut f, Point::new(R1.x0 + 10.0, r1.y), Point::new(R1.x1 - 10.0, r1.y)),
             Tool::Transparency | Tool::Shadow | Tool::Extrude => drag(&mut plan, &mut f, r1, r1 + kurbo::Vec2::new(70.0, 50.0)),
             Tool::Envelope | Tool::Perspective => {
@@ -367,13 +377,13 @@ impl App {
                 drag(&mut plan, &mut f, h0, h0 + kurbo::Vec2::new(40.0, 30.0));
             }
             Tool::PageTool => drag(&mut plan, &mut f, Point::new(w, h / 2.0), Point::new(w + 80.0, h / 2.0)),
-            // Draw and Form crop the objects under the rectangle (over the first one); Pixel the
+            // Draw and Form crop the chosen first square to a rectangle inside it; Pixel the
             // Lienzo.
             Tool::Crop => {
                 if pixel {
                     drag(&mut plan, &mut f, a, b);
                 } else {
-                    drag(&mut plan, &mut f, Point::new(R1.x0 - 10.0, R1.y0 - 10.0), r1);
+                    drag(&mut plan, &mut f, Point::new(R1.x0 + 20.0, R1.y0 + 20.0), r1 + kurbo::Vec2::new(30.0, 30.0));
                 }
                 at(&mut plan, &mut f, key(Key::Enter));
                 at(&mut plan, &mut f, vec![]);
@@ -432,7 +442,7 @@ impl App {
         plan
     }
 
-    /// One frame of the tool test (called every frame while `PRESSCRAFT_TEST=alltools`).
+    /// One frame of the tool test (called every frame while `YADESIGN_TEST=alltools`).
     pub fn tool_test_step(&mut self, ctx: &egui::Context) {
         let Some(mut tt) = self.tooltest.take() else { return };
         ctx.request_repaint();
@@ -470,7 +480,7 @@ impl App {
             if let Some((_, ev)) = tt.plan.iter().find(|s| s.0 + 4 == k) {
                 self.pending_events.extend(ev.iter().cloned());
             }
-            if std::env::var_os("PRESSCRAFT_DEBUG").is_some() {
+            if std::env::var_os("YADESIGN_DEBUG").is_some() {
                 let hover = ctx.input(|i| i.pointer.hover_pos());
                 let down = ctx.input(|i| i.pointer.primary_down());
                 eprintln!("{} k={k} Lienzo={:?} puntero={hover:?} pulsado={down} arrastre={}", crate::tools::info(tool).name, self.canvas_rect, std::mem::discriminant(&self.drag) != std::mem::discriminant(&Drag::None));

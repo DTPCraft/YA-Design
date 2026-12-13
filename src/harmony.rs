@@ -1,4 +1,4 @@
-//! The colour wheel (Scribus's Extras ▸ Color Wheel): harmonies of a base colour — monochrome,
+//! The colour wheel: harmonies of a base colour — monochrome,
 //! analogous, complementary, split complementary, triad, tetrad and square — shown on a wheel
 //! and as swatches, previewed as people with colour blindness see them, and added to Muestras or
 //! kept as colour schemes of the document that Graph's diagrams and Chart's charts can use.
@@ -107,8 +107,7 @@ fn ryb_to_rgb(h: f32) -> f32 {
 /// The kinds of sight the colours can be previewed with.
 pub const VISIONS: [&str; 5] = ["Visión normal", "Protanopía (sin rojo)", "Deuteranopía (sin verde)", "Tritanopía (sin azul)", "Acromatopsia (grises)"];
 
-/// How a colour looks to someone with that kind of colour blindness (simple sRGB matrices, as
-/// Scribus's preview does).
+/// How a colour looks to someone with that kind of colour blindness (simple sRGB matrices).
 pub fn simulate(c: Rgba, vision: usize) -> Rgba {
     let m: [[f32; 3]; 3] = match vision {
         1 => [[0.567, 0.433, 0.0], [0.558, 0.442, 0.0], [0.0, 0.242, 0.758]],
@@ -140,7 +139,7 @@ struct State {
 }
 
 fn state_id() -> egui::Id {
-    egui::Id::new("color-harmony-wheel")
+    egui::Id::unique("color-harmony-wheel")
 }
 
 impl App {
@@ -329,7 +328,7 @@ impl App {
         let pal = self.pal;
         let pos = st.pos.unwrap_or_else(|| egui::pos2(self.canvas_rect.right() - 380.0, self.canvas_rect.top() + 60.0).max(self.canvas_rect.left_top() + Vec2::splat(20.0)));
         let mut pick: Option<Rgba> = None;
-        let area = egui::Area::new(egui::Id::new("color-harmony-area")).order(egui::Order::Foreground).default_pos(pos).movable(true).constrain(true).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("color-harmony-area")).order(egui::Order::Foreground).default_pos(pos).movable(true).constrain(true).show(ctx, |ui| {
             egui::Frame::popup(&ctx.global_style()).corner_radius(12).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
                 ui.set_width(320.0);
                 ui.horizontal(|ui| {

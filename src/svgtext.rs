@@ -1,7 +1,7 @@
 //! What an SVG holds that the drawing library leaves aside, read from its XML so it comes in
 //! editable: its texts (each line as artistic text, its spans in their own font, size, weight,
 //! slant, colour, underline and spacing, where the SVG had them, with the transforms round them)
-//! and its layers (Inkscape's, and Illustrator's top-level groups).
+//! and its layers (groups marked as layers, and the top-level groups some editors export as layers).
 
 use crate::model::*;
 use kurbo::Affine;
@@ -191,7 +191,7 @@ fn root_transform(root: roxmltree::Node) -> Affine {
     Affine::translate(((w - vb[2] * k) * ax, (h - vb[3] * k) * ay)) * Affine::scale(k) * Affine::translate((-vb[0], -vb[1]))
 }
 
-/// Whether a group is a layer: Inkscape's, or a top-level group Illustrator names as one.
+/// Whether a group is a layer: one marked `groupmode="layer"`, or a top-level group some editors name as one.
 fn is_layer(g: roxmltree::Node) -> bool {
     if !g.has_tag_name("g") {
         return false;
@@ -205,7 +205,7 @@ fn is_layer(g: roxmltree::Node) -> bool {
     top && (layer_like || g.attribute("data-name").is_some())
 }
 
-/// The layer's name: Inkscape's label, Illustrator's data-name, or its id made readable.
+/// The layer's name: its `label`, its `data-name`, or its id made readable.
 fn layer_name(g: roxmltree::Node) -> String {
     if let Some(l) = g.attributes().find(|a| a.name() == "label").map(|a| a.value().to_string()).or_else(|| g.attribute("data-name").map(str::to_string)) {
         return l;

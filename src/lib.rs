@@ -1,7 +1,7 @@
-//! PressCraft: illustration, page layout and photo editing in one app — the modes Draw, Form and
+//! YA! Design: illustration, page layout and photo editing in one app — the modes Draw, Form and
 //! Pixel share one document (Trace, Graph and Chart are being prepared); PDF is its own file
-//! format; the window follows Pixelmator Pro (the tools bar and the tool's options on the left,
-//! layers on the right), in the FontCraft family's look. The whole app is this library: the
+//! format; the window has the tools bar and the tool's options on the left and the layers on
+//! the right, in the YA! Font family's look. The whole app is this library: the
 //! desktop program (main.rs), the Android package (mobile/) and the iOS and iPadOS app call it.
 //!
 //! `--screenshot <file.png>` opens the window without taking focus, draws about 120 frames,
@@ -17,6 +17,7 @@ mod curvefit;
 mod autoframe;
 mod app;
 mod booleans;
+mod brand;
 mod colormgmt;
 mod colorui;
 mod compose;
@@ -67,6 +68,7 @@ mod cuttools;
 mod contour;
 mod blends;
 mod pagemove;
+mod pennodes;
 mod dims;
 mod deck;
 mod fontreq;
@@ -143,11 +145,11 @@ mod vfx;
 use eframe::egui;
 use std::path::PathBuf;
 
-/// Runs PressCraft with the program's arguments (desktop, iOS and iPadOS).
+/// Runs YA! Design with the program's arguments (desktop, iOS and iPadOS).
 pub fn run() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    // macOS: started from the bare program file, PressCraft runs again from an app bundle beside
-    // it, so the system (and FontCraft) knows it as PressCraft.
+    // macOS: started from the bare program file, YA! Design runs again from an app bundle beside
+    // it, so the system (and YA! Font) knows it as YA! Design.
     #[cfg(target_os = "macos")]
     {
         if let Some(code) = macbundle::relaunch_in_bundle(&args) {
@@ -163,7 +165,7 @@ pub fn run() -> eframe::Result<()> {
         std::process::exit(if selftest::font_test() { 0 } else { 1 });
     }
     if args.iter().any(|a| a == "--version") {
-        println!("PressCraft {}", env!("CARGO_PKG_VERSION"));
+        println!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
         std::process::exit(0);
     }
     // The installers' icons, drawn from the app's own icon (packaging/ calls it).
@@ -194,23 +196,23 @@ pub fn run() -> eframe::Result<()> {
             open.push(PathBuf::from(a));
         }
     }
-    // PRESSCRAFT_WINDOW=WxH opens the window at another size (checks of small screens).
-    let size = std::env::var("PRESSCRAFT_WINDOW").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([1440.0, 900.0]);
+    // YADESIGN_WINDOW=WxH opens the window at another size (checks of small screens).
+    let size = std::env::var("YADESIGN_WINDOW").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([1440.0, 900.0]);
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(size)
         .with_min_inner_size([900.0, 600.0])
-        .with_title("PressCraft")
-        // On Linux, the name of the menu entry (presscraft.desktop) that the dock shows for it.
-        .with_app_id("presscraft")
+        .with_title(brand::NAME)
+        // On Linux, the name of the menu entry (yadesign.desktop) that the dock shows for it.
+        .with_app_id("yadesign")
         .with_icon(std::sync::Arc::new(icons::window_icon()))
         .with_drag_and_drop(true);
-    // macOS: the top bar lives in the title bar (Pixelmator Pro's unified look).
+    // macOS: the top bar lives in the title bar (a unified title bar and toolbar).
     #[cfg(target_os = "macos")]
     {
         viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
     }
-    // The test of every tool (PRESSCRAFT_TEST=alltools) also opens quietly and always ends.
-    let tool_test = std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("alltools");
+    // The test of every tool (YADESIGN_TEST=alltools) also opens quietly and always ends.
+    let tool_test = std::env::var("YADESIGN_TEST").as_deref() == Ok("alltools");
     if tool_test && screenshot.is_none() {
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(900));
@@ -249,7 +251,7 @@ pub fn run() -> eframe::Result<()> {
     }
     #[cfg(target_os = "ios")]
     mobile_graphics(&mut options.wgpu_options);
-    eframe::run_native("PressCraft", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, open)))))
+    eframe::run_native(brand::NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, open)))))
 }
 
 /// Android: the activity's entry point (the `mobile` package builds it into the APK).
@@ -257,10 +259,10 @@ pub fn run() -> eframe::Result<()> {
 pub fn run_android(app: winit::platform::android::activity::AndroidApp) -> eframe::Result<()> {
     let mut options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     mobile_graphics(&mut options.wgpu_options);
-    eframe::run_native("PressCraft", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, None, vec![])))))
+    eframe::run_native(brand::NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, None, vec![])))))
 }
 
-/// Phones and tablets ask the graphics chip only for what PressCraft needs, at the screen's own
+/// Phones and tablets ask the graphics chip only for what YA! Design needs, at the screen's own
 /// resolution: some iPhones and iPads (and the iOS simulator) can't give egui's desktop defaults,
 /// and without this the app closed itself as soon as it started.
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -269,7 +271,7 @@ fn mobile_graphics(cfg: &mut eframe::WgpuConfiguration) {
     use eframe::wgpu;
     cfg.wgpu_setup = WgpuSetup::CreateNew(WgpuSetupCreateNew {
         device_descriptor: std::sync::Arc::new(|adapter: &wgpu::Adapter| wgpu::DeviceDescriptor {
-            label: Some("PressCraft"),
+            label: Some("YA! Design"),
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         }),

@@ -1,6 +1,5 @@
 //! Advanced repeat (Matriz de repetición): an object drawn again in live copies — round a centre,
-//! in a grid, mirrored across an axis or in a line — as Illustrator's Repeat, Affinity's power
-//! duplicate and Inkscape's tiled clones do. It is set up on the Lienzo, with handles on the
+//! in a grid, mirrored across an axis or in a line. It is set up on the Lienzo, with handles on the
 //! chosen object, and in the Transformación palette; «Expandir» turns the copies into objects.
 //!
 //! The copies live in `Node::repeat` (model.rs) and are drawn by `render::render_node`; a click on
@@ -221,8 +220,8 @@ impl App {
         handle_points(&on.rep, on.b, tab.zoom).into_iter().map(|(k, p)| (k, sc(p))).collect()
     }
 
-    /// Draws the chosen object's copies' outlines and the repeat's handles (Illustrator's repeat
-    /// widgets, drawn Pixelmator's way: white knobs ringed in the accent colour).
+    /// Draws the chosen object's copies' outlines and the repeat's handles (its on-Lienzo
+    /// widgets: white knobs ringed in the accent colour).
     pub(crate) fn paint_repeat_widgets(&self, painter: &egui::Painter, hover: Option<Pos2>) {
         if !matches!(self.drag, Drag::None | Drag::Repeat { .. }) {
             return;
@@ -426,8 +425,8 @@ impl App {
         let Some(first) = tab.first_selected() else { return };
         let had = first.repeat.clone();
         let b = first.repeat_box();
-        // The kind, from a list: none (the default) or one of four (Illustrator's Radial, Grid and
-        // Mirror; Affinity's linear power duplicate); each shows its own settings.
+        // The kind, from a list: none (the default) or one of four (radial, grid,
+        // mirror or linear); each shows its own settings.
         let mut k: u8 = match had.as_ref().map(|r| r.kind) {
             None => 0,
             Some(RepeatKind::Radial) => 1,
@@ -586,7 +585,7 @@ impl App {
         crate::theme::note(ui, "En el Lienzo, arrastra los controles de la repetición (⇧ ajusta a 15° o a la vertical); un clic en cualquier copia elige el objeto.");
     }
 
-    /// PRESSCRAFT_TEST=repeat: an empty page with a radial flower, a grid of tiles, a mirrored
+    /// YADESIGN_TEST=repeat: an empty page with a radial flower, a grid of tiles, a mirrored
     /// shape and a fading line of copies; the flower chosen, its handles showing.
     pub(crate) fn test_repeat(&mut self) {
         self.set_persona(crate::app::Persona::Vector);

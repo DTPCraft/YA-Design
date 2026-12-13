@@ -1,7 +1,6 @@
-//! Text on a path (Illustrator's Type on a Path, Affinity's path text, CorelDRAW's Fit Text To
-//! Path), in Pixelmator's look:
+//! Text on a path, in YA! Design's look:
 //! - with the Texto tool, a click on the edge of a shape or a line starts text that runs along
-//!   it (the path becomes the text's own, as in Illustrator and Affinity);
+//!   it (the path becomes the text's own);
 //! - Texto › Colocar texto en el trazado puts a chosen text on a chosen path (or new text, when
 //!   only the path is chosen), and Separar texto del trazado gives the path back as a shape;
 //! - on the Lienzo, the start and end brackets are dragged along the path;
@@ -228,7 +227,7 @@ impl App {
         });
     }
 
-    /// PRESSCRAFT_TEST=textpath: an empty page with text along a circle (Arcoíris), a wave
+    /// YADESIGN_TEST=textpath: an empty page with text along a circle (Arcoíris), a wave
     /// (Sesgo) and a second circle (Gravedad, on its inside), the first one chosen.
     pub(crate) fn test_path_texts(&mut self) {
         self.set_persona(crate::app::Persona::Vector);
@@ -250,7 +249,7 @@ impl App {
             }],
         };
         let items = [
-            (Geom::Ellipse { w: 280.0, h: 280.0 }, (270.0, 70.0), "Texto en trazado · PressCraft", PathEffect::Rainbow, false, 26.0),
+            (Geom::Ellipse { w: 280.0, h: 280.0 }, (270.0, 70.0), "Texto en trazado · YA! Design", PathEffect::Rainbow, false, 26.0),
             (Geom::Path(wave), (230.0, 400.0), "Sesgo sobre una onda", PathEffect::Skew, false, 24.0),
             (Geom::Ellipse { w: 240.0, h: 240.0 }, (290.0, 530.0), "Por dentro del círculo", PathEffect::Rainbow, true, 22.0),
         ];
@@ -314,8 +313,7 @@ impl App {
         };
         let mut v = tp.clone();
         let w = ui.available_width();
-        // How the letters stand on the path (CorelDRAW's text orientation, Illustrator's
-        // effects).
+        // How the letters stand on the path (the text orientation effects).
         ui.label(RichText::new("Orientación de las letras").size(11.0).color(pal.muted));
         crate::theme::combo(("path-fx", id)).width(w.min(240.0)).selected_text(v.effect.name()).show_ui(ui, |ui| {
             for e in PathEffect::ALL {
@@ -323,8 +321,8 @@ impl App {
             }
         });
         ui.add_space(4.0);
-        // Where the text goes between the brackets (CorelDRAW's text placement): or stretched
-        // to fill them.
+        // Where the text goes between the brackets: at the start, the centre or the end, or
+        // stretched to fill them.
         ui.label(RichText::new("Colocación a lo largo del trazado").size(11.0).color(pal.muted));
         let mut place = match para_align {
             Align::Center | Align::JustifyCenter => 1u8,
@@ -335,13 +333,12 @@ impl App {
         let place0 = place;
         crate::theme::segmented(ui, &pal, &mut place, &[(0, "Inicio"), (1, "Centro"), (2, "Final"), (3, "Ajustar")], w);
         ui.add_space(4.0);
-        // Which part of the letters sits on the path (Illustrator's Align to Path, CorelDRAW's
-        // vertical placement).
+        // Which part of the letters sits on the path (the vertical placement).
         ui.label(RichText::new("Posición vertical").size(11.0).color(pal.muted));
         crate::theme::segmented(ui, &pal, &mut v.align, &[(PathAlign::Baseline, "Base"), (PathAlign::Ascender, "Arriba"), (PathAlign::Center, "Centro"), (PathAlign::Descender, "Abajo")], w);
         ui.add_space(4.0);
         crate::theme::pslider(ui, "Distancia del trazado", &mut v.offset, -200.0..=200.0, " pt", 1, false).tip("Lo lejos que van las letras del trazado");
-        // CorelDRAW's horizontal offset: where the text starts, in points along the path.
+        // The horizontal offset: where the text starts, in points along the path.
         let mut start_pt = v.start * path_len;
         if crate::theme::pslider(ui, "Desplazamiento horizontal", &mut start_pt, 0.0..=path_len.max(1.0), " pt", 1, false).tip("Dónde empieza el texto a lo largo del trazado").changed() {
             v.start = (start_pt / path_len.max(1e-6)).clamp(0.0, 1.0);

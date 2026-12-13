@@ -1,4 +1,4 @@
-//! Formulas edited where they are, on the Lienzo (MATH Keys' way): typing builds the formula in
+//! Formulas edited where they are, on the Lienzo: typing builds the formula in
 //! place, the keys of the options insert structures with empty slots (fractions, powers, roots,
 //! sums, integrals, matrices...), and the caret moves through them with the arrows and Tab.
 //!
@@ -696,7 +696,7 @@ pub fn parse(src: &str) -> Row {
 // ---------------------------------------------------------------------------------------------
 // Editing
 
-/// Words typed that become what they name (MATH Keys and other math editors do the same).
+/// Words typed that become what they name (as in math editors).
 const WORDS: &[&str] = &[
     "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp", "det", "max", "min", "gcd", "deg",
     "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "pi", "rho", "sigma", "tau", "upsilon",
@@ -1032,7 +1032,7 @@ impl Editor {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The keyboards (MATH Keys' six: basic, pure maths, statistics, physics, chemistry and graphs)
+// The keyboards (six: basic, pure maths, statistics, physics, chemistry and graphs)
 
 /// A key: what it shows, what it inserts (LaTeX, `{}` for a slot) and its help.
 pub struct Key {

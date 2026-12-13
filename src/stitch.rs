@@ -1,5 +1,5 @@
-//! Stitch: embroidery, as Stitch Console, Ink/Stitch, Hatch and Embrilliance make it, in
-//! PressCraft's look. Any object of the Lienzo can be embroidered — a logo, a text, a drawing,
+//! Stitch: embroidery, as embroidery digitizing programs make it, in
+//! YA! Design's look. Any object of the Lienzo can be embroidered — a logo, a text, a drawing,
 //! a picture digitized on its own: each one carries how it's stitched (Node::stitch) — running
 //! stitch along its lines, satin columns or tatami fill, with its density, angle, underlay, pull
 //! compensation and lock stitches — and the design is every embroidered object of the page, in
@@ -729,7 +729,7 @@ fn node_key(n: &Node, doc: &Document, layouts: &HashMap<u64, crate::text::StoryL
     h.write(serde_json::to_string(&(&n.kind, &n.stitch)).unwrap_or_default().as_bytes());
     if let Kind::Text(t) = &n.kind {
         h.write(serde_json::to_string(&doc.story(t.story)).unwrap_or_default().as_bytes());
-        // Its letters as they're set now (another font, installed or turned on in FontCraft,
+        // Its letters as they're set now (another font, installed or turned on in YA! Font,
         // sets them again); not set yet: nothing to keep.
         let fl = layouts.get(&t.story).and_then(|l| l.frame(n.id))?;
         for g in &fl.glyphs {

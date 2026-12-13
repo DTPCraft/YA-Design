@@ -1,8 +1,8 @@
 [package]
-name = "presscraft"
+name = "yadesign"
 version = "0.2.0"
 edition = "2021"
-description = "PressCraft: ilustración, maquetación y fotografía (modos Draw, Form y Pixel) en una sola app"
+description = "YA! Design: ilustración, maquetación y fotografía en una sola app"
 build = "build.rs"
 rust-version = "1.85"
 
@@ -14,11 +14,11 @@ default-members = ["."]
 
 # The whole app is a library, so desktop programs and the Android and iOS packages share it.
 [lib]
-name = "presscraft"
+name = "yadesign"
 path = "src/lib.rs"
 
 [[bin]]
-name = "PressCraft"
+name = "YADesign"
 path = "src/main.rs"
 
 [dependencies]
@@ -32,7 +32,7 @@ kurbo = "0.13"
 # Fonts: names and glyph outlines (ttf-parser), shaping with kerning and ligatures (harfrust).
 ttf-parser = "0.25"
 harfrust = "0.12"
-# Interface icons (Lucide SVGs, ArtCraft's icon family) and SVG import.
+# Interface icons (Lucide SVGs) and SVG import.
 resvg = { version = "0.49", default-features = false }
 # An SVG's texts and layers, read from its XML (the same reader resvg uses).
 roxmltree = "0.21"
@@ -59,7 +59,7 @@ hypher = { version = "0.1", default-features = false, features = ["alloc", "engl
 # Boolean operations on shapes (add, subtract, intersect, exclude).
 i_overlay = "9.2"
 fastrand = "2"
-# Patterns for GREP styles and searches (InDesign's GREP), pure Rust.
+# Patterns for GREP styles and searches, pure Rust.
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 # WOFF 2.0 fonts (Font mode): their tables are Brotli-compressed.
 brotli = { version = "9", default-features = false, features = ["std"] }
@@ -93,10 +93,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 winit = { version = "0.30", default-features = false }
 # The macOS menu bar (NSMenu), as the Human Interface Guidelines ask.
 muda = { version = "0.21", default-features = false }
-# Rich text on the clipboard (RTF from FontCraft, TextEdit, Pages...): pasted with its fonts.
+# Rich text on the clipboard (RTF from YA! Font and other apps): pasted with its fonts.
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSString"] }
-# The completion block of CoreText's font requests (fonts a document needs, asked of FontCraft).
+# The completion block of CoreText's font requests (fonts a document needs, asked of YA! Font).
 block2 = "0.6"
 
 [profile.dev]

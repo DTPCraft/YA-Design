@@ -1,5 +1,5 @@
-//! The «Formas y figuras» shapes added to reach Affinity's range (Pixelmator Pro groups its own
-//! in collections, which PressCraft follows). Every shape is drawn inside the unit box (0,0)-(1,1)
+//! The «Formas y figuras» shapes added for a professional range, grouped in collections like
+//! the others. Every shape is drawn inside the unit box (0,0)-(1,1)
 //! with y down, from at most one setting `a` (`ShapeKind::param`). Shapes made of several parts
 //! add them with the same turning direction (so they join) and holes with the opposite one.
 

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <!-- Borrador: an eraser; it rubs out with its lower end, at the bottom left. -->
+  <mask id="k"><rect width="18" height="18" fill="#fff"/><path transform="rotate(45 9 9)" d="M5 11.2H13" stroke="#000" stroke-width="1.2"/></mask>
+  <g mask="url(#k)" fill="currentColor"><rect transform="rotate(45 9 9)" x="5.5" y="2" width="7" height="14" rx="1.6"/></g>
+</svg>

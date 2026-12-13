@@ -1,4 +1,4 @@
-//! Graph's later kinds of diagram, laid out by PressCraft's own engine: Ishikawa (cause and
+//! Graph's later kinds of diagram, laid out by YA! Design's own engine: Ishikawa (cause and
 //! effect), synoptic charts with braces, pyramids and funnels, Venn diagrams and Gantt charts,
 //! with what each draws besides its nodes (a spine, a grid, bars...). Block diagrams and data
 //! flow diagrams go by layers as flowcharts do, entities (ER) too, and classes (UML) as trees.

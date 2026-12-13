@@ -10,7 +10,7 @@ use crate::palettes::LookPick;
 use eframe::egui::{self, RichText, Vec2};
 use crate::theme::Tip;
 
-/// The blend modes a fill or stroke can take (Pixelmator's list).
+/// The blend modes a fill or stroke can take.
 pub const LAYER_BLENDS: [Blend; 15] = [
     Blend::Normal,
     Blend::Multiply,
@@ -117,7 +117,7 @@ impl App {
             s
         };
         // A name being typed: (object, which one, the text so far).
-        let rename_id = egui::Id::new(("look-rename", fill));
+        let rename_id = egui::Id::unique(("look-rename", fill));
         let mut renaming: Option<(u64, LookPick, String)> = ui.ctx().data(|d| d.get_temp(rename_id));
         if renaming.as_ref().is_some_and(|r| r.0 != n.id) {
             renaming = None;
@@ -159,7 +159,7 @@ impl App {
             }
             if deletable {
                 let del = egui::Rect::from_center_size(egui::pos2(r.right() - 15.0, r.center().y), Vec2::splat(20.0));
-                let dr = ui.interact(del, ui.id().with(("stack-del", r.min.y as i32)), egui::Sense::click()).tip("Quitar");
+                let dr = ui.interact(del, ui.scope_id().with(("stack-del", r.min.y as i32)), egui::Sense::click()).tip("Quitar");
                 crate::icons::paint(ui, "trash-2", del.shrink(3.0), if dr.hovered() { pal.ink } else { pal.muted });
                 if dr.clicked() {
                     if let LookPick::Extra(k) = pick {

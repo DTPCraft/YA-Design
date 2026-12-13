@@ -85,7 +85,7 @@ impl App {
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let title = d.title();
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::new("presscraft-dialog")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(20)).corner_radius(14));
+        let modal = egui::Modal::new(egui::Id::unique("yadesign-dialog")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(20)).corner_radius(14));
         modal.show(ctx, |ui| {
             ui.set_max_width(580.0);
             if !title.is_empty() {
@@ -182,8 +182,8 @@ impl App {
                     unit_field(ui, bleed, *unit, *dpi);
                     crate::theme::checkbox(ui, facing, "Lienzos enfrentados");
                     ui.end_row();
-                    // The colour mode, and its profile among the ones that suit it (PressCraft's
-                    // own and the computer's), Affinity's way.
+                    // The colour mode, and its profile among the ones that suit it (YA! Design's
+                    // own and the computer's).
                     ui.label("Color");
                     let was = *color;
                     crate::theme::segmented(ui, &pal, color, &ColorMode::ALL, 220.0);
@@ -201,8 +201,8 @@ impl App {
                     ColorMode::Gray => mgmt.gray = profile.clone(),
                     _ => {}
                 }
-                // What the page's content does when its size changes (Affinity's «Escalar
-                // contenido» / «Anclar a la página»).
+                // What the page's content does when its size changes («Anclar al Lienzo» /
+                // «Escalar con el Lienzo»).
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.label("Contenido").tip(if *scale { "Todo lo del Lienzo crece o se reduce con él (los trazos y el texto conservan su tamaño)." } else { "El contenido se queda en el punto elegido: una esquina, el centro de un lado o el centro del Lienzo." });
@@ -215,8 +215,8 @@ impl App {
                     });
                 } else {
                 }
-                // Colour management (Affinity's, InDesign's, CorelDRAW's and Illustrator's colour
-                // settings): a working profile for each kind of colour and how colours convert.
+                // Colour management: a working profile for each kind of colour and how colours
+                // convert.
                 ui.add_space(10.0);
                 if crate::theme::fold_header(ui, &pal, "ds-color-mgmt", "Gestión del color", true) {
                     egui::Grid::new("docsetup-cm").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {

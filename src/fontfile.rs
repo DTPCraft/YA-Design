@@ -71,6 +71,8 @@ pub struct FontInfo {
     pub cap_height: i16,
     /// Slant in degrees counterclockwise from vertical (negative for usual italics).
     pub italic_angle: f32,
+    /// The italic of its family even when its style's name doesn't say so ("Italic", "Cursiva"…).
+    pub italic: bool,
     /// `usWeightClass`, 100–900.
     pub weight: u16,
     /// `usWidthClass`, 1–9.
@@ -144,7 +146,7 @@ pub enum FontFormat {
     Woff,
     /// WOFF 2.0 (Brotli-compressed tables).
     Woff2,
-    /// Embedded OpenType (Internet Explorer's font file).
+    /// Embedded OpenType (the web font file of old browsers).
     Eot,
     /// A font drawn in an SVG file (`<font>` with `<glyph>` elements).
     Svg,
@@ -178,7 +180,8 @@ impl FontFormat {
         })
     }
 
-    /// The format's name for menus and messages.
+    /// The format's name for menus and messages (used by the tests).
+    #[cfg(test)]
     pub fn label(self) -> &'static str {
         match self {
             FontFormat::Ttf => "TrueType",
@@ -396,6 +399,7 @@ fn read_face(bytes: &[u8], index: u32) -> Result<FontData, String> {
         x_height: face.x_height().unwrap_or(0),
         cap_height: face.capital_height().unwrap_or(0),
         italic_angle: face.italic_angle(),
+        italic: face.is_italic(),
         weight: face.weight().to_number(),
         width: face.width().to_number(),
         underline_position: underline.map_or(0, |u| u.position),
@@ -576,7 +580,7 @@ fn glyph_top(f: &FontData, c: char) -> Option<i16> {
 }
 
 /// The weight class a style name suggests (English or Spanish), 400 when it names none.
-fn weight_from_style(style: &str) -> u16 {
+pub(crate) fn weight_from_style(style: &str) -> u16 {
     const WEIGHTS: [(&str, u16); 14] = [
         ("thin", 100), ("hairline", 100), ("extralight", 200), ("ultralight", 200), ("semibold", 600),
         ("demibold", 600), ("extrabold", 800), ("ultrabold", 800), ("light", 300), ("medium", 500),
@@ -586,7 +590,8 @@ fn weight_from_style(style: &str) -> u16 {
     WEIGHTS.iter().find(|w| s.contains(w.0)).map_or(400, |w| w.1)
 }
 
-fn weight_name(weight: u16) -> &'static str {
+/// The usual style name of a weight class ("Regular" for 400, "Bold" for 700…).
+pub(crate) fn weight_name(weight: u16) -> &'static str {
     const NAMES: [&str; 9] = ["Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"];
     NAMES[usize::from((weight + 50) / 100).clamp(1, 9) - 1]
 }
@@ -606,11 +611,25 @@ struct StyleNames {
     oblique: bool,
 }
 
+/// The words that make a style italic, in English and Spanish.
+const ITALIC: [&str; 6] = ["italic", "cursiva", "itálica", "italica", "oblique", "oblicua"];
+
+/// Whether a style's name says it is italic ("Italic", "Bold Italic", "Cursiva"…).
+pub(crate) fn italic_style(style: &str) -> bool {
+    style.split_whitespace().any(|w| ITALIC.contains(&w.to_lowercase().as_str()))
+}
+
+/// The names a font is known by, as written: its four-style family and style (name IDs 1 and 2)
+/// and its PostScript name (ID 6).
+pub(crate) fn known_names(info: &FontInfo) -> (String, &'static str, String) {
+    let s = style_names(info);
+    (s.family, s.subfamily, s.postscript)
+}
+
 /// Style words are matched in English and Spanish ("Negrita", "Cursiva").
 fn style_names(info: &FontInfo) -> StyleNames {
-    const ITALIC: [&str; 6] = ["italic", "cursiva", "itálica", "italica", "oblique", "oblicua"];
     let words: Vec<String> = info.style.split_whitespace().map(str::to_lowercase).collect();
-    let italic = words.iter().any(|w| ITALIC.contains(&w.as_str()));
+    let italic = info.italic || words.iter().any(|w| ITALIC.contains(&w.as_str()));
     let oblique = words.iter().any(|w| w == "oblique" || w == "oblicua");
     let rest: Vec<&str> = info
         .style
@@ -1529,9 +1548,13 @@ fn name_table(p: &Prepared) -> Result<Vec<u8>, String> {
     let (i, s) = (&p.info, &p.style);
     let unique = format!("{};NONE;{}", i.version, s.postscript);
     let version = format!("Version {}", i.version);
+    // The typographic family and style (IDs 16 and 17) go only where they differ from the
+    // four-style ones (IDs 1 and 2), as systems expect of the members of a family.
+    let typographic = s.family != i.family || s.subfamily != i.style;
+    let (family16, style17) = if typographic { (i.family.as_str(), i.style.as_str()) } else { ("", "") };
     let entries: [(u16, &str); 12] = [
         (0, &i.copyright), (1, &s.family), (2, s.subfamily), (3, &unique), (4, &s.full), (5, &version),
-        (6, &s.postscript), (9, &i.designer), (10, &i.description), (13, &i.license), (16, &i.family), (17, &i.style),
+        (6, &s.postscript), (9, &i.designer), (10, &i.description), (13, &i.license), (16, family16), (17, style17),
     ];
     let mut records: Vec<(u16, u16, u16, u16, Vec<u8>)> = Vec::new();
     for (id, text) in entries.iter().map(|(id, text)| (*id, text.trim())).filter(|e| !e.1.is_empty()) {
@@ -1797,7 +1820,7 @@ fn pt(x: f32, y: f32) -> Point {
 }
 
 /// A name string, preferring Windows English, then Unicode, other Windows, Mac Roman.
-fn read_name(face: &Face, id: u16) -> Option<String> {
+pub(crate) fn read_name(face: &Face, id: u16) -> Option<String> {
     let mut best: Option<(u8, String)> = None;
     for record in face.names().into_iter().filter(|r| r.name_id == id) {
         let rank = match record.platform_id {
@@ -2129,8 +2152,21 @@ fn read_format(format: FontFormat, bytes: &[u8], index: u32) -> Result<FontData,
     }
 }
 
+/// The TrueType or OpenType font a file holds: a WOFF, WOFF 2.0 or EOT unwrapped, a TTF or OTF as
+/// it is.
+pub(crate) fn sfnt_of(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    match FontFormat::detect(bytes, "") {
+        Some(FontFormat::Woff) => unwrap_woff(bytes),
+        Some(FontFormat::Woff2) => unwrap_woff2(bytes, 0),
+        Some(FontFormat::Eot) => unwrap_eot(bytes),
+        _ => Ok(bytes.to_vec()),
+    }
+}
+
 /// How many fonts a file holds: the faces of a TTC or WOFF2 collection, the `<font>` elements of an
-/// SVG file, otherwise 1 (0 when the format is not recognised or the file is damaged).
+/// SVG file, otherwise 1 (0 when the format is not recognised or the file is damaged). Used by the
+/// tests.
+#[cfg(test)]
 pub fn font_count(bytes: &[u8], ext: &str) -> u32 {
     let counted = std::panic::catch_unwind(AssertUnwindSafe(|| match FontFormat::detect(bytes, ext) {
         Some(FontFormat::Ttc) => ttf_parser::fonts_in_collection(bytes).unwrap_or(0),
@@ -2479,6 +2515,7 @@ fn parse_woff2(b: &[u8]) -> Result<W2File<'_>, String> {
     Ok(W2File { tables, fonts, packed })
 }
 
+#[cfg(test)]
 fn woff2_font_count(b: &[u8]) -> Option<u32> {
     parse_woff2(b).ok().map(|f| f.fonts.len() as u32)
 }
@@ -3008,7 +3045,7 @@ fn unwrap_eot(b: &[u8]) -> Result<Vec<u8>, String> {
         return Err(bad());
     }
     if flags & 0x4 != 0 {
-        return Err("Esta fuente EOT está comprimida con MicroType Express, un formato que PressCraft no abre. \
+        return Err("Esta fuente EOT está comprimida con MicroType Express, un formato que YA! Design no abre. \
                     Conviértela antes a TTF o WOFF (por ejemplo con eot2ttf, de libeot, o con un conversor en línea) y vuelve a abrirla."
             .into());
     }
@@ -3221,6 +3258,7 @@ fn svg_num(n: roxmltree::Node, key: &str) -> Option<f64> {
     svg_attr(n, key)?.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+#[cfg(test)]
 fn svg_font_count(bytes: &[u8]) -> u32 {
     let text = xml_text(bytes);
     roxmltree::Document::parse_with_options(&text, xml_options())
@@ -5028,6 +5066,7 @@ fn ufo_info(fontinfo: Option<&Plist>) -> FontInfo {
         x_height: int(num("xHeight")),
         cap_height: int(num("capHeight")),
         italic_angle: num("italicAngle").map_or(0.0, |a| a.clamp(-89.0, 89.0) as f32),
+        italic: text("styleMapStyleName").is_some_and(|s| s.to_lowercase().contains("italic")),
         weight: num("openTypeOS2WeightClass").map_or(0, |w| w.round().clamp(1.0, 1000.0) as u16),
         width: num("openTypeOS2WidthClass").map_or(0, |w| w.round().clamp(1.0, 9.0) as u16),
         underline_position: int(num("postscriptUnderlinePosition")),
@@ -5257,7 +5296,7 @@ pub fn write_ufo(f: &FontData) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let s = |v: &str| Plist::Str(v.to_string());
     let i = |v: i64| Plist::Int(v);
-    files.push(("metainfo.plist".into(), plist_bytes(&ufo_dict(vec![("creator", s("com.presscraft.fontmode")), ("formatVersion", i(3)), ("formatVersionMinor", i(0))]))));
+    files.push(("metainfo.plist".into(), plist_bytes(&ufo_dict(vec![("creator", s("app.yadesign.fontmode")), ("formatVersion", i(3)), ("formatVersionMinor", i(0))]))));
 
     let (major, minor) = {
         let numeric: String = info.version.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
@@ -7084,7 +7123,7 @@ mod format_tests {
         assert_eq!((from_zip.info.designer.as_str(), from_zip.info.license.as_str(), from_zip.info.description.as_str()), ("Estudio Ñandú", "Uso libre", "Fuente de prueba"));
         assert_eq!((from_zip.info.x_height, from_zip.info.line_gap, from_zip.info.underline_position), (480, 90, -120));
         // The same files in a folder, and in a zip without the .ufo folder or with junk beside it.
-        let dir = std::env::temp_dir().join(format!("presscraft-fontfile-{}.ufo", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yadesign-fontfile-{}.ufo", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for (path, data) in &files {
             let full = dir.join(path);

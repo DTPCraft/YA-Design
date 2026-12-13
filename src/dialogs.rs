@@ -1,4 +1,4 @@
-//! The windows PressCraft opens over the workspace (sheets, Apple style): their state and the
+//! The windows YA! Design opens over the workspace (sheets, Apple style): their state and the
 //! editors for adjustment and filter settings. How each one looks and what it does is in
 //! `dialogs_ui.rs` and `dialogs_ui2.rs`; the start window (new document) is in `start.rs`.
 
@@ -45,7 +45,7 @@ pub struct ExportState {
     pub quality: u8,
     pub transparent: bool,
     pub page: usize,
-    /// PDF: also carry the editable document, so PressCraft can open it again.
+    /// PDF: also carry the editable document, so YA! Design can open it again.
     pub keep_editing: bool,
     /// Each picture format's own options (the export window shows the chosen format's).
     pub img: crate::imgformats::ImgOptions,
@@ -79,7 +79,7 @@ pub enum Dialog {
     ImageSize { w: f64, h: f64, dpi: f64, keep: bool, resample: bool, w0: f64, h0: f64 },
     CanvasSize { w: f64, h: f64, anchor: (u8, u8) },
     StepRepeat { count: u32, dx: f64, dy: f64 },
-    /// `grep`: the text to find is a pattern (InDesign's GREP; $1… in the change).
+    /// `grep`: the text to find is a pattern (GREP; $1… in the change).
     FindReplace { find: String, replace: String, case: bool, grep: bool, found: Option<(u64, usize, usize)> },
     InsertPages { count: usize },
     GoToPage { page: usize },
@@ -90,7 +90,7 @@ pub enum Dialog {
     Transform { dx: f64, dy: f64, scale: f64, angle: f64 },
     SelModify { kind: u8, amount: f32 },
     Adjust { layer: u64, adj: Adj, orig: Raster },
-    /// Printing, as CorelDRAW lays it out.
+    /// Printing.
     Print(Box<crate::print::PrintState>),
     Filter { layer: u64, filter: Filter, orig: Raster, preview: bool },
     /// The arrowhead editor (src/arrowedit.rs).
@@ -179,8 +179,8 @@ impl Dialog {
     pub fn title(&self) -> String {
         match self {
             Dialog::NewDocument(_) => "Nuevo documento".into(),
-            Dialog::Settings => "Ajustes de PressCraft".into(),
-            Dialog::Help => "Ayuda de PressCraft".into(),
+            Dialog::Settings => "Ajustes de YA! Design".into(),
+            Dialog::Help => "Ayuda de YA! Design".into(),
             Dialog::Shortcuts => "Atajos de teclado".into(),
             Dialog::Export(_) => "Exportar".into(),
             Dialog::DocSetup { .. } => "Configuración del documento".into(),
@@ -418,7 +418,7 @@ fn curve_editor(ui: &mut egui::Ui, points: &mut Vec<[f32; 2]>) -> bool {
         p.circle_filled(to(*q), 4.0, ui.visuals().selection.bg_fill);
     }
     let mut changed = false;
-    let id = ui.id().with("curve-drag");
+    let id = ui.scope_id().with("curve-drag");
     if resp.drag_started() {
         if let Some(pos) = resp.interact_pointer_pos() {
             let best = points.iter().enumerate().map(|(i, q)| (i, to(*q).distance(pos))).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());

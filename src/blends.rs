@@ -1,4 +1,4 @@
-//! Mezclar (CorelDRAW's and TraceDraw's Blend): two objects joined by a live series of in-between
+//! Mezclar (a blend): two objects joined by a live series of in-between
 //! copies that go step by step from one to the other in shape, fill and outline colour, outline
 //! width, opacity, size and place (and turn, when asked). A blend is a group holding its two ends
 //! and the steps made between them; the steps are made again whenever an end moves, changes shape
@@ -862,26 +862,23 @@ impl App {
         blend_of(&tab.doc, *id)
     }
 
-    /// A press with Mezclar: the object to blend from (dragged to the one to blend into).
+    /// A press with Mezclar on one of the chosen objects: the one to blend from (dragged to the
+    /// other chosen one it blends into). Elsewhere nothing happens: the choice stays as it is.
     pub(crate) fn blend_press(&mut self, page: usize, p: Point, tol: f64) -> bool {
         let Some(tab) = self.tab() else { return false };
-        match object_at(tab, page, p, tol) {
-            Some(from) => self.drag = crate::tools::Drag::BlendDraw { page, from, start: p, cur: p },
-            None => {
-                if let Some(t) = self.tab_mut() {
-                    t.sel.clear();
-                }
-            }
+        if let Some(from) = object_at(tab, page, p, tol).filter(|id| tab.sel.contains(id)) {
+            self.drag = crate::tools::Drag::BlendDraw { page, from, start: p, cur: p };
         }
         true
     }
 
-    /// Let go: over another object, the two are blended; a click chooses the object (a blend
-    /// whole, to change its settings).
+    /// Let go over another chosen object: the two are blended (the blend chosen). Anywhere else
+    /// nothing changes.
     pub(crate) fn blend_release(&mut self, page: usize, from: u64, start: Point, end: Point) {
         let Some(tab) = self.tab() else { return };
         let zoom = tab.zoom;
-        let to = object_at(tab, page, end, 4.0 / zoom).filter(|id| *id != from);
+        let over = object_at(tab, page, end, 4.0 / zoom).filter(|id| *id != from);
+        let to = over.filter(|id| tab.sel.contains(id));
         let spec = self.blend_draft.clone();
         match to {
             Some(to) if end.distance(start) * zoom > 3.0 => {
@@ -897,9 +894,9 @@ impl App {
                 });
             }
             _ => {
-                if let Some(t) = self.tab_mut() {
-                    t.sel = vec![from];
-                    t.page = page;
+                if over.is_some() && to.is_none() {
+                    let now = self.graph.now;
+                    self.notify("Elige también ese objeto para mezclarlos.", now);
                 }
             }
         }
@@ -913,7 +910,7 @@ impl App {
         let Some(a) = tab.doc.get(*from) else { return };
         let xf = crate::canvas::xf_to_screen(tab, self.canvas_rect, *page);
         let accent = self.pal.accent;
-        if let Some(b) = object_at(tab, *page, *cur, 4.0 / tab.zoom).filter(|id| id != from).and_then(|id| tab.doc.get(id)) {
+        if let Some(b) = object_at(tab, *page, *cur, 4.0 / tab.zoom).filter(|id| id != from && tab.sel.contains(id)).and_then(|id| tab.doc.get(id)) {
             let spec = BlendSpec { steps: self.blend_draft.steps.min(40), ..self.blend_draft.settings() };
             let ink = egui::Stroke::new(1.0, accent.gamma_multiply(0.8));
             for s in steps(&spec, a, b, &tab.layouts) {
@@ -982,7 +979,7 @@ impl App {
             });
             let full = ui.available_width();
             clear = ui.add_enabled(on, egui::Button::new("Quitar mezcla").min_size(egui::vec2(full, 22.0))).tip("Borra los pasos y deja los dos objetos").clicked();
-            crate::theme::note(ui, "Arrastra de un objeto a otro para mezclarlos: pasos intermedios que cambian de forma, color, grosor y opacidad. Mueve, cambia o colorea un extremo y la mezcla le sigue.");
+            crate::theme::note(ui, "Elige dos objetos y arrastra de uno a otro para mezclarlos: pasos intermedios que cambian de forma, color, grosor y opacidad. Mueve, cambia o colorea un extremo y la mezcla le sigue.");
         });
         if s != before {
             self.blend_draft = s.settings();
@@ -1018,14 +1015,14 @@ impl App {
 }
 
 impl App {
-    /// PRESSCRAFT_TEST=mezclar: a page of blends (a star into a circle; a square into a triangle,
+    /// YADESIGN_TEST=mezclar: a page of blends (a star into a circle; a square into a triangle,
     /// turning, round the colour wheel), Mezclar chosen with the second one picked;
     /// =mezclardrag: two shapes and Mezclar dragged from one onto the other, still held (its
     /// preview); =mezclarflyout: the Cortar button's list open, Mezclar in it; =mezclarsave: the
-    /// page of blends saved as Guardar saves it (a PressCraft PDF, left in the temporary folder)
+    /// page of blends saved as Guardar saves it (a YA! Design PDF, left in the temporary folder)
     /// and opened again, then the circle moved down: its blend follows it.
     pub(crate) fn blend_test(&mut self) {
-        let test = std::env::var("PRESSCRAFT_TEST").unwrap_or_default();
+        let test = std::env::var("YADESIGN_TEST").unwrap_or_default();
         if !test.starts_with("mezclar") {
             return;
         }
@@ -1076,13 +1073,13 @@ impl App {
         if test == "mezclarsave" && f == 100 {
             // Left out of the recent documents.
             let Some(tab) = self.tab() else { return };
-            let path = std::env::temp_dir().join("presscraft-mezclar.pdf");
+            let path = std::env::temp_dir().join("yadesign-mezclar.pdf");
             match crate::export::save_native(tab, &self.fonts, &path).and_then(|_| crate::fileio::open_any_with(&path, Some(&self.fonts))) {
                 Ok(doc) => {
                     self.docs.push(DocTab::new(doc, None));
                     self.active = self.docs.len() - 1;
                 }
-                Err(e) => println!("PRESSCRAFT_BLENDS: no se pudo guardar y abrir: {e}"),
+                Err(e) => println!("YADESIGN_BLENDS: no se pudo guardar y abrir: {e}"),
             }
         }
         if test == "mezclarsave" && f == 140 {
@@ -1114,7 +1111,7 @@ impl App {
                     }
                 });
             }
-            println!("PRESSCRAFT_BLENDS: {} documentos, mezclas {found:?}", self.docs.len());
+            println!("YADESIGN_BLENDS: {} documentos, mezclas {found:?}", self.docs.len());
         }
         // The Cortar button of the tools bar (its seventh), right-clicked.
         if test == "mezclarflyout" && (f == 40 || f == 41 || f == 42) {

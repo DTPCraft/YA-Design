@@ -144,7 +144,7 @@ fn fix_paint(p: &mut Paint, old: Rgba, new: Rgba, n: &mut usize) {
 
 /// Every use of colour `old` in the document (fills, strokes, gradient stops, pattern colours,
 /// text) becomes `new`, each keeping its opacity: a spot ink whose colour is edited in Muestras
-/// takes the objects painted with it along, as InDesign's swatches do. How many places changed.
+/// takes the objects painted with it along. How many places changed.
 pub fn recolor(doc: &mut Document, old: Rgba, new: Rgba) -> usize {
     let mut n = 0;
     for master in [false, true] {
@@ -175,7 +175,7 @@ pub fn recolor(doc: &mut Document, old: Rgba, new: Rgba) -> usize {
 }
 
 impl crate::app::App {
-    /// PRESSCRAFT_TEST=printspots: a spot ink in Muestras, painted on the page's rectangle (its
+    /// YADESIGN_TEST=printspots: a spot ink in Muestras, painted on the page's rectangle (its
     /// fill) and circle (its stroke), before Imprimir opens.
     pub(crate) fn test_spot_ink(&mut self) {
         let ink = Rgba::hex(0xE4572E);

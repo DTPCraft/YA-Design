@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- PressCraft for iPhone and iPad (packaging/ipados/build-ipa.sh puts the version in). -->
+<!-- YA! Design for iPhone and iPad (packaging/ipados/build-ipa.sh puts the version in). -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>PressCraft</string>
+	<string>YA! Design</string>
 	<key>CFBundleDisplayName</key>
-	<string>PressCraft</string>
+	<string>YA! Design</string>
 	<key>CFBundleIdentifier</key>
-	<string>app.presscraft</string>
+	<string>app.yadesign</string>
 	<key>CFBundleExecutable</key>
-	<string>PressCraft</string>
+	<string>YADesign</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -41,13 +41,13 @@
 	<dict/>
 	<key>UIRequiresFullScreen</key>
 	<false/>
-	<!-- The whole screen, without the status bar over PressCraft's top bar (as on Android). -->
+	<!-- The whole screen, without the status bar over YA! Design's top bar (as on Android). -->
 	<key>UIStatusBarHidden</key>
 	<true/>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
-	<!-- PressCraft saves in its Documents folder: the Files app shows it (On My iPhone/iPad ›
-	     PressCraft), to take documents out and put files in. -->
+	<!-- YA! Design saves in its Documents folder: the Files app shows it (On My iPhone/iPad ›
+	     YA! Design), to take documents out and put files in. -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

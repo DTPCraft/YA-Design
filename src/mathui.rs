@@ -1,4 +1,4 @@
-//! The Math mode, MATH Keys' way: the formula is built and edited where it is, on the Lienzo
+//! The Math mode: the formula is built and edited where it is, on the Lienzo
 //! (typing, the arrows and Tab move through it), while the options hold the keyboards (Básico,
 //! Matemática pura, Estadística, Física, Química and Gráfica), the formula's look and its
 //! actions: Nuevo, Copiar (as a picture), Copiar LaTeX, Copiar Typst, the formulas made before
@@ -306,7 +306,7 @@ impl App {
             f.family = crate::mathobj::default_family(&self.fonts);
         }
         let before = (f.size, f.family.clone(), ink);
-        // The keyboards (MATH Keys' tabs); Gráfica builds a graph.
+        // The keyboards, as tabs; Gráfica builds a graph.
         let mut tab = self.math_kb;
         let names: Vec<(usize, &str)> = KEYBOARDS.iter().enumerate().map(|(i, k)| (i, k.name)).chain(std::iter::once((KEYBOARDS.len(), "Gráfica"))).collect();
         section(ui, &pal, "Teclado", None, |ui| {
@@ -641,7 +641,7 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=mathread (or mathgraph): a photo-like picture of a formula (or a picture
+    /// YADESIGN_TEST=mathread (or mathgraph): a photo-like picture of a formula (or a picture
     /// of a graph) put on the Lienzo, chosen and read (screenshots of «Leer una imagen»).
     pub(crate) fn math_read_sample(&mut self, graph: bool) {
         use crate::mathocr::samples;

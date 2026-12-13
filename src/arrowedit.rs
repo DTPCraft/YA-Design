@@ -1,8 +1,8 @@
-//! The arrowhead editor (CorelDRAW's Edit Arrowhead, in Pixelmator's look): the line's end with
+//! The arrowhead editor: the line's end with
 //! its arrowhead, large, whose nodes and handles are dragged; its size, length and thickness, how
 //! far it sits from the end, its turn and lean, mirrored or as an outline. It starts from a
 //! built-in arrowhead or one the document keeps; the result goes on the line's start, its end or
-//! every node between them (Inkscape's markers), and can be kept in the document by name.
+//! every node between them (as markers), and can be kept in the document by name.
 
 use crate::app::App;
 use crate::model::*;
@@ -40,7 +40,7 @@ pub fn extra_arrows() -> Vec<Marker> {
     ]
 }
 
-/// Where «Objeto» sits in the window's own menu bar (PRESSCRAFT_TEST=objmenu clicks there).
+/// Where «Objeto» sits in the window's own menu bar (YADESIGN_TEST=objmenu clicks there).
 pub const OBJECT_MENU_X: f32 = 242.0;
 
 /// Every arrowhead to start from: the built-in ones, the extra ones and the document's.
@@ -189,7 +189,7 @@ impl ArrowEdit {
 }
 
 impl App {
-    /// PRESSCRAFT_TEST=arrowedit (the editor open on the line's end) and =strokepanel (Estilo
+    /// YADESIGN_TEST=arrowedit (the editor open on the line's end) and =strokepanel (Estilo
     /// with the line's arrowheads, node markers and a leaf motif): a curve with arrows and dots.
     pub(crate) fn test_arrow_line(&mut self, editor: bool) {
         self.set_persona(crate::app::Persona::Vector);
@@ -228,7 +228,7 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=arrowmade (an arrowhead made from a leaf and a ring, on a line's two ends,
+    /// YADESIGN_TEST=arrowmade (an arrowhead made from a leaf and a ring, on a line's two ends,
     /// Estilo open), =arrowmenu and =objmenu (the leaf and the ring chosen), =arrowmenupic and
     /// =objmenupic (a picture chosen): see topbar.rs.
     pub(crate) fn test_arrow_objects(&mut self, v: &str) {
@@ -271,7 +271,7 @@ impl App {
         }
     }
 
-    /// PRESSCRAFT_TEST=dashes: three curves with the built-in dash styles (Guiones, Puntos,
+    /// YADESIGN_TEST=dashes: three curves with the built-in dash styles (Guiones, Puntos,
     /// Guion y punto), the first chosen and Estilo open.
     pub(crate) fn test_dash_lines(&mut self) {
         self.set_persona(crate::app::Persona::Vector);
@@ -404,7 +404,7 @@ impl App {
         crate::theme::segmented(ui, &pal, &mut ed.place, &[(0, "Inicio de la línea"), (1, "Final de la línea"), (2, "Nodos intermedios")], 420.0);
         ui.add_space(8.0);
         // The options' height (from the frame before): the view sits in the middle of it.
-        let col_key = egui::Id::new("arrow-editor-options-h");
+        let col_key = egui::Id::unique("arrow-editor-options-h");
         let col_h: f32 = ui.data(|d| d.get_temp(col_key)).unwrap_or(230.0);
         ui.horizontal_top(|ui| {
             // The end of a line, large, with its arrowhead: nodes and handles are dragged, its
@@ -585,7 +585,7 @@ impl App {
             }
         }
         // Keep the view still while a point is dragged (it would run away from the pointer).
-        let key = ui.id().with("arrow-view");
+        let key = ui.scope_id().with("arrow-view");
         let view: Option<(f64, Point)> = if ed.drag.is_some() { ui.data(|d| d.get_temp(key)) } else { None };
         let (s, c) = view.unwrap_or_else(|| {
             let s = ((r.width() as f64 - 50.0) / bb.width().max(1e-6)).min((r.height() as f64 - 50.0) / bb.height().max(1e-6)).min(30.0);
@@ -617,7 +617,7 @@ impl App {
             let v = to_screen * q;
             Pos2::new(v.x as f32, v.y as f32)
         };
-        // The line and its arrowhead drawn as PressCraft draws them.
+        // The line and its arrowhead drawn as YA! Design draws them.
         let ppp = ui.ctx().pixels_per_point();
         let (w, h) = (((r.width() * ppp).ceil() as u32).max(1), ((r.height() * ppp).ceil() as u32).max(1));
         if let Some(mut pm) = tiny_skia::Pixmap::new(w, h) {

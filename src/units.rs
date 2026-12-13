@@ -1,6 +1,6 @@
 //! Units of measure in number fields.
 //!
-//! Every number field of PressCraft is a [`Num`]: an egui drag value that also takes a value with
+//! Every number field of YA! Design is a [`Num`]: an egui drag value that also takes a value with
 //! its unit typed after it (5pc, 6pt, 5mm, 5cm, 2in, 1p6 for a pica and 6 points, 2′ 3″, 3 m…)
 //! and converts it to the field's own unit. Fields given in points show in the document's stroke
 //! or text unit inside a [`scope`] (the stroke and text options), and feet and inches show as
@@ -245,23 +245,12 @@ impl<'a> Num<'a> {
         self.suffix = suffix.to_string();
         self
     }
-    pub fn min_decimals(mut self, d: usize) -> Self {
-        self.min_decimals = Some(d);
-        self
-    }
     pub fn max_decimals(mut self, d: usize) -> Self {
         self.max_decimals = Some(d);
         self
     }
-    pub fn fixed_decimals(self, d: usize) -> Self {
-        self.min_decimals(d).max_decimals(d)
-    }
     pub fn custom_formatter(mut self, f: impl 'a + Fn(f64, RangeInclusive<usize>) -> String) -> Self {
         self.formatter = Some(Box::new(f));
-        self
-    }
-    pub fn custom_parser(mut self, p: impl 'a + Fn(&str) -> Option<f64>) -> Self {
-        self.parser = Some(Box::new(p));
         self
     }
 }

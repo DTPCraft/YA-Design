@@ -117,7 +117,7 @@ impl App {
         true
     }
 
-    /// A table to paste in the text being typed: the table copied in PressCraft (its cells on the
+    /// A table to paste in the text being typed: the table copied in YA! Design (its cells on the
     /// clipboard as text are `t`), or an HTML table from a spreadsheet or a web page. Only into a
     /// text frame.
     pub(crate) fn table_from_paste(&self, t: &str) -> Option<TableData> {
@@ -326,7 +326,6 @@ impl App {
                 return;
             }
             Key::Backspace | Key::Delete => {
-                moved = false;
                 self.snapshot_typing();
                 let tab = self.tab_mut().unwrap();
                 let Some(s) = tab.doc.story_mut(te.story) else { return };
@@ -372,7 +371,6 @@ impl App {
                 return;
             }
             Key::Enter => {
-                moved = false;
                 if m.shift {
                     self.type_text("\u{2028}");
                 } else {
@@ -401,7 +399,6 @@ impl App {
                 return;
             }
             Key::Tab => {
-                moved = false;
                 self.type_text("\t");
                 return;
             }
@@ -607,7 +604,7 @@ impl App {
         self.fonts.release_unused(&keep);
     }
 
-    /// Affinity's Text Styles menu, on the text at the caret or selected: 0 a new paragraph style
+    /// The text styles menu, on the text at the caret or selected: 0 a new paragraph style
     /// from it, 1 its paragraph style takes its format, 2 its paragraph style deleted (its text
     /// keeps its look), 3 its overrides cleared (the style applied again), 4 a new character style
     /// from it, 5 its character style takes its format, 6 its character style deleted.
@@ -619,7 +616,7 @@ impl App {
         let cf = self.current_char_fmt();
         match k {
             // A new style: its window first, with the text's format, a free name and the style it
-            // comes from as its base (InDesign's and Affinity's way); accepted, the text takes it.
+            // comes from as its base; accepted, the text takes it.
             0 => {
                 let _ = (pf, style);
                 self.open_para_style_editor(None, true);
@@ -679,8 +676,8 @@ impl App {
         }
     }
 
-    /// Formats the letter before the caret (the pair at the caret: manual kerning, InDesign's
-    /// way); with a selection, the selection.
+    /// Formats the letter before the caret (the pair at the caret: manual kerning, as layout
+    /// apps do); with a selection, the selection.
     pub fn format_before_caret(&mut self, label: &str, f: &dyn Fn(&mut CharFmt)) {
         let Some(te) = self.tab().and_then(|t| t.text.clone()) else { return };
         if te.has_sel() || te.caret.1 == 0 {

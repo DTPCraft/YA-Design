@@ -1,4 +1,4 @@
-//! The options of the tools sidebar (Pixelmator Pro's way: pick a tool, its settings show below)
+//! The options of the tools sidebar (pick a tool, its settings show below)
 //! and the palettes behind them: Fill (uniform, gradients of five kinds, mesh, pattern,
 //! texture), Outline (colour, width, dashes, corners, ends, position, arrowheads, calligraphy,
 //! variable width), vector effects, node editing, tables and pages.
@@ -23,7 +23,7 @@ enum LibOp {
 /// A button that opens a small pop-up to name what is saved; the name when «Guardar» is
 /// pressed (an empty one isn't taken).
 pub(crate) fn name_popup(ui: &mut egui::Ui, id: &str, label: &str, suggestion: &str) -> Option<String> {
-    let key = egui::Id::new(("name-popup", id));
+    let key = egui::Id::unique(("name-popup", id));
     let resp = ui.button(label);
     let mut out = None;
     egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -234,23 +234,14 @@ pub fn node_op(path: &mut VPath, s: usize, i: Option<usize>, op: NodeOp) -> Opti
             Some(at)
         }
         NodeOp::Delete => {
-            let k = i?;
-            if n > 2 && k < n {
-                sub.nodes.remove(k);
-            }
+            // On a curve, the stretch left is fitted to the curve as it was (src/pennodes.rs).
+            crate::pennodes::delete_node(sub, i?);
             None
         }
         NodeOp::Join => {
+            // The two ends in one node, halfway, keeping the curves that met there.
             if !sub.closed && n >= 2 {
-                let (a, b) = (v(sub.nodes[0].p), v(sub.nodes[n - 1].p));
-                let m = a.add(b).mul(0.5);
-                let last = sub.nodes.pop().unwrap();
-                let first = &mut sub.nodes[0];
-                let shift = m.sub(a);
-                first.p = m.arr();
-                first.cout = v(first.cout).add(shift).arr();
-                first.cin = v(last.cin).add(m.sub(b)).arr();
-                sub.closed = true;
+                crate::pennodes::join_ends(path, (s, 0), (s, n - 1));
             }
             Some(0)
         }
@@ -350,8 +341,7 @@ fn convert(p: &Paint, kind: usize) -> Paint {
 }
 
 /// A colour button: it opens the colour editor (colorui.rs) with the colour model chosen last.
-/// The corner types as tiles, each with a little rectangle cut that way (Pixelmator's shape
-/// tiles); `current` None when the corners differ. `kinds`: the built-in ones and the document's
+/// The corner types as tiles, each with a little rectangle cut that way; `current` None when the corners differ. `kinds`: the built-in ones and the document's
 /// own (`CornerKind::offered`). Returns the one clicked.
 pub(crate) fn corner_picker(ui: &mut egui::Ui, pal: &crate::theme::Pal, current: Option<CornerKind>, kinds: &[CornerKind]) -> Option<CornerKind> {
     let mut out = None;
@@ -455,7 +445,7 @@ impl App {
         }
     }
 
-    /// Affinity's Appearance in Pixelmator's look: the object's fills and strokes, the last one
+    /// The Appearance stack: the object's fills and strokes, the last one
     /// added first (it is drawn on top), its own stroke and fill at the end; a click chooses the
     /// one to edit below, ＋ adds a fill or a stroke over the others.
     pub(crate) fn panel_appearance(&mut self, ui: &mut egui::Ui) {
@@ -542,7 +532,7 @@ impl App {
                 Appearance::Stroke(s) => crate::dropstyle::StyleDrop::Stroke(s.clone()),
             });
             let del = egui::Rect::from_center_size(egui::pos2(resp.rect.right() - 15.0, resp.rect.center().y), Vec2::splat(20.0));
-            let dr = ui.interact(del, ui.id().with(("look-del", k)), egui::Sense::click()).tip("Quitar");
+            let dr = ui.interact(del, ui.scope_id().with(("look-del", k)), egui::Sense::click()).tip("Quitar");
             crate::icons::paint(ui, "trash-2", del.shrink(3.0), if dr.hovered() { pal.ink } else { pal.muted });
             if dr.clicked() {
                 remove = Some(k);
@@ -1086,12 +1076,12 @@ impl App {
                 ui.end_row();
             }
         });
-        // Right under the style: its dashes, edited (CorelDRAW's line style editor, Illustrator's
-        // dashed line) — only for a dashed style.
+        // Right under the style: its dashes, edited (a line style editor) — only for a dashed
+        // style.
         let dashed = st.dash.len() >= 2;
         ui.add_enabled_ui(dashed, |ui| {
             // Dashes: up to three dash-and-gap pairs, in line widths, and the pattern added to the
-            // document's styles (CorelDRAW's line style editor, Illustrator's dashed line).
+            // document's styles.
             if crate::theme::fold_header(ui, &pal, "dash-edit", "Editar los guiones", false) && dashed {
                 dash_pairs(ui, "dash-pairs", &mut st.dash);
                 let w = ui.available_width();
@@ -1118,7 +1108,7 @@ impl App {
             crate::theme::segmented(ui, &pal, &mut st.align, &[(StrokeAlign::Inside, "Dentro"), (StrokeAlign::Center, "Centro"), (StrokeAlign::Outside, "Fuera")], 180.0);
             ui.end_row();
         });
-        // Several lines side by side (InDesign's striped strokes): up to three more, each with its
+        // Several lines side by side (striped strokes): up to three more, each with its
         // colour, width, dashes and gap to the next; all together inside, on or outside.
         if crate::theme::fold_header(ui, &pal, "stroke-lines", "Varias líneas", !st.lines.is_empty()) {
             let dash_name = |d: &Vec<f64>| dashes.iter().find(|x| x.dash == *d).map(|x| x.name.clone()).unwrap_or_else(|| "Personalizado".into());
@@ -1325,12 +1315,11 @@ impl App {
                     }
                 });
             }
-            // A variable width: its points along the line (Illustrator's width tool, CorelDRAW's
-            // variable outline), edited here and on the Lienzo.
+            // A variable width: its points along the line, edited here and on the Lienzo.
             if let Some(mut pts) = st.width_points() {
-                let sel_key = egui::Id::new("width-point-sel");
+                let sel_key = egui::Id::unique("width-point-sel");
                 let mut sel: Option<usize> = ui.data(|d| d.get_temp::<Option<usize>>(sel_key)).flatten();
-                let mut edited = crate::widths::width_editor(ui, &pal, egui::Id::new("width-editor"), &mut pts, &mut sel);
+                let mut edited = crate::widths::width_editor(ui, &pal, egui::Id::unique("width-editor"), &mut pts, &mut sel);
                 if let Some(i) = sel.filter(|i| *i < pts.len()) {
                     ui.horizontal(|ui| {
                         let mut t = pts[i].t * 100.0;
@@ -1467,7 +1456,7 @@ impl App {
             resp.tip("Arrastra los efectos a otro objeto");
         });
         }
-        let key = ui.id().with(("vfx-order", n.id));
+        let key = ui.scope_id().with(("vfx-order", n.id));
         let down = ui.input(|i| i.pointer.any_down());
         let kept: Option<Vec<u8>> = if down { ui.data(|d| d.get_temp(key)) } else { None };
         let keys = kept.unwrap_or_else(|| n.effects.listed(&[10, 0, 11, 12], n.opacity, &n.vfx));
@@ -1550,7 +1539,7 @@ impl App {
         }
     }
 
-    /// A live shape's own settings in the Node tool, Affinity's way: a rectangle's corners (all
+    /// A live shape's own settings in the Node tool: a rectangle's corners (all
     /// together or each one, the chosen ones marked), a polygon's or star's sides, how sharp its
     /// points are, how round its corners and how far its inner points turn.
     fn live_shape_options(&mut self, ui: &mut egui::Ui, id: u64, geom: Geom) {
@@ -1672,7 +1661,9 @@ impl App {
             self.live_shape_options(ui, id, geom);
             return;
         }
-        let path_id = tab.selected().iter().find(|n| matches!(&n.kind, Kind::Shape(s) if matches!(s.geom, Geom::Path(_)))).map(|n| n.id);
+        // The path of the main chosen node (several paths can be edited at once), else the first.
+        let paths: Vec<u64> = tab.selected().iter().filter(|n| matches!(&n.kind, Kind::Shape(s) if matches!(s.geom, Geom::Path(_)))).map(|n| n.id).collect();
+        let path_id = self.node_sel.map(|k| k.0).filter(|k| paths.contains(k)).or(paths.first().copied());
         let Some(id) = path_id else {
             crate::theme::note(ui, "Elige una curva para editar sus nodos. Las formas y el texto pasan a curvas con «Crear contornos».");
             if ui.button("Crear contornos").clicked() {
@@ -1682,32 +1673,55 @@ impl App {
             return;
         };
         let sel = self.node_sel.filter(|(nid, _, _)| *nid == id);
-        let chosen = self.nodes_chosen(id);
+        // Every node chosen, in this path and in the others being edited.
+        let chosen: Vec<crate::pennodes::NodeKey> = self.chosen_keys().into_iter().filter(|k| paths.contains(&k.0)).collect();
         ui.label(RichText::new(match chosen.len() {
             0 => "Sin nodo elegido: los tipos se aplican a todos. ⇧ clic o un recuadro eligen varios.".to_string(),
             1 => "Nodo elegido (⇧ clic o un recuadro eligen más)".to_string(),
             n => format!("{n} nodos elegidos"),
         }).size(11.0).color(pal.muted));
+        // «Unir nodos» joins two end nodes chosen or, with one or none, the ends of the chosen
+        // node's part (the first one); «Cerrar con línea» needs that part open.
+        let part = sel.map(|k| k.1).unwrap_or(0);
+        let open = matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Shape(ShapeData { geom: Geom::Path(p), .. })) if p.subs.get(part).is_some_and(|sp| !sp.closed && sp.nodes.len() >= 2));
+        let join = self.join_pair().is_some() || (chosen.len() <= 1 && open);
+        let can = |o: NodeOp| match o {
+            NodeOp::ToLine | NodeOp::ToCurve | NodeOp::Add | NodeOp::Delete | NodeOp::Break | NodeOp::SetStart => sel.is_some(),
+            NodeOp::Join => join,
+            NodeOp::Close => open,
+            _ => true,
+        };
+        // The types in one row; adding and deleting, to line and to curve, joining, separating
+        // and closing, the direction and the start, each a row as wide as the bar.
+        let rows: [&[NodeOp]; 5] = [
+            &[NodeOp::Cusp, NodeOp::Smooth, NodeOp::Symmetric],
+            &[NodeOp::Add, NodeOp::Delete],
+            &[NodeOp::ToLine, NodeOp::ToCurve],
+            &[NodeOp::Join, NodeOp::Break, NodeOp::Close],
+            &[NodeOp::Reverse, NodeOp::SetStart],
+        ];
         let mut op: Option<NodeOp> = None;
-        ui.horizontal_wrapped(|ui| {
-            for (o, name, tip) in NodeOp::ALL {
-                let needs_node = matches!(o, NodeOp::ToLine | NodeOp::ToCurve | NodeOp::Add | NodeOp::Delete | NodeOp::Break | NodeOp::SetStart);
-                if ui.add_enabled(!needs_node || sel.is_some(), egui::Button::new(name)).tip(tip).clicked() {
-                    op = Some(o);
-                }
+        for row in rows {
+            let items: Vec<(&str, &str, bool)> = row.iter().filter_map(|o| NodeOp::ALL.iter().find(|x| x.0 == *o).map(|x| (x.1, x.2, can(*o)))).collect();
+            if let Some(k) = crate::pennodes::button_row(ui, &items) {
+                op = Some(row[k]);
             }
-        });
+        }
+        // Two end nodes chosen: «Unir nodos» joins them (of one path or of two).
+        if op == Some(NodeOp::Join) && self.join_chosen() {
+            op = None;
+        }
         if let Some(o) = op {
             let many = chosen.len() > 1 && matches!(o, NodeOp::Cusp | NodeOp::Smooth | NodeOp::Symmetric | NodeOp::ToLine | NodeOp::ToCurve | NodeOp::Delete);
             if many {
-                // The same change on every node chosen (from the last, so deleting keeps the
-                // others where they are).
+                // The same change on every node chosen, in each path (from the last, so deleting
+                // keeps the others where they are).
                 let mut list = chosen.clone();
                 list.sort();
                 list.reverse();
                 self.edit("Editar nodos", |t| {
-                    if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = t.doc.get_mut(id) {
-                        for (s, i) in list {
+                    for (oid, s, i) in list {
+                        if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = t.doc.get_mut(oid) {
                             node_op(p, s, Some(i), o);
                         }
                     }
@@ -2063,8 +2077,8 @@ impl App {
         let chart = sel.first().filter(|n| matches!(geom_of(n), Some(Geom::Chart(_)))).map(|n| n.id);
         let diagram = sel.first().filter(|n| matches!(geom_of(n), Some(Geom::Diagram(_)))).map(|n| n.id);
         let text_sel = sel.iter().any(|n| matches!(n.kind, Kind::Text(_)));
-        // Every group of options is a card as wide as the sidebar, as Pixelmator Pro's sections
-        // (Rellenar, Trazo...) are; the style ones fold. No Color palette inside them.
+        // Every group of options is a card as wide as the sidebar (Rellenar, Trazo...); the style
+        // ones fold. No Color palette inside them.
         use crate::theme::{fold_section, section};
         self.options_pass = true;
         match tool {

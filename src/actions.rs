@@ -183,10 +183,13 @@ impl App {
                     self.dialog = Some(Dialog::doc_setup(t));
                 }
             }
-            A::OpenFontCraft => {
-                let ok = std::process::Command::new("open").args(["-a", "FontCraft"]).status().map(|s| s.success()).unwrap_or(false);
+            A::OpenYaFont => {
+                // YA! Font by its bundle id or its name, then as it was called before (FontCraft).
+                let ok = [["-b", "app.yafont"], ["-a", "YA! Font"], ["-b", "app.fontcraft"], ["-a", "FontCraft"]]
+                    .iter()
+                    .any(|how| std::process::Command::new("open").args(how).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false));
                 if !ok {
-                    self.notify("FontCraft no está en Aplicaciones.", now);
+                    self.notify("YA! Font no está en Aplicaciones.", now);
                 }
             }
             A::Undo => {
@@ -219,6 +222,8 @@ impl App {
                     t.psel = None;
                     t.text = None;
                 }
+                // The chosen guide too: back to its own colour.
+                self.guide_ui.chosen = None;
             }
             A::FindReplace => self.dialog = Some(Dialog::FindReplace { find: String::new(), replace: String::new(), case: false, grep: false, found: None }),
             A::FillSelection => self.fill_pixel_selection(false, now),
@@ -527,7 +532,7 @@ impl App {
                 self.set_tool(crate::tools::Tool::Move);
                 self.settings.right_open = true;
                 let title = if k == 0 { "Duplicación avanzada" } else { "Matriz de repetición" };
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new("section-reveal"), title.to_string()));
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("section-reveal"), title.to_string()));
                 if self.tab().is_none_or(|t| t.sel.is_empty()) {
                     let now = ctx.input(|i| i.time);
                     self.notify("Elige un objeto: sus opciones aparecen en las opciones de la Selección.", now);

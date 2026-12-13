@@ -1,7 +1,7 @@
-//! Other vector programs' files as SVG text, which PressCraft then opens through its SVG path:
+//! Other vector programs' files as SVG text, which YA! Design then opens through its SVG path:
 //! compressed SVG (SVGZ), Windows metafiles (EMF, WMF), AutoCAD DXF, PostScript and EPS (a small
-//! interpreter), LibreOffice Draw (ODG, FODG, OTG), Visio (VSDX) and Sketch. Each converter draws
-//! into one standalone SVG 1.1 document: layers as Inkscape-style groups, texts as real `<text>`
+//! interpreter), OpenDocument drawings (ODG, FODG, OTG), VSDX and SKETCH. Each converter draws
+//! into one standalone SVG 1.1 document: layers as layer groups SVG editors know, texts as real `<text>`
 //! elements, pictures as PNG data links, colours as #rrggbb with opacity attributes.
 
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Vec2};
@@ -22,9 +22,9 @@ pub fn formats() -> &'static [(&'static str, &'static str)] {
         ("dxf", "AutoCAD (DXF)"),
         ("eps", "PostScript encapsulado (EPS)"),
         ("ps", "PostScript"),
-        ("odg", "LibreOffice Draw (ODG)"),
-        ("fodg", "LibreOffice Draw plano (FODG)"),
-        ("otg", "Plantilla de LibreOffice Draw (OTG)"),
+        ("odg", "Dibujo OpenDocument (ODG)"),
+        ("fodg", "Dibujo OpenDocument plano (FODG)"),
+        ("otg", "Plantilla de dibujo OpenDocument (OTG)"),
     ]
 }
 
@@ -4849,7 +4849,7 @@ mod ps {
             sd.m.insert("null".into(), Obj::Null);
             sd.m.insert("languagelevel".into(), Obj::Int(3));
             sd.m.insert("version".into(), Obj::string("3011.104"));
-            sd.m.insert("product".into(), Obj::string("PressCraft"));
+            sd.m.insert("product".into(), Obj::string("YA! Design"));
             sd.m.insert("revision".into(), Obj::Int(1));
             sd.m.insert("serialnumber".into(), Obj::Int(0));
             sd.m.insert("StandardEncoding".into(), Obj::array(notdef.clone()));
@@ -7847,7 +7847,7 @@ mod ps {
 }
 
 // ---------------------------------------------------------------------------------------------
-// ODG, FODG, OTG: LibreOffice Draw (OpenDocument drawings)
+// ODG, FODG, OTG: OpenDocument drawings
 
 mod odg {
     use super::*;
@@ -9230,7 +9230,7 @@ mod odg {
             }
         }
         if pages.is_empty() {
-            return Err("El documento de LibreOffice no tiene páginas de dibujo.".into());
+            return Err("El documento OpenDocument no tiene páginas de dibujo.".into());
         }
         let pages: Vec<N<'a>> = pages.into_iter().take(100).collect();
         let sizes: Vec<(f64, f64)> = pages.iter().map(|p| pkg.page_size(*p)).collect();
@@ -9253,19 +9253,19 @@ mod odg {
             y += size.1 + gap;
         }
         if pkg.drawn == 0 {
-            return Err("El dibujo de LibreOffice está vacío.".into());
+            return Err("El dibujo OpenDocument está vacío.".into());
         }
         Ok(pkg.svg.finish())
     }
 
     pub(super) fn convert_zip(b: &[u8]) -> Result<String, String> {
-        let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).map_err(|_| "El archivo de LibreOffice no es válido.".to_string())?;
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).map_err(|_| "El archivo OpenDocument no es válido.".to_string())?;
         if let Some(m) = zip_text(&mut z, "mimetype") {
             if !m.contains("graphics") && !m.contains("presentation") {
-                return Err("Este archivo de LibreOffice no es un dibujo.".into());
+                return Err("Este archivo OpenDocument no es un dibujo.".into());
             }
         }
-        let content = zip_text(&mut z, "content.xml").ok_or_else(|| "Al archivo de LibreOffice le falta el contenido.".to_string())?;
+        let content = zip_text(&mut z, "content.xml").ok_or_else(|| "Al archivo OpenDocument le falta el contenido.".to_string())?;
         let styles = zip_text(&mut z, "styles.xml");
         let cdoc = parse_xml(&content)?;
         let sdoc = match &styles {
@@ -9289,13 +9289,13 @@ mod odg {
 }
 mod vsdx {
     pub(super) fn convert(_b: &[u8]) -> Result<String, String> {
-        Err("Los dibujos de Visio (VSDX) aún no se pueden abrir: en Visio, guárdalo como SVG o PDF y ábrelo aquí.".into())
+        Err("Los dibujos VSDX aún no se pueden abrir: en su programa, guárdalo como SVG o PDF y ábrelo aquí.".into())
     }
 }
 
 mod sketch {
     pub(super) fn convert(_b: &[u8]) -> Result<String, String> {
-        Err("Los archivos de Sketch aún no se pueden abrir: en Sketch, exporta la mesa de trabajo como SVG o PDF y ábrela aquí.".into())
+        Err("Los archivos SKETCH aún no se pueden abrir: en su programa, exporta la mesa de trabajo como SVG o PDF y ábrela aquí.".into())
     }
 }
 
@@ -9324,7 +9324,7 @@ mod tests {
 
     // ----- helpers -----
 
-    /// The SVG parsed the way PressCraft does (usvg), failing the test with the text if it can't.
+    /// The SVG parsed the way YA! Design does (usvg), failing the test with the text if it can't.
     fn tree(svg: &str) -> usvg::Tree {
         usvg::Tree::from_str(svg, &usvg::Options::default()).unwrap_or_else(|e| panic!("usvg: {e}\n{}", &svg[..svg.len().min(3000)]))
     }
@@ -9466,7 +9466,7 @@ mod tests {
     // ----- EMF -----
 
     #[test]
-    fn emf_inkscape() {
+    fn emf_from_a_vector_editor() {
         let svg = to_svg(INK_EMF, "emf").unwrap();
         let (w, h) = size(&svg);
         // 70.99 mm by 35.99 mm, in pt and then in usvg's pixels.
@@ -9482,7 +9482,7 @@ mod tests {
     }
 
     #[test]
-    fn emf_libreoffice_has_text_and_gradient_steps() {
+    fn emf_from_an_office_suite_has_text_and_gradient_steps() {
         let svg = to_svg(LO_EMF, "emf").unwrap();
         let c = counts(&svg);
         assert!(c.paths >= 70, "{c:?}");
@@ -9491,7 +9491,7 @@ mod tests {
         assert!(t["font-family"].starts_with("Helvetica"));
         assert!(t["font-size"].parse::<f64>().unwrap() > 5.0);
         assert_eq!(t["fill"], "#333333");
-        // The clip LibreOffice sets is the whole page: no group for it.
+        // The clip the office suite sets is the whole page: no group for it.
         assert!(!svg.contains("clip-path"));
     }
 
@@ -9756,7 +9756,7 @@ mod tests {
     }
 
     #[test]
-    fn wmf_inkscape() {
+    fn wmf_from_a_vector_editor() {
         let svg = to_svg(INK_WMF, "wmf").unwrap();
         let (w, h) = size(&svg);
         // 3332 x 1666 units at 1200 to the inch.
@@ -9766,7 +9766,7 @@ mod tests {
     }
 
     #[test]
-    fn wmf_libreoffice() {
+    fn wmf_from_an_office_suite() {
         let svg = to_svg(LO_WMF, "wmf").unwrap();
         let (w, _) = size(&svg);
         // 6622 units at 2540 to the inch.
@@ -9967,7 +9967,7 @@ mod tests {
     }
 
     #[test]
-    fn eps_cairo_inkscape() {
+    fn eps_cairo_from_a_vector_editor() {
         let svg = to_svg(INK_EPS, "eps").unwrap();
         // %%BoundingBox: 9 5 190 92
         assert_eq!(viewbox(&svg), vec![0.0, 0.0, 181.0, 87.0]);
@@ -9989,7 +9989,7 @@ mod tests {
     }
 
     #[test]
-    fn ps_cairo_inkscape_matches_eps() {
+    fn ps_cairo_from_a_vector_editor_matches_eps() {
         let a = to_svg(INK_EPS, "eps").unwrap();
         let b = to_svg(INK_PS, "ps").unwrap();
         assert_eq!(counts(&a).paths, counts(&b).paths);
@@ -9997,13 +9997,13 @@ mod tests {
     }
 
     #[test]
-    fn eps_libreoffice() {
+    fn eps_from_an_office_suite() {
         let svg = to_svg(LO_EPS, "eps").unwrap();
         assert_eq!(viewbox(&svg), vec![0.0, 0.0, 188.0, 88.0]);
         // The rectangle, circle, curve, gradient strips and the glyphs of the text as paths.
         assert!(counts(&svg).paths >= 60, "{:?}", counts(&svg));
         assert!(svg.contains("fill=\"#ff0101\""), "the red of the rectangle");
-        // LibreOffice's clips of the whole page are dropped; the gradient's own box stays.
+        // The office suite's clips of the whole page are dropped; the gradient's own box stays.
         assert_eq!(svg.matches("<clipPath").count(), 1, "{}", svg.matches("<clipPath").count());
     }
 
@@ -10256,8 +10256,8 @@ mod tests {
     }
 
     #[test]
-    fn odg_from_libreoffice_with_an_svg_picture() {
-        // LibreOffice made this from an SVG: a frame with the SVG as its picture.
+    fn odg_from_an_office_suite_with_an_svg_picture() {
+        // An office suite made this from an SVG: a frame with the SVG as its picture.
         let svg = to_svg(DIBUJO_LO_ODG, "odg").unwrap();
         let (w, h) = size(&svg);
         // 7.056 x 3.528 cm.

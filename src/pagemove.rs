@@ -94,15 +94,15 @@ pub fn dragged_over(tab: &DocTab, drag: &crate::tools::Drag) -> Vec<(usize, Node
 }
 
 impl crate::app::App {
-    /// PRESSCRAFT_TEST=pagedrag (Draw: Lienzos side by side) and =pagedragform (Form: one under
+    /// YADESIGN_TEST=pagedrag (Draw: Lienzos side by side) and =pagedragform (Form: one under
     /// the other): a document of two Lienzos, a red square on the first and a blue one on the
     /// second, the red one dragged onto the second Lienzo and let go there (=pagedraghold: still
     /// held for the picture; =pagedragundo: undone after; =pagedragredo: undone and done again;
-    /// =pagedragsave: saved as a PressCraft PDF and opened again, the one opened in the picture).
+    /// =pagedragsave: saved as a YA! Design PDF and opened again, the one opened in the picture).
     /// The Lienzos' objects are printed at the end.
     pub(crate) fn page_drag_test(&mut self) {
-        let test = std::env::var("PRESSCRAFT_TEST").unwrap_or_default();
-        // PRESSCRAFT_TEST=orient: the Lienzos bar, then every Lienzo laid on its side as its
+        let test = std::env::var("YADESIGN_TEST").unwrap_or_default();
+        // YADESIGN_TEST=orient: the Lienzos bar, then every Lienzo laid on its side as its
         // «Lienzo apaisado» button does.
         if test == "orient" {
             match self.frame_no {
@@ -112,7 +112,7 @@ impl crate::app::App {
             }
             return;
         }
-        // PRESSCRAFT_TEST=orientstart: the window that makes a new document (Form), its format
+        // YADESIGN_TEST=orientstart: the window that makes a new document (Form), its format
         // turned with Orientación's «apaisado» button (the format stays chosen, its card turned).
         if test == "orientstart" {
             let at = eframe::egui::pos2(1132.0, 350.0);
@@ -198,13 +198,13 @@ impl crate::app::App {
             // Saved as Guardar saves it, and opened again (left out of the recent documents).
             110 if test == "pagedragsave" => {
                 let Some(tab) = self.tab() else { return };
-                let path = std::env::temp_dir().join("presscraft-pagedrag.pdf");
+                let path = std::env::temp_dir().join("yadesign-pagedrag.pdf");
                 match crate::export::save_native(tab, &self.fonts, &path).and_then(|_| crate::fileio::open_any_with(&path, Some(&self.fonts))) {
                     Ok(doc) => {
                         self.docs.push(DocTab::new(doc, None));
                         self.active = self.docs.len() - 1;
                     }
-                    Err(e) => println!("PRESSCRAFT_PAGES: no se pudo guardar y abrir: {e}"),
+                    Err(e) => println!("YADESIGN_PAGES: no se pudo guardar y abrir: {e}"),
                 }
             }
             200 => {
@@ -220,7 +220,7 @@ impl crate::app::App {
                     }
                     v
                 };
-                println!("PRESSCRAFT_PAGES: Lienzo 1 {:?} · Lienzo 2 {:?}", names(0), names(1));
+                println!("YADESIGN_PAGES: Lienzo 1 {:?} · Lienzo 2 {:?}", names(0), names(1));
             }
             _ => {}
         }

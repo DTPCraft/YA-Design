@@ -604,7 +604,7 @@ impl App {
         tab
     }
 
-    /// PRESSCRAFT_TEST=packkinds: every kind of package on a large page.
+    /// YADESIGN_TEST=packkinds: every kind of package on a large page.
     pub(crate) fn test_pack_kinds(&mut self) {
         self.set_persona(crate::app::Persona::Pack);
         let doc = crate::sample::new_document(&crate::sample::NewDoc {
@@ -652,7 +652,7 @@ impl App {
         self.set_tool(Tool::Move);
     }
 
-    /// PRESSCRAFT_TEST=pack3d (or =pack3d:<kind number>): Pack's sample (or that kind), chosen,
+    /// YADESIGN_TEST=pack3d (or =pack3d:<kind number>): Pack's sample (or that kind), chosen,
     /// with its 3D view.
     pub(crate) fn test_pack_3d(&mut self, kind: Option<usize>) {
         self.set_persona(crate::app::Persona::Pack);
@@ -664,9 +664,9 @@ impl App {
                     if k == PackKind::Polyhedron {
                         p.solid = Solid::Icosa;
                     }
-                    // PRESSCRAFT_PACK_SVG=<file>: its dieline written there too (to look at it
+                    // YADESIGN_PACK_SVG=<file>: its dieline written there too (to look at it
                     // closely).
-                    if let Ok(path) = std::env::var("PRESSCRAFT_PACK_SVG") {
+                    if let Ok(path) = std::env::var("YADESIGN_PACK_SVG") {
                         let net = p.build(&self.fonts);
                         let body = crate::pack::svg(&net, p, kurbo::Affine::IDENTITY);
                         let bb = kurbo::Shape::bounding_box(&net.area);
@@ -678,7 +678,7 @@ impl App {
         self.docs.push(tab);
         self.active = self.docs.len() - 1;
         self.set_tool(Tool::Move);
-        self.pack.fold = std::env::var("PRESSCRAFT_FOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        self.pack.fold = std::env::var("YADESIGN_FOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
         self.pack.reveal = true;
     }
 }

@@ -59,7 +59,8 @@ impl App {
         if let Some(p) = hover {
             let (page, pt) = self.page_point(tab, p);
             self.cursor_pt = Some((page, pt));
-            self.hover_id = if matches!(tool, Tool::Move | Tool::Node | Tool::Fill | Tool::Knife) && matches!(self.drag, Drag::None) {
+            // (The knife works on the chosen objects alone: no others light up under it.)
+            self.hover_id = if matches!(tool, Tool::Move | Tool::Node | Tool::Fill) && matches!(self.drag, Drag::None) {
                 tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, mods.command))
             } else {
                 None
@@ -72,6 +73,12 @@ impl App {
             self.hover_extra(page, pt);
         }
         self.set_cursor(&ctx, tool);
+        // The pen, pencil, line, crop, knife and erasers are their own pointer on the Lienzo:
+        // painted when the Lienzo is drawn, unless something on it asked for another pointer.
+        if let Some(h) = hover.filter(|_| tool != Tool::Eyedropper && pointer_icon(tool).is_some() && self.dialog.is_none()) {
+            let frame = self.frame_no;
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("tool-pointer"), (tool, h, frame)));
+        }
         if resp.hovered() {
             let (scroll, zdelta) = ctx.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
             let rect = self.canvas_rect;
@@ -92,7 +99,8 @@ impl App {
         let pos = resp.interact_pointer_pos().or(hover);
         // ⌥ with a mesh node or a gradient colour chosen: the pointer is an eyedropper with a
         // cross (the tool stays), and a click takes the colour under it for that node or colour.
-        if mods.alt && self.alt_pick_on() {
+        // Not with the Pen, where ⌥ makes a cusp node.
+        if mods.alt && tool != Tool::Pen && self.alt_pick_on() {
             if let Some(h) = hover {
                 paint_eyedropper(ui, h, true);
             }
@@ -212,6 +220,12 @@ impl App {
         if tool != Tool::Hand && self.guide_turn_press(pos, mods) {
             return;
         }
+        // A press anywhere but on a guide it moves lets the chosen guide go: it shows in its own
+        // colour again.
+        if tool != Tool::Hand {
+            let on_guide = tool == Tool::Move && self.movable_guide_at(pos);
+            self.guide_ui.pressed(on_guide);
+        }
         let now = ctx.input(|i| i.time);
         let Some(tab) = self.docs.get(self.active) else { return };
         let (page, pt) = self.page_point(tab, pos);
@@ -243,6 +257,13 @@ impl App {
         } else {
             tool
         };
+        // Recortar, Cuchilla, Borrador, Silueta and Mezcla keep the chosen objects' box: its
+        // handles scale, turn and slant them; with nothing chosen they do nothing.
+        if self.cut_box(tool) {
+            if self.press_handles(page, pt, pos) || self.cut_needs_choice(tool, page, now) {
+                return;
+            }
+        }
         // The tools of interact2.rs (3-point shapes, connectors, tables, effects, pages...).
         if self.press_extra(tool, page, pt, mods) {
             return;
@@ -258,7 +279,8 @@ impl App {
             Tool::Move => self.press_move(page, pt, pos, mods),
             Tool::Node => self.press_node(page, pt, pos, mods),
             Tool::Pen => {
-                let pt = self.snapped(page, pt, &[], mods);
+                // ⌘ held with the Pen chooses a smooth node: it doesn't turn snapping off too.
+                let pt = self.snapped(page, pt, &[], egui::Modifiers { command: false, ..mods });
                 self.press_pen(page, pt, pos)
             }
             Tool::Pencil | Tool::VBrush | Tool::Calligraphic => self.drag = Drag::Free { page, tool, pts: vec![pt] },
@@ -287,8 +309,7 @@ impl App {
                     self.begin_text_edit(id, Some(pt), mods.shift);
                     self.drag = Drag::TextSelect { node: id };
                 } else if self.type_on_outline(page, pt, tol * 1.5) {
-                    // On the edge of a shape or a line: text along it (Illustrator's and
-                    // Affinity's path text).
+                    // On the edge of a shape or a line: text along it (text on a path).
                 } else {
                     // The Text tool: dragging draws a text frame; a click (let go without moving)
                     // makes artistic text there instead (see release). Where it starts snaps to
@@ -321,38 +342,10 @@ impl App {
                     });
                 }
             }
-            // Draw and Form: a line across objects splits them (a click on a curve still cuts it).
-            Tool::Knife if matches!(self.persona, Persona::Vector | Persona::Layout) => {
-                self.drag = if self.knife_free { Drag::KnifeFree { page, pts: vec![pt] } } else { Drag::KnifeLine { page, start: pt, cur: pt } };
-            }
+            // In every studio: a line dragged across the chosen objects splits them (a click on a
+            // chosen curve still cuts it there).
             Tool::Knife => {
-                let tab = &self.docs[self.active];
-                if let Some(id) = tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol * 2.0, true)) {
-                    if matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Shape(_))) {
-                        self.edit("Cortar trazado", |t| {
-                            let Some(mut node) = t.doc.get(id).cloned() else { return };
-                            let tail = cut_path(&mut node, pt, tol * 2.0);
-                            replace_node(&mut t.doc, id, node.clone());
-                            // Both pieces stay selected, ready for their fill, outline and effects.
-                            t.sel = vec![id];
-                            if let Some(tail) = tail {
-                                let nid = t.doc.new_id();
-                                let mut n2 = node.clone();
-                                n2.id = nid;
-                                n2.name = format!("{} (2)", node.name);
-                                if let Kind::Shape(s) = &mut n2.kind {
-                                    s.geom = Geom::Path(tail);
-                                }
-                                if let Some(p) = t.doc.find(id) {
-                                    if let Some((list, i)) = t.doc.siblings_mut(&p) {
-                                        list.insert(i + 1, n2);
-                                    }
-                                }
-                                t.sel.push(nid);
-                            }
-                        });
-                    }
-                }
+                self.drag = if self.knife_free { Drag::KnifeFree { page, pts: vec![pt] } } else { Drag::KnifeLine { page, start: pt, cur: pt } };
             }
             Tool::Eyedropper => {
                 if let Some(c) = self.sample_color(page, pt) {
@@ -443,7 +436,8 @@ impl App {
         // The box as it is on screen: one object's turns and slants with it.
         let corners = crate::tools::box_corners(crate::canvas::xf_to_screen(tab, rect, sp) * frame, b);
         let center = tab.pivot_point().unwrap_or(frame * b.center());
-        if crate::canvas::page_to_screen(tab, rect, sp, center).distance(pos) <= 7.0 {
+        // (The Cut group's tools show no centre point: a drag from the middle is theirs.)
+        if !crate::tools::is_cut_tool(self.tool()) && crate::canvas::page_to_screen(tab, rect, sp, center).distance(pos) <= 7.0 {
             self.drag = Drag::Pivot { page };
             return true;
         }
@@ -710,7 +704,11 @@ impl App {
                                 self.node_sel = Some(key);
                                 self.node_more.clear();
                             }
-                            self.node_more.retain(|x| x.0 == id);
+                            // ⇧ keeps the nodes chosen in the other paths being edited (two ends
+                            // of two paths can be joined); a drag edits this path's own.
+                            if !(mods.shift && part == NodePart::Anchor) {
+                                self.node_more.retain(|x| x.0 == id);
+                            }
                             if !self.node_chosen(key) && part == NodePart::Anchor {
                                 return;
                             }
@@ -737,8 +735,8 @@ impl App {
         }
         self.node_sel = None;
         self.node_more.clear();
-        // Another object, or nothing: back to the Selection, which picks it (or nothing), as
-        // FreeHand's pointer does after editing a path.
+        // Another object, or nothing: the path's editing ends and it's back to the Selection,
+        // which picks it (or nothing).
         if hit.is_none_or(|id| !tab.sel.contains(&id)) && !mods.shift {
             self.set_tool(Tool::Move);
             self.press_move(page, pt, pos, mods);
@@ -773,25 +771,24 @@ impl App {
         let stroke = if self.stroke.visible() { self.stroke.clone() } else { StrokeStyle::solid(Rgba::BLACK, 1.0) };
         let tab = &mut self.docs[self.active];
         if let Some(id) = tab.pen {
-            let first = match tab.doc.get(id).map(|n| &n.kind) {
-                Some(Kind::Shape(ShapeData { geom: Geom::Path(p), xf, .. })) => p.subs.last().and_then(|s| s.nodes.first()).map(|n| xf.a() * Point::new(n.p[0], n.p[1])),
-                _ => None,
-            };
-            if let (Some(f), Some(sp)) = (first, tab.page_of(id)) {
-                let fs = crate::canvas::page_to_screen(tab, rect, sp, f);
-                if fs.distance(pos) <= 8.0 {
-                    tab.snapshot("Cerrar curva");
-                    if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = tab.doc.get_mut(id) {
-                        if let Some(s) = p.subs.last_mut() {
-                            s.closed = true;
-                        }
+            // On the first node (where the close cue shows): a click closes the curve and a drag
+            // also shapes that node's handles; then the curve stays chosen with the selection.
+            if crate::pennodes::pen_close_target(tab, rect, pos).is_some() {
+                tab.snapshot("Cerrar curva");
+                let mut orig = None;
+                if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = tab.doc.get_mut(id) {
+                    if let Some(s) = p.subs.last_mut() {
+                        s.closed = true;
+                        orig = s.nodes.first().copied();
                     }
-                    tab.pen = None;
-                    tab.touch();
-                    // The closed curve stays chosen with the selection tool.
-                    self.set_tool(Tool::Move);
-                    return;
                 }
+                tab.pen = None;
+                tab.touch();
+                match orig {
+                    Some(orig) => self.drag = Drag::PenClose { node: id, orig },
+                    None => self.set_tool(Tool::Move),
+                }
+                return;
             }
             tab.snapshot("Pluma");
             if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = tab.doc.get_mut(id) {
@@ -1125,15 +1122,29 @@ impl App {
                 let k = tab.doc.unit.pts(tab.doc.dpi);
                 self.hint = format!("An {:.1}  Al {:.1} {}", r.width() / k, r.height() / k, tab.doc.unit.short());
             }
+            // The node's type from the key held (⇧ simétrico, ⌥ cúspide, ⌘ or none suavizado);
+            // back on the node, a corner.
             Drag::PenDrag { node } => {
                 if let Some(sp) = self.docs[ai].page_of(*node) {
                     let pt = self.to_page(sp, pos);
                     let tab = &mut self.docs[ai];
                     if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = tab.doc.get_mut(*node) {
                         if let Some(last) = p.subs.last_mut().and_then(|s| s.nodes.last_mut()) {
-                            last.cout = [pt.x, pt.y];
-                            last.cin = [2.0 * last.p[0] - pt.x, 2.0 * last.p[1] - pt.y];
-                            last.smooth = true;
+                            let back = (pt.x - last.p[0]).hypot(pt.y - last.p[1]) * zoom < 2.0;
+                            crate::pennodes::pen_drag(last, [pt.x, pt.y], crate::pennodes::pen_type(mods), back);
+                        }
+                    }
+                    tab.touch();
+                }
+            }
+            Drag::PenClose { node, orig } => {
+                if let Some(sp) = self.docs[ai].page_of(*node) {
+                    let pt = self.to_page(sp, pos);
+                    let tab = &mut self.docs[ai];
+                    if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = tab.doc.get_mut(*node) {
+                        if let Some(first) = p.subs.last_mut().and_then(|s| s.nodes.first_mut()) {
+                            let back = (pt.x - orig.p[0]).hypot(pt.y - orig.p[1]) * zoom < 2.0;
+                            crate::pennodes::pen_close_drag(first, orig, [pt.x, pt.y], crate::pennodes::pen_type(mods), back);
                         }
                     }
                     tab.touch();
@@ -1358,10 +1369,9 @@ impl App {
                             }
                         }
                     }
-                    // The nodes of one shape at a time (the first that has any).
-                    if let Some(first) = found.first().map(|f| f.0) {
-                        found.retain(|f| f.0 == first);
-                        if !add || self.node_sel.map(|n| n.0 != first).unwrap_or(false) {
+                    // The nodes of every path being edited (two ends of two paths can be joined).
+                    if !found.is_empty() {
+                        if !add {
                             self.node_sel = None;
                             self.node_more.clear();
                         }
@@ -1499,7 +1509,7 @@ impl App {
                     let id = tab.doc.new_id();
                     let ink = if stroke0.paint.is_none() { fill0 } else { stroke0.paint.clone() };
                     let stroke = if t == Tool::VBrush {
-                        // A brush line tapers at both ends (CorelDRAW's artistic media).
+                        // A brush line tapers at both ends (artistic media).
                         StrokeStyle { cap: Cap::Round, join: Join::Round, paint: ink, width: vw, widths: vec![WidthPoint::new(0.0, 0.12), WidthPoint::new(0.5, 1.0), WidthPoint::new(1.0, 0.12)], ..Default::default() }
                     } else if t == Tool::Calligraphic {
                         StrokeStyle { cap: Cap::Round, join: Join::Round, paint: ink, width: vw, nib: Some(Nib { angle: 40.0, thin: 0.15 }), ..Default::default() }
@@ -1518,6 +1528,11 @@ impl App {
                 }
             }
             Drag::PenDrag { .. } | Drag::NodeEdit { .. } => self.docs[ai].touch(),
+            // The closed curve stays chosen with the selection tool.
+            Drag::PenClose { .. } => {
+                self.docs[ai].touch();
+                self.set_tool(Tool::Move);
+            }
             Drag::Paint { .. } => {
                 self.stroke_buf = None;
                 self.docs[ai].touch();
@@ -1554,7 +1569,7 @@ impl App {
     }
 
     fn double_click(&mut self, tool: Tool, pos: Pos2) {
-        // A guide (with the selection): its rotation mode, CorelDRAW's way (its centre point and
+        // A guide (with the selection): its rotation mode (its centre point and
         // two rotation handles on it).
         if tool == Tool::Move && self.guide_double_click(pos) {
             return;
@@ -1601,7 +1616,7 @@ impl App {
         }
         let Some(tab) = self.docs.get(self.active) else { return };
         // A double click on the centre point puts it back in the middle of the selection.
-        if crate::tools::shows_handles(tool) {
+        if crate::tools::shows_handles(tool) && !crate::tools::is_cut_tool(tool) {
             if let (Some(c), Some(sp)) = (tab.pivot_point(), tab.sel_page()) {
                 if crate::canvas::page_to_screen(tab, self.canvas_rect, sp, c).distance(pos) <= 9.0 {
                     let t = &mut self.docs[self.active];
@@ -1647,7 +1662,7 @@ impl App {
                             self.begin_text_edit(id, Some(pt), false);
                         }
                         // A double click on a shape edits its nodes (and a live shape's own
-                        // handles: corners, points, sides), as in Affinity and Illustrator.
+                        // handles: corners, points, sides), as in professional vector editors.
                         Some(Kind::Shape(s)) if !matches!(s.geom, Geom::Table(_)) => {
                             self.docs[self.active].sel = vec![id];
                             self.node_sel = None;
@@ -1748,7 +1763,7 @@ impl App {
     // Pixels
 
     /// The pixel layer brushes work on: the selected one; with none selected, the top visible pixel
-    /// layer of the page (an opened photo's), which becomes the selected one, as in Pixelmator;
+    /// layer of the page (an opened photo's), which becomes the selected one;
     /// else (when `create`) a new one covering the page.
     pub fn ensure_pixel_layer(&mut self, page: usize, create: bool) -> Option<u64> {
         let tab = &mut self.docs[self.active];
@@ -2108,22 +2123,41 @@ fn text_holding(doc: &Document, id: u64) -> Option<u64> {
     None
 }
 
-/// The eyedropper pointer at `p`: the pipette with its tip there (a white halo keeps it seen on
-/// any colour) and, with `cross`, a small cross marking the exact point it takes the colour from.
+/// The tools whose icon is their pointer on the Lienzo, and the icon's working tip (in its 18
+/// units): the pen's, pencil's, knife's and dropper's point, the line's first end, the crossing
+/// where a crop starts and the middle of the erasers' rubbing end.
+pub(crate) fn pointer_icon(tool: Tool) -> Option<(&'static str, Vec2)> {
+    Some(match tool {
+        Tool::Pen => ("tool-pen", Vec2::new(2.07, 15.93)),
+        Tool::Pencil => ("tool-pencil", Vec2::new(2.11, 15.89)),
+        Tool::Line => ("tool-line", Vec2::new(3.6, 14.4)),
+        Tool::Crop => ("tool-crop", Vec2::new(4.5, 4.5)),
+        Tool::Knife => ("tool-knife", Vec2::new(0.62, 14.55)),
+        Tool::Eraser => ("tool-eraser", Vec2::new(4.05, 13.95)),
+        Tool::VEraser => ("tool-eraser-vector", Vec2::new(5.04, 12.96)),
+        Tool::Eyedropper => ("tool-eyedropper", Vec2::new(2.04, 15.97)),
+        _ => return None,
+    })
+}
+
+/// The pointer of a tool that has one (`pointer_icon`) at `p`, in place of the system's.
+pub(crate) fn paint_tool_pointer(ctx: &egui::Context, tool: Tool, p: Pos2) {
+    let Some((icon, tip)) = pointer_icon(tool) else { return };
+    ctx.set_cursor_icon(egui::CursorIcon::None);
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("tool-pointer")));
+    crate::icons::paint_pointer(&painter, ctx, icon, p, tip);
+}
+
+/// The eyedropper pointer at `p`: the tool's icon with its tip there (a light edge keeps it seen
+/// on any colour) and, with `cross`, a small cross marking the exact point it takes the colour
+/// from.
 pub(crate) fn paint_eyedropper(ui: &egui::Ui, p: Pos2, cross: bool) {
     let ctx = ui.ctx();
-    ctx.set_cursor_icon(egui::CursorIcon::None);
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("eyedropper-pointer")));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("tool-pointer")));
     let (white, ink) = (egui::Color32::WHITE, egui::Color32::from_gray(24));
-    let s = 20.0;
-    // Lucide's pipette has its tip at (2, 22) of its 24: that goes on the point (or just above
-    // and to the right of the cross).
+    // The tip goes on the point (or just above and to the right of the cross).
     let tip = if cross { p + Vec2::new(5.0, -5.0) } else { p };
-    let r = Rect::from_min_size(tip - Vec2::new(2.0 / 24.0 * s, 22.0 / 24.0 * s), Vec2::splat(s));
-    for d in [Vec2::new(-1.2, 0.0), Vec2::new(1.2, 0.0), Vec2::new(0.0, -1.2), Vec2::new(0.0, 1.2)] {
-        crate::icons::paint_with(&painter, ctx, "pipette", r.translate(d), white);
-    }
-    crate::icons::paint_with(&painter, ctx, "pipette", r, ink);
+    paint_tool_pointer(ctx, Tool::Eyedropper, tip);
     if cross {
         for (a, b) in [(Vec2::new(-7.0, 0.0), Vec2::new(7.0, 0.0)), (Vec2::new(0.0, -7.0), Vec2::new(0.0, 7.0))] {
             painter.line_segment([p + a, p + b], egui::Stroke::new(3.0, white));

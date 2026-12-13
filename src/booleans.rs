@@ -1,5 +1,5 @@
-//! Boolean operations on shapes (Vector › Geometría; Illustrator's Pathfinder, InDesign's
-//! Buscatrazos): add, subtract, intersect, exclude and divide. Shapes are flattened to polygons
+//! Boolean operations on shapes (Vector › Geometría): add, subtract, intersect, exclude and
+//! divide. Shapes are flattened to polygons
 //! in page space, combined with i_overlay, and fitted back to smooth Bézier curves.
 
 use crate::model::{Kind, Node};
@@ -31,8 +31,8 @@ impl BoolOp {
 
 type Contours = Vec<Vec<[f64; 2]>>;
 
-/// The outline of a shape node in page space, flattened.
-pub fn node_contours(n: &Node) -> Option<Contours> {
+/// The outline of a node in page space: a shape's own, a text's or a picture's box.
+pub fn node_outline(n: &Node) -> Option<BezPath> {
     let (bez, xf): (BezPath, Affine) = match &n.kind {
         Kind::Shape(s) => (s.geom.to_bez(), s.xf.a()),
         Kind::Text(t) => (kurbo::Shape::to_path(&kurbo::Rect::new(0.0, 0.0, t.w, t.h), 0.1), t.xf.a()),
@@ -41,8 +41,12 @@ pub fn node_contours(n: &Node) -> Option<Contours> {
     };
     let mut path = bez;
     path.apply_affine(xf);
-    Some(flatten(&path))
+    Some(path)
 }
+
+/// How closely the results of «Geometría», the knife and the eraser follow the exact outline
+/// (points); they are worked out from the outlines flattened ten times finer.
+pub const FIT_TOL: f64 = 0.04;
 
 pub fn flatten(path: &BezPath) -> Contours {
     flatten_tol(path, 0.08)
@@ -221,6 +225,53 @@ fn shapes_to_contours(s: &[Vec<Vec<[f64; 2]>>]) -> Contours {
 
 /// Combines shapes (bottom first, as stacked). Returns the resulting paths in page space.
 pub fn run(kind: BoolOp, items: &[Contours]) -> Vec<BezPath> {
+    run_with(kind, items, &|c| to_bez(&[c]))
+}
+
+/// Combines outlines (page space, bottom first) as `run` does, worked out from them flattened
+/// within a tenth of `FIT_TOL` and fitted back as «Contornear trazado» fits its outlines: few
+/// cubic Béziers within `FIT_TOL`, corners kept sharp and straight edges kept as lines (no
+/// quadratic curves, no runs of short pieces).
+pub fn run_fit(kind: BoolOp, items: &[BezPath]) -> Vec<BezPath> {
+    let ft = FIT_TOL / 10.0;
+    let cs: Vec<Contours> = items.iter().map(|p| flatten_tol(p, ft)).collect();
+    run_fit_contours(kind, &cs, ft)
+}
+
+/// `run_fit` on outlines already flattened within `ft`.
+pub fn run_fit_contours(kind: BoolOp, items: &[Contours], ft: f64) -> Vec<BezPath> {
+    run_with(kind, items, &|c| fit_contours(c, ft))
+}
+
+/// Outlines (polygons within `ft` of the real ones) as few cubic Béziers; specks dropped.
+pub fn fit_contours(c: Contours, ft: f64) -> BezPath {
+    let min = ft * ft;
+    let polys: Vec<Vec<[f64; 2]>> = c.into_iter().filter(|p| p.len() >= 3 && poly_area(p).abs() > min).map(drop_collinear).collect();
+    crate::curvefit::fit_polygons(&polys, FIT_TOL.max(ft * 10.0), ft)
+}
+
+/// `run` as the overlay gives it, each outline as its polygon (nothing smoothed): what the
+/// checks measure the fitted results against.
+pub fn run_polygons(kind: BoolOp, items: &[Contours]) -> Vec<BezPath> {
+    run_with(kind, items, &|c| {
+        let mut b = BezPath::new();
+        for p in c.iter().filter(|p| p.len() >= 3) {
+            b.move_to((p[0][0], p[0][1]));
+            for q in &p[1..] {
+                b.line_to((q[0], q[1]));
+            }
+            b.close_path();
+        }
+        b
+    })
+}
+
+/// Whether two outlines share some area.
+pub fn overlaps(a: &Contours, b: &Contours) -> bool {
+    op(a, b, OverlayRule::Intersect).iter().flatten().map(|c| poly_area(c)).sum::<f64>().abs() > 1e-6
+}
+
+fn run_with(kind: BoolOp, items: &[Contours], out: &dyn Fn(Contours) -> BezPath) -> Vec<BezPath> {
     if items.len() < 2 {
         return vec![];
     }
@@ -235,14 +286,14 @@ pub fn run(kind: BoolOp, items: &[Contours]) -> Vec<BezPath> {
             for it in &items[1..] {
                 acc = shapes_to_contours(&op(&acc, it, rule));
             }
-            vec![to_bez(&[acc])]
+            vec![out(acc)]
         }
         BoolOp::Subtract => {
             let mut acc = items[0].clone();
             for it in &items[1..] {
                 acc = shapes_to_contours(&op(&acc, it, OverlayRule::Difference));
             }
-            vec![to_bez(&[acc])]
+            vec![out(acc)]
         }
         BoolOp::Divide => {
             let mut regions: Vec<Contours> = vec![items[0].clone()];
@@ -263,7 +314,7 @@ pub fn run(kind: BoolOp, items: &[Contours]) -> Vec<BezPath> {
                 }
                 regions = next.into_iter().filter(|c| !c.is_empty()).collect();
             }
-            regions.iter().map(|r| to_bez(&[r.clone()])).collect()
+            regions.into_iter().map(out).collect()
         }
     }
 }

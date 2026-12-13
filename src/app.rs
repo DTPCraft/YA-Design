@@ -21,30 +21,29 @@ pub enum Persona {
     /// Called "Photo" in settings saved before the rename.
     #[serde(alias = "Photo")]
     Pixel,
-    /// Pictures turned into curves (VectorAI 2, Vectorize 2). It works on any document; its new
+    /// Pictures turned into curves. It works on any document; its new
     /// documents are Draw's.
     Trace,
     /// Diagrams that lay themselves out: mind maps, org charts, flows, trees, radial maps and
-    /// networks (OmniGraffle, Lucidchart, MindNode, XMind). They are objects of any document; its
+    /// networks. They are objects of any document; its
     /// new documents are Draw's.
     Graph,
     /// Charts from a table of numbers: columns, bars, lines, areas, pie and donut, scatter,
-    /// bubbles, radar, mixed, waterfall, funnel, histogram, box, stock and treemap (Numbers,
-    /// Keynote, Excel, LibreOffice). They are objects of any document; its new documents are
-    /// Draw's.
+    /// bubbles, radar, mixed, waterfall, funnel, histogram, box, stock and treemap. They are
+    /// objects of any document; its new documents are Draw's.
     Chart,
-    /// Board: tables (InDesign's, Pages' and Numbers'), made from a dialog, with rows and columns
+    /// Board: tables, made from a dialog, with rows and columns
     /// inserted, deleted, merged, split and sized; each cell holds text, a formula, a picture or a
     /// graphic. Its new documents are Form's.
     Table,
-    /// Packaging dielines (templatemaker.nl, Pacdora): boxes, envelopes, bags and solids from
+    /// Packaging dielines: boxes, envelopes, bags and solids from
     /// their measurements, folded in 3D. Its new documents are Form's.
     Pack,
-    /// Embroidery (Stitch Console, Ink/Stitch, Hatch): any object stitched, simulated and written
+    /// Embroidery: any object stitched, simulated and written
     /// for machines. Its new documents are Draw's.
     Stitch,
     /// Codes: barcodes and 2D codes (QR, Data Matrix, PDF417, Aztec...) as editable vector
-    /// objects, previewed before they're made (TEC-IT, Labeljoy, QR Wizard). Draw's documents.
+    /// objects, previewed before they're made. Draw's documents.
     Code,
     /// Formulas and equations, written LaTeX's way with buttons, as editable vector objects any
     /// mode can use. Draw's documents.
@@ -153,7 +152,7 @@ impl Persona {
 }
 
 
-/// How the canvas shows the document (Affinity's view modes): vectors drawn at screen resolution,
+/// How the canvas shows the document (view modes): vectors drawn at screen resolution,
 /// the document's own pixels (or twice as many, for Retina screens), or outlines only.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ViewMode {
@@ -256,7 +255,7 @@ pub struct DocTab {
     pub fit_state: Option<(bool, f64, Vec2)>,
     /// The view's rectangle in the last frame, to notice when it changes.
     pub last_view: Rect,
-    /// The selection's centre point (Affinity's transform origin, CorelDRAW's centre of
+    /// The selection's centre point (the transform origin, or centre of
     /// rotation): what rotating, flipping and scaling from the centre turn about. Kept as a place
     /// within the selection's box (0..1 across and down, or beyond it), so it moves and grows
     /// with it; for another selection it's the box's middle again.
@@ -522,7 +521,7 @@ impl DocTab {
                         t.w = w.max(4.0);
                         t.h = h.max(4.0);
                     } else if t.opts.autosize {
-                        // A frame that grows with its text (InDesign's Auto-Size): as tall as it,
+                        // A frame that grows with its text (auto-size): as tall as it,
                         // its bottom inset under it.
                         let bottom = t.opts.insets.map(|i| i[2]).unwrap_or(t.inset);
                         t.h = (h + bottom).max(12.0);
@@ -651,7 +650,7 @@ impl DocTab {
     }
 }
 
-/// What PressCraft remembers between runs.
+/// What YA! Design remembers between runs.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -664,7 +663,7 @@ pub struct Settings {
     pub guides: bool,
     pub grid: bool,
     pub frame_edges: bool,
-    /// Spaces, tabs, line and paragraph ends shown in text (InDesign's hidden characters).
+    /// Spaces, tabs, line and paragraph ends shown in text (hidden characters).
     pub hidden_chars: bool,
     pub snap: bool,
     /// What snaps (the magnet's list).
@@ -681,7 +680,7 @@ pub struct Settings {
     pub undo_levels: usize,
     /// The studios shown in the toolbar (the modes bar turns them on and off).
     pub modes: Vec<Persona>,
-    /// Show the start window (new document, recent, samples) when PressCraft opens.
+    /// Show the start window (new document, recent, samples) when YA! Design opens.
     pub show_start: bool,
     /// Palettes kept open in the Tools sidebar.
     pub dock: Vec<u8>,
@@ -693,7 +692,7 @@ pub struct Settings {
     pub info_bar: bool,
     /// The tools bar on the left.
     pub tools_bar: bool,
-    /// Pop-up help over buttons and tools: on when PressCraft is first installed, until the
+    /// Pop-up help over buttons and tools: on when YA! Design is first installed, until the
     /// person turns it off.
     pub tooltips: bool,
     /// The modes this copy of the settings has met: a mode added in a later version appears in
@@ -770,30 +769,29 @@ impl Settings {
     fn first_modes() -> Vec<Persona> {
         Persona::DOCS.to_vec()
     }
+    /// settings.json in the app's folder (brand.rs: the one made under its earlier name, PressCraft,
+    /// while only that one exists).
     fn path() -> Option<PathBuf> {
-        let base = if cfg!(target_os = "macos") {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/PressCraft"))
-        } else if cfg!(windows) {
-            std::env::var_os("APPDATA").map(|h| PathBuf::from(h).join("PressCraft"))
-        } else {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/presscraft"))
-        };
-        base.map(|b| b.join("settings.json"))
+        crate::brand::settings_dir().map(|b| b.join("settings.json"))
     }
     pub fn load() -> Settings {
         let mut s: Settings = Settings::path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        // PressCraft starts with the first three modes on (Draw, Form, Pixel); the person turns the
+        // YA! Design starts with the first three modes on (Draw, Form, Pixel); the person turns the
         // others on from the modes bar when they want them.
         s.known_modes = Persona::ALL.to_vec();
         s.modes = Persona::DOCS.to_vec();
         if !s.modes.contains(&s.persona) {
             s.persona = Persona::Vector;
         }
+        // YADESIGN_LOOK=light or dark: a check's pictures in that look (checks save nothing).
+        if let Ok(look) = std::env::var("YADESIGN_LOOK") {
+            s.dark = Some(look == "dark");
+        }
         s
     }
     pub fn save(&self) {
-        // Checks (--screenshot, --selftest, PRESSCRAFT_TEST) never change the person's settings.
-        if std::env::var_os("PRESSCRAFT_TEST").is_some() || std::env::args().any(|a| a == "--screenshot" || a == "--selftest") {
+        // Checks (--screenshot, --selftest, YADESIGN_TEST) never change the person's settings.
+        if std::env::var_os("YADESIGN_TEST").is_some() || std::env::args().any(|a| a == "--screenshot" || a == "--selftest") {
             return;
         }
         if let Some(p) = Settings::path() {
@@ -831,7 +829,7 @@ pub enum FileWhat {
     Place { page: usize },
     /// The records for «Combinar datos» (CSV, TSV).
     MergeData,
-    /// A file whose text styles come in (DOCX, ODT, RTF, a PressCraft document).
+    /// A file whose text styles come in (DOCX, ODT, RTF, a YA! Design document).
     TextStyles,
 }
 
@@ -892,9 +890,9 @@ pub struct App {
     pub pending_events: Vec<egui::Event>,
     /// Tab presses taken from the input before egui sees them (true with Shift).
     pub tab_keys: Vec<bool>,
-    /// PRESSCRAFT_TEST=alltools: every tool tried on the canvas (src/tooltest.rs).
+    /// YADESIGN_TEST=alltools: every tool tried on the canvas (src/tooltest.rs).
     pub tooltest: Option<crate::tooltest::ToolTest>,
-    /// PRESSCRAFT_TEST=overflow: the check that everything fits in its palette or window, and
+    /// YADESIGN_TEST=overflow: the check that everything fits in its palette or window, and
     /// what it is showing now.
     pub overflowtest: Option<crate::overflowtest::OverflowTest>,
     /// Pack's and Stitch's own state (the 3D view; the simulation, digitizing and files).
@@ -967,7 +965,7 @@ pub struct App {
     pub ai: crate::aimode::AiState,
     /// The knife's way (freehand or a straight line) and the eraser's nib.
     pub knife_free: bool,
-    /// Families already asked of the system (FontCraft) in this session, and the document state
+    /// Families already asked of the system (YA! Font) in this session, and the document state
     /// last looked at for missing ones.
     pub fonts_asked: std::collections::HashSet<String>,
     pub fonts_checked: (usize, u64),
@@ -1051,8 +1049,8 @@ impl App {
         crate::theme::install_fonts(&cc.egui_ctx);
         egui_extras_install(&cc.egui_ctx);
         // egui paints red notes over widgets that share an id in debug builds (the build Craft
-        // Anything starts): they're for developers, shown only with PRESSCRAFT_DEBUG_IDS.
-        cc.egui_ctx.options_mut(|o| o.warn_on_id_clash = std::env::var_os("PRESSCRAFT_DEBUG_IDS").is_some());
+        // Anything starts): they're for developers, shown only with YADESIGN_DEBUG_IDS.
+        cc.egui_ctx.options_mut(|o| o.warn_on_id_clash = std::env::var_os("YADESIGN_DEBUG_IDS").is_some());
         let settings = Settings::load();
         let dark = settings.dark.unwrap_or_else(|| cc.egui_ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true));
         let pal = Pal::new(dark);
@@ -1120,8 +1118,8 @@ impl App {
             space_down: false,
             pending_events: vec![],
             tab_keys: vec![],
-            tooltest: (std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("alltools")).then(crate::tooltest::ToolTest::new),
-            overflowtest: (std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("overflow")).then(crate::overflowtest::OverflowTest::new),
+            tooltest: (std::env::var("YADESIGN_TEST").as_deref() == Ok("alltools")).then(crate::tooltest::ToolTest::new),
+            overflowtest: (std::env::var("YADESIGN_TEST").as_deref() == Ok("overflow")).then(crate::overflowtest::OverflowTest::new),
             overflow_label: String::new(),
             pack: crate::packui::PackState::default(),
             stitch: crate::stitchui::StitchState::default(),
@@ -1218,9 +1216,9 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         {
-            // PRESSCRAFT_TEST=objmenu…: the window's own menu bar (as on other systems), so a
+            // YADESIGN_TEST=objmenu…: the window's own menu bar (as on other systems), so a
             // capture shows the menu open.
-            if !std::env::var("PRESSCRAFT_TEST").is_ok_and(|t| t.starts_with("objmenu")) {
+            if !std::env::var("YADESIGN_TEST").is_ok_and(|t| t.starts_with("objmenu")) {
                 app.native_menu = crate::menus::NativeMenu::install(&cc.egui_ctx);
             }
         }
@@ -1229,7 +1227,7 @@ impl App {
         // sample too. Otherwise the start window opens.
         let args: Vec<String> = std::env::args().collect();
         let studio = args.iter().position(|a| a == "--studio").and_then(|i| args.get(i + 1)).map(|s| s.to_lowercase());
-        let scripted = std::env::var("PRESSCRAFT_TEST").is_ok();
+        let scripted = std::env::var("YADESIGN_TEST").is_ok();
         if !opened {
             if let Some(s) = &studio {
                 let which = match s.as_str() {
@@ -1263,7 +1261,7 @@ impl App {
                     s.combine(&shape, crate::raster::SelOp::New);
                     tab.psel = Some(s);
                 }
-            } else if scripted && !matches!(std::env::var("PRESSCRAFT_TEST").as_deref(), Ok("start" | "startform")) {
+            } else if scripted && !matches!(std::env::var("YADESIGN_TEST").as_deref(), Ok("start" | "startform")) {
                 app.open_sample(Persona::Layout);
             } else if app.settings.show_start || app.screenshot.is_some() || scripted {
                 app.dialog = Some(crate::dialogs::Dialog::new_document(app.persona));
@@ -1273,7 +1271,7 @@ impl App {
     }
 
     /// Opens one of the samples: the magazine (Layout), its logo page (Vector) or a photo
-    /// painted by PressCraft (Pixel).
+    /// painted by YA! Design (Pixel).
     pub fn open_sample(&mut self, which: Persona) {
         self.finish_pen();
         match which {
@@ -1534,7 +1532,7 @@ impl App {
         match crate::fileio::open_any_with(p, Some(&self.fonts)) {
             Ok(doc) => {
                 let persona = if doc.font.is_some() { Persona::Font } else { Persona::for_kind(doc.kind) };
-                // PressCraft PDFs are documents: saving writes them back. Older .presscraft files
+                // YA! Design PDFs are documents: saving writes them back. Older .presscraft files
                 // are saved as a new PDF (Save asks where).
                 let keep_path = p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("pdf")).unwrap_or(false);
                 self.docs.push(DocTab::new(doc, keep_path.then(|| p.to_path_buf())));
@@ -1559,7 +1557,7 @@ impl App {
 
 fn egui_extras_install(_ctx: &egui::Context) {}
 
-/// A file dropped by PRESSCRAFT_DROP.
+/// A file dropped by YADESIGN_DROP.
 #[derive(Debug)]
 struct TestDrop(PathBuf);
 
@@ -1598,17 +1596,19 @@ impl eframe::App for App {
         if self.tooltest.is_some() {
             raw.time = Some(self.frame_no as f64 / 60.0);
         }
-        // PRESSCRAFT_TEST=1: a scripted session (draw, type, change studio, paint) for checks.
-        if std::env::var("PRESSCRAFT_TEST").is_ok() {
+        // YADESIGN_TEST=1: a scripted session (draw, type, change studio, paint) for checks.
+        if std::env::var("YADESIGN_TEST").is_ok() {
             crate::selftest::scripted_input(self.frame_no, &mut raw.events);
         }
-        // PRESSCRAFT_DROP=<file>: that file dropped on the window (a check of drops).
+        // YADESIGN_TEST=pluma:…: the Pen's and the node operations' checks (src/pennodes.rs).
+        self.pen_test_input(raw);
+        // YADESIGN_DROP=<file>: that file dropped on the window (a check of drops).
         if self.frame_no == 30 {
-            if let Some(p) = std::env::var_os("PRESSCRAFT_DROP") {
+            if let Some(p) = std::env::var_os("YADESIGN_DROP") {
                 raw.dropped_files.push(std::sync::Arc::new(TestDrop(PathBuf::from(p))));
             }
         }
-        // Tab hides the interface and Shift+Tab the panels (as in Photoshop and Affinity). They
+        // Tab hides the interface and Shift+Tab the panels (as design apps usually do). They
         // are taken here, before egui uses Tab to move the keyboard focus: that would leave a
         // control (or the canvas) focused, and while anything is focused the one-key shortcuts
         // (Space, the tools' letters, Tab itself) do nothing. Dialogs and text being typed keep Tab.
@@ -1665,31 +1665,36 @@ impl eframe::App for App {
         }
         // The scripted session reports what was typed into its text frame (keys, then dead keys
         // composed through the input method), so the checks can read it.
-        if self.frame_no == 89 && std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("1") {
+        if self.frame_no == 89 && std::env::var("YADESIGN_TEST").as_deref() == Ok("1") {
             if let Some(t) = self.tab() {
                 if let Some(te) = &t.text {
                     if let Some(s) = t.doc.stories.iter().find(|s| s.id == te.story) {
-                        println!("PRESSCRAFT_TEXT: {}", s.plain_text());
+                        println!("YADESIGN_TEXT: {}", s.plain_text());
                     }
                 }
             }
         }
         self.screenshot_step(&ctx, now);
         self.tool_test_step(&ctx);
-        // PRESSCRAFT_TEST=mezclar…, =orient… and =pagedrag… (src/blends.rs, src/pagemove.rs).
+        // YADESIGN_TEST=mezclar…, =orient… and =pagedrag… (src/blends.rs, src/pagemove.rs).
         self.blend_test();
+        // YADESIGN_TEST=corte… (src/cutting.rs).
+        self.cut_test(&ctx);
         self.page_drag_test();
+        self.pen_test_step();
         self.overflow_test_step(&ctx);
+        self.guide_watch();
         self.guide_test_step(&ctx);
+        self.font_family_window(&ctx);
         self.stitch_frame(&ctx);
         // Trace: the picture to trace, the trace being made in the background and the finished
         // one shown over the picture.
         self.trace_step(&ctx);
         // A picture of a formula or a graph read in the background (Math mode).
         self.math_read_poll(&ctx);
-        // PRESSCRAFT_TEST=mathread / mathgraph: a picture read by the Math mode.
-        if self.frame_no == 20 && matches!(std::env::var("PRESSCRAFT_TEST").as_deref(), Ok("mathread" | "mathgraph")) {
-            self.math_read_sample(std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("mathgraph"));
+        // YADESIGN_TEST=mathread / mathgraph: a picture read by the Math mode.
+        if self.frame_no == 20 && matches!(std::env::var("YADESIGN_TEST").as_deref(), Ok("mathread" | "mathgraph")) {
+            self.math_read_sample(std::env::var("YADESIGN_TEST").as_deref() == Ok("mathgraph"));
         }
         // A file window's answer (it doesn't stop the app while it is open).
         self.poll_file_ask(&ctx, now);
@@ -1697,14 +1702,14 @@ impl eframe::App for App {
         if self.tab().is_some_and(|t| t.layout_rev != t.rev) {
             ctx.request_repaint();
         }
-        // PRESSCRAFT_TEST=flyoutall: the shapes list opens on «Todas».
-        if self.frame_no == 15 && std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("flyoutall") {
-            ctx.data_mut(|d| d.insert_temp::<Option<usize>>(egui::Id::new("forms-flyout"), None));
+        // YADESIGN_TEST=flyoutall: the shapes list opens on «Todas».
+        if self.frame_no == 15 && std::env::var("YADESIGN_TEST").as_deref() == Ok("flyoutall") {
+            ctx.data_mut(|d| d.insert_temp::<Option<usize>>(egui::Id::unique("forms-flyout"), None));
         }
-        // PRESSCRAFT_TEST=tool:<name> picks the tool whose name holds <name> (captures of each
+        // YADESIGN_TEST=tool:<name> picks the tool whose name holds <name> (captures of each
         // tool's options).
         if self.frame_no == 20 {
-            if let Some(name) = std::env::var("PRESSCRAFT_TEST").ok().and_then(|t| t.strip_prefix("tool:").map(|s| s.to_lowercase())) {
+            if let Some(name) = std::env::var("YADESIGN_TEST").ok().and_then(|t| t.strip_prefix("tool:").map(|s| s.to_lowercase())) {
                 let tools = crate::tools::tools_for(self.persona);
                 let exact = tools.iter().copied().find(|t| crate::tools::info(*t).name.to_lowercase() == name);
                 if let Some(t) = exact.or_else(|| tools.into_iter().find(|t| crate::tools::info(*t).name.to_lowercase().contains(&name))) {
@@ -1712,10 +1717,10 @@ impl eframe::App for App {
                 }
             }
         }
-        // PRESSCRAFT_TEST=palette:<n> opens palette n (0 is Colour); =palette:0:cmyk with the CMYK
+        // YADESIGN_TEST=palette:<n> opens palette n (0 is Colour); =palette:0:cmyk with the CMYK
         // sliders, =palette:0:armonias with the harmonies' wheel.
         if self.frame_no == 30 {
-            if let Some(rest) = std::env::var("PRESSCRAFT_TEST").ok().and_then(|t| t.strip_prefix("palette:").map(str::to_string)) {
+            if let Some(rest) = std::env::var("YADESIGN_TEST").ok().and_then(|t| t.strip_prefix("palette:").map(str::to_string)) {
                 let mut parts = rest.split(':');
                 if let Some(n) = parts.next().and_then(|v| v.parse::<u8>().ok()) {
                     self.open_palette(n);
@@ -1729,14 +1734,14 @@ impl eframe::App for App {
                 }
             }
         }
-        // PRESSCRAFT_TEST=drag: the palette PRESSCRAFT_PALETTE opened first, and at the end what
-        // the object under PRESSCRAFT_TO has (fill, stroke, appearance, effects).
-        if matches!(std::env::var("PRESSCRAFT_TEST").as_deref(), Ok("drag" | "draghold")) {
+        // YADESIGN_TEST=drag: the palette YADESIGN_PALETTE opened first, and at the end what
+        // the object under YADESIGN_TO has (fill, stroke, appearance, effects).
+        if matches!(std::env::var("YADESIGN_TEST").as_deref(), Ok("drag" | "draghold")) {
             if self.frame_no == 30 {
-                if let Some(n) = std::env::var("PRESSCRAFT_PALETTE").ok().and_then(|v| v.parse::<u8>().ok()) {
+                if let Some(n) = std::env::var("YADESIGN_PALETTE").ok().and_then(|v| v.parse::<u8>().ok()) {
                     self.open_palette(n);
                 }
-                if let Some(t) = std::env::var("PRESSCRAFT_TOOLNAME").ok() {
+                if let Some(t) = std::env::var("YADESIGN_TOOLNAME").ok() {
                     let tools = crate::tools::tools_for(self.persona);
                     if let Some(tl) = tools.into_iter().find(|x| crate::tools::info(*x).name.eq_ignore_ascii_case(&t)) {
                         self.set_tool(tl);
@@ -1744,7 +1749,7 @@ impl eframe::App for App {
                 }
             }
             if self.frame_no == 240 {
-                let to = std::env::var("PRESSCRAFT_TO").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some(egui::pos2(a.parse().ok()?, b.parse().ok()?))));
+                let to = std::env::var("YADESIGN_TO").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some(egui::pos2(a.parse().ok()?, b.parse().ok()?))));
                 if let (Some(pos), Some(tab)) = (to, self.tab()) {
                     let (page, pt) = self.page_point(tab, pos);
                     let hit = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, pt, 4.0 / tab.zoom, true));
@@ -1755,30 +1760,30 @@ impl eframe::App for App {
                                 crate::model::Kind::Text(t) => (format!("{:?}", t.fill), format!("{:?}", t.stroke.paint)),
                                 _ => (String::new(), String::new()),
                             };
-                            println!("PRESSCRAFT_DROP: «{}» relleno {fill} · trazo {stroke} · apariencia {} · efectos {:?}", n.name, n.appearance.len(), n.effects.order);
+                            println!("YADESIGN_DROP: «{}» relleno {fill} · trazo {stroke} · apariencia {} · efectos {:?}", n.name, n.appearance.len(), n.effects.order);
                         }
-                        None => println!("PRESSCRAFT_DROP: nada en {pos:?}"),
+                        None => println!("YADESIGN_DROP: nada en {pos:?}"),
                     }
                 }
             }
         }
-        // PRESSCRAFT_TEST=fontspick reports the font the chosen text ended with (and the field's).
-        if self.frame_no == 250 && std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("fontspick") {
+        // YADESIGN_TEST=fontspick reports the font the chosen text ended with (and the field's).
+        if self.frame_no == 250 && std::env::var("YADESIGN_TEST").as_deref() == Ok("fontspick") {
             let shown = self.current_char_fmt().family;
             let runs: Vec<String> = self.tab().map(|t| t.selected().iter().filter_map(|n| if let crate::model::Kind::Text(td) = &n.kind { t.doc.story(td.story) } else { None }).flat_map(|s| s.paras.iter().flat_map(|p| p.runs.iter().map(|r| r.fmt.family.clone()))).collect()).unwrap_or_default();
             let mut fams = runs.clone();
             fams.dedup();
-            println!("PRESSCRAFT_FONT: campo «{shown}», texto {:?}, vista previa {:?}", fams, self.font_preview.as_ref().map(|p| p.2.clone()));
+            println!("YADESIGN_FONT: campo «{shown}», texto {:?}, vista previa {:?}", fams, self.font_preview.as_ref().map(|p| p.2.clone()));
         }
-        // PRESSCRAFT_TEST=fonts: the Art Text tool, then (selftest.rs) the initials typed in the
+        // YADESIGN_TEST=fonts: the Art Text tool, then (selftest.rs) the initials typed in the
         // font field: its list answers at once.
-        if self.frame_no == 20 && matches!(std::env::var("PRESSCRAFT_TEST").as_deref(), Ok("fonts" | "fontsall")) {
+        if self.frame_no == 20 && matches!(std::env::var("YADESIGN_TEST").as_deref(), Ok("fonts" | "fontsall")) {
             self.set_tool(Tool::ArtText);
         }
-        // PRESSCRAFT_TEST=widths: a path of the page with a variable width of four points, chosen
+        // YADESIGN_TEST=widths: a path of the page with a variable width of four points, chosen
         // with the Outline tool (its points on the canvas and the width editor).
-        // PRESSCRAFT_TEST=merge: «Combinar datos» open with a field of each kind (a check of its card).
-        if self.frame_no == 20 && std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("merge") {
+        // YADESIGN_TEST=merge: «Combinar datos» open with a field of each kind (a check of its card).
+        if self.frame_no == 20 && std::env::var("YADESIGN_TEST").as_deref() == Ok("merge") {
             use crate::datamerge::{FieldKind, FieldSpec};
             self.merge.open = true;
             self.merge.fields = vec!["Nombre".into(), "Número".into(), "Sorteo".into(), "Foto".into(), "Enlace".into()];
@@ -1795,10 +1800,10 @@ impl eframe::App for App {
                 vec!["Marta".into(), String::new(), String::new(), "marta.jpg".into(), "https://example.com/c".into()],
             ];
         }
-        // PRESSCRAFT_TEST=export:<extension> opens «Exportar» with that format chosen (a check of
+        // YADESIGN_TEST=export:<extension> opens «Exportar» with that format chosen (a check of
         // its options); export:<extension>:list shows the «Formato» list open as well.
         if self.frame_no == 20 {
-            if let Some(ext) = std::env::var("PRESSCRAFT_TEST").ok().and_then(|t| t.strip_prefix("export:").map(|s| s.split(':').next().unwrap_or("").to_string())) {
+            if let Some(ext) = std::env::var("YADESIGN_TEST").ok().and_then(|t| t.strip_prefix("export:").map(|s| s.split(':').next().unwrap_or("").to_string())) {
                 if let Some(t) = self.tab() {
                     let mut st = crate::dialogs::ExportState::new(t);
                     if let Some(k) = crate::menus::ExportKind::all().find(|k| k.exts().contains(&ext.as_str())) {
@@ -1808,7 +1813,7 @@ impl eframe::App for App {
                 }
             }
         }
-        if self.frame_no == 20 && std::env::var("PRESSCRAFT_TEST").as_deref() == Ok("widths") {
+        if self.frame_no == 20 && std::env::var("YADESIGN_TEST").as_deref() == Ok("widths") {
             self.set_tool(Tool::Outline);
             if let Some(t) = self.tab_mut() {
                 let mut first = None;
@@ -1831,8 +1836,8 @@ impl eframe::App for App {
                 }
             }
         }
-        // PRESSCRAFT_TEST=seltext: the page's first text frame selected with Mover (its options).
-        if self.frame_no == 20 && (matches!(std::env::var("PRESSCRAFT_TEST").as_deref(), Ok("seltext" | "textframe")) || std::env::var_os("PRESSCRAFT_SELTEXT").is_some()) {
+        // YADESIGN_TEST=seltext: the page's first text frame selected with Mover (its options).
+        if self.frame_no == 20 && (matches!(std::env::var("YADESIGN_TEST").as_deref(), Ok("seltext" | "textframe")) || std::env::var_os("YADESIGN_SELTEXT").is_some()) {
             self.set_tool(Tool::Move);
             if let Some(t) = self.tab_mut() {
                 let mut first = None;
@@ -1848,8 +1853,8 @@ impl eframe::App for App {
                 t.sel = first.into_iter().collect();
             }
         }
-        // PRESSCRAFT_TEST=guides: the grid shown, two guides and the zero point moved on the page.
-        if self.frame_no == 15 && std::env::var("PRESSCRAFT_TEST").as_deref().map(|t| t == "guides" || t == "tool:Lienzo").unwrap_or(false) {
+        // YADESIGN_TEST=guides: the grid shown, two guides and the zero point moved on the page.
+        if self.frame_no == 15 && std::env::var("YADESIGN_TEST").as_deref().map(|t| t == "guides" || t == "tool:Lienzo").unwrap_or(false) {
             self.settings.grid = true;
             if let Some(t) = self.tab_mut() {
                 let pg = t.page;
@@ -1874,7 +1879,7 @@ impl eframe::App for App {
                 }
             }
         }
-        // Fonts turned on or off while PressCraft is open (FontCraft, the system): the list and
+        // Fonts turned on or off while YA! Design is open (YA! Font, the system): the list and
         // the text follow at once, as in design apps.
         let latest = self.font_watch.as_ref().and_then(|rx| rx.try_iter().last());
         if let (Some(faces), None) = (latest, &self.font_rx) {
@@ -1892,8 +1897,8 @@ impl eframe::App for App {
             }
             ctx.request_repaint();
         }
-        // Fonts the document uses that aren't here: asked of the system, where FontCraft (like
-        // RightFont) offers to turn them on; once on, the font watcher brings them in.
+        // Fonts the document uses that aren't here: asked of the system, where YA! Font
+        // offers to turn them on; once on, the font watcher brings them in.
         if self.font_rx.is_none() && self.fonts.ready {
             if let Some(tab) = self.docs.get(self.active) {
                 let key = (self.active, tab.rev);
@@ -1905,7 +1910,7 @@ impl eframe::App for App {
                         crate::fontreq::request(&ask);
                         let list = ask.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
                         let more = if ask.len() > 3 { format!(" y {} más", ask.len() - 3) } else { String::new() };
-                        self.notify(format!("Faltan fuentes: {list}{more}. Se han pedido al gestor de fuentes (FontCraft)."), now);
+                        self.notify(format!("Faltan fuentes: {list}{more}. Se han pedido al gestor de fuentes (YA! Font)."), now);
                     }
                 }
             }
@@ -1922,8 +1927,8 @@ impl eframe::App for App {
             tab.relayout(fonts);
         }
         let title = match self.tab() {
-            Some(t) => format!("{}{} — PressCraft", t.title(), if t.dirty { " (editado)" } else { "" }),
-            None => "PressCraft".into(),
+            Some(t) => format!("{}{} — YA! Design", t.title(), if t.dirty { " (editado)" } else { "" }),
+            None => "YA! Design".into(),
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         self.handle_shortcuts(&ctx);
@@ -1967,7 +1972,7 @@ impl eframe::App for App {
                 s.spacing.default_area_size.y = list_h + 60.0;
             });
         }
-        // Pixelmator Pro's arrangement, with the tools bar on the left: a slim top bar (in the
+        // The window's arrangement, with the tools bar on the left: a slim top bar (in the
         // title bar on macOS), the documents' tabs when there are two or more, the tools bar with
         // the options of the tool in use beside it, the canvas, and Layers on the right. Floating
         // cards; the canvas keeps the rest of the window. With the interface hidden (Tab), only the
@@ -1987,7 +1992,7 @@ impl eframe::App for App {
                 .show(root, |ui| self.tab_bar(ui));
         }
         // The tools bar and the two cards float on the canvas's own colour, each the same gap
-        // from the window's edges, the top bar and each other (Pixelmator Pro's way).
+        // from the window's edges, the top bar and each other.
         let strip_shown = self.settings.tools_bar && ui_shown;
         if strip_shown {
             let menubar = if self.has_system_menu() { 0.0 } else { 26.0 };
@@ -2033,7 +2038,7 @@ impl eframe::App for App {
         crate::dropstyle::paint_carried(&ctx);
         // A presentation being shown, over everything.
         self.deck_show_ui(&ctx);
-        // Exports still being written: their messages; PressCraft closes once they're done.
+        // Exports still being written: their messages; YA! Design closes once they're done.
         self.export_poll(&ctx, now);
         if self.quit_requested && !crate::export::writing() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2047,12 +2052,12 @@ impl App {
         ctx.request_repaint();
         let started = *self.shot_started.get_or_insert(now);
         let fonts_ready = self.font_rx.is_none() || now - started > 8.0;
-        let test = std::env::var("PRESSCRAFT_TEST").ok();
+        let test = std::env::var("YADESIGN_TEST").ok();
         let scripted = test.is_some();
         // The tools bar's help waits 0.4 s of real time, which scripted frames may outrun.
-        let tip_shown = test.as_deref() != Some("tip") || ctx.data(|d| d.get_temp::<(usize, f64)>(egui::Id::new("strip-tip"))).map(|(_, t)| now - t >= 0.6).unwrap_or(false);
-        // PRESSCRAFT_HOVER_STILL: the pointer rests long enough for pop-up help to show.
-        let tip_shown = tip_shown && (std::env::var_os("PRESSCRAFT_HOVER_STILL").is_none() || (self.frame_no > 160 && ctx.input(|i| i.pointer.time_since_last_movement()) >= crate::theme::TIP_DELAY + 0.4));
+        let tip_shown = test.as_deref() != Some("tip") || ctx.data(|d| d.get_temp::<(usize, f64)>(egui::Id::unique("strip-tip"))).map(|(_, t)| now - t >= 0.6).unwrap_or(false);
+        // YADESIGN_HOVER_STILL: the pointer rests long enough for pop-up help to show.
+        let tip_shown = tip_shown && (std::env::var_os("YADESIGN_HOVER_STILL").is_none() || (self.frame_no > 160 && ctx.input(|i| i.pointer.time_since_last_movement()) >= crate::theme::TIP_DELAY + 0.4));
         // In Trace, the picture waits for the trace being made.
         let tracing = self.persona == Persona::Trace && self.trace.busy() && now - started < 45.0;
         let ready = !tracing && if scripted { self.frame_no >= 260 && tip_shown } else { (self.frame_no >= 120 || (now - started >= 4.0 && self.frame_no >= 10)) && fonts_ready };
@@ -2116,7 +2121,7 @@ impl App {
                         ui.add(egui::Image::new((t.id(), Vec2::splat(64.0))));
                     }
                     ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("PressCraft").font(crate::theme::semibold(26.0)).color(pal.ink));
+                        ui.label(egui::RichText::new("YA! Design").font(crate::theme::semibold(26.0)).color(pal.ink));
                         ui.label(egui::RichText::new("Draw, Form y Pixel en una sola app").color(pal.muted));
                     });
                 });

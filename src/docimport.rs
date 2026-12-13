@@ -1,5 +1,5 @@
 //! Reads word-processor documents into a neutral form (the IR below) that the text model then
-//! maps into PressCraft's own: DOCX/DOCM/DOTX/DOTM (Word), ODT/OTT and flat FODT (OpenDocument),
+//! maps into YA! Design's own: DOCX/DOCM/DOTX/DOTM (Office Open XML), ODT/OTT and flat FODT (OpenDocument),
 //! RTF, and plain text (TXT, TEXT, MD). Only std, zip and roxmltree. No reader panics on a
 //! damaged file: each returns a short Spanish message for the person instead.
 
@@ -120,9 +120,9 @@ pub struct ImpStyle {
     pub next: Option<String>,
     pub para: ImpPara,
     pub chars: ImpChar,
-    /// A list the style itself puts on its paragraphs (Word's heading numbering, ODT's list-style-name).
+    /// A list the style itself puts on its paragraphs (DOCX's heading numbering, ODT's list-style-name).
     pub list: Option<ImpList>,
-    /// The document's default paragraph style (Word's "Normal", ODT's "Standard"/"Default Paragraph Style").
+    /// The document's default paragraph style (DOCX's "Normal", ODT's "Standard"/"Default Paragraph Style").
     pub is_default: bool,
 }
 
@@ -151,7 +151,7 @@ pub struct ImpList {
     pub level: u32,
     pub kind: ImpListKind,
     pub start: u32,
-    /// The numbers of the levels above go first ("%1.%2." in Word, display-levels > 1 in ODT).
+    /// The numbers of the levels above go first ("%1.%2." in DOCX, display-levels > 1 in ODT).
     pub chain: bool,
     /// Text after the number ("." or ")" or "" ...), and before it ("(" ...).
     pub suffix: String,
@@ -188,7 +188,7 @@ pub struct ImpParagraph {
     pub runs: Vec<ImpRun>,
     pub list: Option<ImpList>,
     /// Added to the contract: explicitly in no list, even when its style puts one on it
-    /// (Word's numId 0 on a numbered heading; ODT paragraphs outside text:list).
+    /// (DOCX's numId 0 on a numbered heading; ODT paragraphs outside text:list).
     pub no_list: bool,
 }
 
@@ -249,7 +249,7 @@ pub struct ImpPage {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImpDoc {
     pub styles: Vec<ImpStyle>,
-    /// The document's defaults under every style (Word's docDefaults, ODT's default-style).
+    /// The document's defaults under every style (DOCX's docDefaults, ODT's default-style).
     pub default_chars: ImpChar,
     pub default_para: ImpPara,
     pub blocks: Vec<ImpBlock>,
@@ -281,9 +281,9 @@ pub fn read_file(path: &Path) -> Result<ImpDoc, String> {
         .unwrap_or_default();
     if !EXTENSIONS.contains(&ext.as_str()) {
         return Err(if ext.is_empty() {
-            "PressCraft no sabe qué clase de documento es: el archivo no tiene extensión.".into()
+            "YA! Design no sabe qué clase de documento es: el archivo no tiene extensión.".into()
         } else {
-            format!("PressCraft no sabe leer documentos «.{ext}».")
+            format!("YA! Design no sabe leer documentos «.{ext}».")
         });
     }
     let len = std::fs::metadata(path)
@@ -312,7 +312,7 @@ pub fn read_bytes(bytes: &[u8], ext: &str) -> Result<ImpDoc, String> {
         "rtf" if is_zip(bytes) => read_docx(bytes),
         "rtf" => read_rtf(bytes),
         "txt" | "text" | "md" => read_txt(bytes),
-        _ => Err(format!("PressCraft no sabe leer documentos «.{ext}».")),
+        _ => Err(format!("YA! Design no sabe leer documentos «.{ext}».")),
     }
 }
 
@@ -340,8 +340,8 @@ fn looks_rtf(b: &[u8]) -> bool {
 
 fn not_zip(kind: &str, bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
-        "El documento está protegido con contraseña o tiene un formato antiguo (como el .doc de \
-         Word 97-2003). Ábralo en su programa y guárdelo como DOCX u ODT."
+        "El documento está protegido con contraseña o tiene un formato antiguo (como el .doc \
+         binario). Ábralo en su programa y guárdelo como DOCX u ODT."
             .into()
     } else if bytes.is_empty() {
         format!("El archivo {kind} está vacío.")
@@ -467,7 +467,7 @@ fn trim_note_start(paras: &mut [ImpParagraph]) {
 
 // ---- Built-in style names in Spanish -------------------------------------------------------------
 
-/// The Spanish name of a well-known built-in style (Word or LibreOffice), if it is one.
+/// The Spanish name of a well-known built-in style (of DOCX or ODT files), if it is one.
 fn spanish_style_name(name: &str) -> Option<String> {
     let n = decode_odf_name(name).to_lowercase();
     let n = n.trim();
@@ -1513,7 +1513,7 @@ struct Docx<'z> {
     style_tabs: HashMap<String, Vec<ImpTab>>,
     default_style: Option<String>,
     default_tabs: Vec<ImpTab>,
-    /// Styles left out (Word's empty "Default Paragraph Font").
+    /// Styles left out (DOCX's empty "Default Paragraph Font").
     skipped: HashSet<String>,
     foot: HashMap<String, Vec<ImpParagraph>>,
     endn: HashMap<String, Vec<ImpParagraph>>,
@@ -1528,7 +1528,7 @@ struct Docx<'z> {
     pending_break: Option<char>,
 }
 
-/// Word documents (DOCX, DOCM, DOTX, DOTM).
+/// Office Open XML documents (DOCX, DOCM, DOTX, DOTM).
 pub fn read_docx(bytes: &[u8]) -> Result<ImpDoc, String> {
     let Some(zip) = Zip::open(bytes) else { return Err(not_zip("DOCX", bytes)) };
     let mut d = Docx {
@@ -1564,10 +1564,10 @@ pub fn read_docx(bytes: &[u8]) -> Result<ImpDoc, String> {
             return read_odt(bytes);
         }
         if d.zip.has("xl/workbook.xml") {
-            return Err("Este archivo es una hoja de cálculo de Excel, no un documento de texto.".into());
+            return Err("Este archivo es una hoja de cálculo (XLSX), no un documento de texto.".into());
         }
         if d.zip.has("ppt/presentation.xml") {
-            return Err("Este archivo es una presentación de PowerPoint, no un documento de texto.".into());
+            return Err("Este archivo es una presentación (PPTX), no un documento de texto.".into());
         }
         return Err("El archivo DOCX está dañado: no tiene word/document.xml.".into());
     };
@@ -1874,7 +1874,7 @@ impl Docx<'_> {
             }
             doc.styles.push(st);
         }
-        // LibreOffice doesn't mark Word's "Normal" as the default; take it by name then.
+        // Some office suites don't mark "Normal" as the default; take it by name then.
         if self.default_style.is_none() {
             if let Some(st) = doc.styles.iter_mut().find(|s| {
                 s.kind == ImpStyleKind::Paragraph && (s.id == "Normal" || s.name.eq_ignore_ascii_case("normal"))
@@ -2430,7 +2430,7 @@ impl Docx<'_> {
             match local(&c) {
                 "t" => {
                     let mut t = all_text(c).replace('\r', "").replace('\n', " ");
-                    // Without xml:space="preserve" Word drops the spaces at both ends.
+                    // Without xml:space="preserve" the spaces at both ends are dropped.
                     if c.attribute((O_XML, "space")) != Some("preserve") {
                         t = t.trim_matches([' ', '\t']).to_string();
                     }
@@ -2984,7 +2984,7 @@ pub fn read_odt(bytes: &[u8]) -> Result<ImpDoc, String> {
     }
     if let Some(m) = zip.read("META-INF/manifest.xml", &mut warn) {
         if String::from_utf8_lossy(&m).contains("encryption-data") {
-            return Err("El documento está protegido con contraseña. Ábralo en LibreOffice, quítele la \
+            return Err("El documento está protegido con contraseña. Ábralo en su programa, quítele la \
                         contraseña y vuelva a importarlo."
                 .into());
         }
@@ -4700,7 +4700,7 @@ struct Rtf {
     style_cur: Option<RStyleDef>,
     para_styles: HashMap<i32, (RPara, RChar)>,
     char_words: HashMap<i32, Vec<(String, Option<i32>)>>,
-    /// Character styles left out (Word's empty "Default Paragraph Font").
+    /// Character styles left out (the empty "Default Paragraph Font" word processors write).
     skipped_cs: HashSet<i32>,
     lists: HashMap<i32, Vec<RLevel>>,
     list_levels: Vec<RLevel>,
@@ -5752,7 +5752,7 @@ impl Rtf {
             small_caps: Some(c.scaps),
             position: Some(c.pos),
             color: self.color(c.color),
-            // TextEdit ends a highlight with a white background (\cb1): no highlight.
+            // Some text editors end a highlight with a white background (\cb1): no highlight.
             highlight: Some(self.color(c.hl).filter(|rgb| *rgb != [255, 255, 255])),
             spacing: Some(c.spacing as f64 / 20.0),
             raise: Some(c.raise as f64 / 2.0),
@@ -6295,7 +6295,7 @@ mod tests {
         assert_ne!(nums[0].id, b1.id);
         assert!((b1.left.unwrap_or(0.0) - 36.0).abs() < 0.5 && (b1.hanging.unwrap_or(0.0) - 18.0).abs() < 0.5);
 
-        // Table: header row (RTF from LibreOffice drops it), merged cell, shading, widths.
+        // Table: header row (RTF from an office suite drops it), merged cell, shading, widths.
         let ts = tables(d);
         assert_eq!(ts.len(), 1, "{src:?}");
         let t = ts[0];
@@ -6308,7 +6308,7 @@ mod tests {
         assert_eq!(t.col_widths.len(), 3, "{src:?}");
         assert!((t.col_widths.iter().sum::<f64>() - 481.9).abs() < 2.0, "{src:?} {:?}", t.col_widths);
 
-        // Page break before the second heading (LibreOffice's DOCX ends the paragraph before with it).
+        // Page break before the second heading (an office suite's DOCX ends the paragraph before with it).
         let h2 = para_with(d, "Sección segunda");
         assert!(
             h2.fmt.page_break_before == Some(true) || text(para_with(d, "«Una cita")).ends_with('\u{000C}'),
@@ -6330,7 +6330,7 @@ mod tests {
         assert!((im.w - 56.7).abs() < 1.0 && (im.h - 56.7).abs() < 1.0, "{src:?} {} {}", im.w, im.h);
         assert!(rs.iter().any(|r| r.image == Some(0) && r.text.is_empty()));
 
-        // A4 with 2 cm margins (Word-style files count the footer in the bottom margin).
+        // A4 with 2 cm margins (DOCX-style files count the footer in the bottom margin).
         let pg = d.page.clone().expect("page");
         assert!((pg.w - 595.3).abs() < 1.0 && (pg.h - 841.9).abs() < 1.0, "{src:?} {pg:?}");
         for m in [pg.margins[0], pg.margins[1], pg.margins[3]] {
@@ -6359,7 +6359,7 @@ mod tests {
     fn docx_rich() {
         let d = read_docx(RICO_DOCX).expect("docx");
         check_rico(&d, Src::Docx);
-        // Word's numbered headings: LibreOffice exports its (empty) outline numbering on the styles.
+        // Numbered headings: the office suite that made it exports its (empty) outline numbering on the styles.
         assert!(d.styles.iter().any(|s| s.id == "Heading1" && s.list.is_some()));
         assert_eq!(d.default_chars.size, Some(11.0));
         assert_eq!(d.default_chars.lang.as_deref(), Some("es-ES"));
@@ -6468,10 +6468,10 @@ mod tests {
 
     const W_NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
 
-    /// Word constructs LibreOffice doesn't write: complex fields, numbering overrides, merged
+    /// DOCX constructs the real sample files lack: complex fields, numbering overrides, merged
     /// rows, text boxes, sections, theme fonts.
     #[test]
-    fn docx_word_constructs() {
+    fn docx_constructs_the_samples_lack() {
         let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
             <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
         let doc_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">

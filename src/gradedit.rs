@@ -1,4 +1,4 @@
-//! The interactive fill on the canvas, CorelDRAW's way in Pixelmator's look: with the Gradient
+//! The interactive fill on the canvas: with the Gradient
 //! tool, the chosen object's gradient shows its line, its two ends and its colour stops. The ends
 //! and the stops are dragged; a double click on the line adds a stop; a colour dropped on a stop
 //! changes it and on the line adds one. It edits the fill chosen in Appearance (the object's own
@@ -434,7 +434,7 @@ impl App {
         // Beside the object, never over it: on the side with room (right first), level with the
         // colour chosen; when the Lienzo is zoomed in too far for that, where it covers least.
         let card_w = 276.0;
-        let card_h = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("grad-stop-card-h"))).unwrap_or(560.0);
+        let card_h = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("grad-stop-card-h"))).unwrap_or(560.0);
         let view = self.canvas_rect;
         let obj = self.docs.get(self.active).and_then(|t| {
             let b = t.sel_bounds()?;
@@ -471,7 +471,7 @@ impl App {
                 c
             }
         };
-        let resp = egui::Area::new(egui::Id::new("grad-stop-card")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
+        let resp = egui::Area::new(egui::Id::unique("grad-stop-card")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
             egui::Frame::new().fill(pal.card).stroke(Stroke::new(1.0, pal.line)).corner_radius(12).inner_margin(12).shadow(ui.style().visuals.popup_shadow).show(ui, |ui| {
                 ui.set_width(card_w - 24.0);
                 ui.horizontal(|ui| {
@@ -532,7 +532,7 @@ impl App {
                 }
             });
         });
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("grad-stop-card-h"), resp.response.rect.height()));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("grad-stop-card-h"), resp.response.rect.height()));
         if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.grad_stop = None;
         }

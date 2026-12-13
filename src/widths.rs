@@ -1,5 +1,5 @@
-//! The variable width editor of the Outline options (as Illustrator's width profiles and
-//! CorelDRAW's variable outline): a strip standing for the line from its start (left) to its
+//! The variable width editor of the Outline options (width profiles, a variable outline): a
+//! strip standing for the line from its start (left) to its
 //! end (right), its shape drawn as the line will swell, and a control point for each width.
 //! Drag a point along the strip to move it along the line, up or down to make the line wider or
 //! thinner there; click the strip to add a point, double-click a point to remove it (two stay).
