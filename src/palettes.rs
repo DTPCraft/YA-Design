@@ -73,9 +73,9 @@ impl NodeOp {
         (NodeOp::ToCurve, "A curva", "El tramo que sale del nodo pasa a ser curvo"),
         (NodeOp::Add, "Añadir nodo", "Un nodo nuevo en medio del tramo que sale del nodo"),
         (NodeOp::Delete, "Borrar nodo", "Quita el nodo"),
-        (NodeOp::Join, "Unir nodos", "Une los dos extremos del trayecto en un nodo"),
-        (NodeOp::Break, "Separar nodo", "Abre el trayecto en el nodo"),
-        (NodeOp::Close, "Cerrar con línea", "Une los extremos con un tramo recto"),
+        (NodeOp::Join, "Unir", "Une los dos extremos del trayecto en un nodo"),
+        (NodeOp::Break, "Separar", "Abre el trayecto en el nodo"),
+        (NodeOp::Close, "Cerrar", "Une los extremos con un tramo recto"),
         (NodeOp::Reverse, "Invertir dirección", "El trayecto empieza por el otro extremo (las flechas muestran su dirección)"),
         (NodeOp::SetStart, "Punto inicial", "El trayecto empieza en el nodo elegido (si está cerrado) o por ese extremo (si está abierto)"),
     ];
@@ -407,6 +407,8 @@ pub enum LookPick {
     Stroke,
     /// One of the fills and strokes added over them.
     Extra(usize),
+    /// A text's letters' own stroke (the Trazado tool's «Trazado de las letras»).
+    Letters,
 }
 
 /// What a fill is, in words (Uniforme, Lineal...).
@@ -951,6 +953,10 @@ impl App {
     }
 
     pub(crate) fn current_stroke(&self) -> (Vec<u64>, StrokeStyle) {
+        // The letters' own stroke (the text tools' «Trazado», «Trazado de las letras»).
+        if crate::textstroke::on_letters() {
+            return (vec![], self.letters_stroke().style);
+        }
         if let Some((id, _, Appearance::Stroke(s))) = self.look_target(false) {
             return (vec![id], s);
         }
@@ -1407,6 +1413,11 @@ impl App {
             None => {}
         }
         if st != st0 {
+            if crate::textstroke::on_letters() {
+                let mix = self.letters_stroke().mix;
+                self.set_letters_stroke(st, mix);
+                return;
+            }
             if let Some((id, k, _)) = self.look_target(false) {
                 self.live_edit("Trazado", |t| {
                     if let Some(a) = t.doc.get_mut(id).and_then(|n| n.appearance.get_mut(k)) {
@@ -1680,8 +1691,8 @@ impl App {
             1 => "Nodo elegido (⇧ clic o un recuadro eligen más)".to_string(),
             n => format!("{n} nodos elegidos"),
         }).size(11.0).color(pal.muted));
-        // «Unir nodos» joins two end nodes chosen or, with one or none, the ends of the chosen
-        // node's part (the first one); «Cerrar con línea» needs that part open.
+        // «Unir» joins two end nodes chosen or, with one or none, the ends of the chosen node's
+        // part (the first one); «Cerrar» needs that part open.
         let part = sel.map(|k| k.1).unwrap_or(0);
         let open = matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Shape(ShapeData { geom: Geom::Path(p), .. })) if p.subs.get(part).is_some_and(|sp| !sp.closed && sp.nodes.len() >= 2));
         let join = self.join_pair().is_some() || (chosen.len() <= 1 && open);
@@ -1707,7 +1718,7 @@ impl App {
                 op = Some(row[k]);
             }
         }
-        // Two end nodes chosen: «Unir nodos» joins them (of one path or of two).
+        // Two end nodes chosen: «Unir» joins them (of one path or of two).
         if op == Some(NodeOp::Join) && self.join_chosen() {
             op = None;
         }
@@ -2139,11 +2150,14 @@ impl App {
                 self.pack_options(ui);
                 section(ui, &pal, "Posición y tamaño", None, |ui| self.panel_transform(ui));
             }
-            // The knife (straight or freehand) and the eraser.
-            Tool::Knife => self.knife_options(ui),
+            // The knife has nothing to set (a drag cuts straight, with ⌥ freehand, as its help
+            // says), so no empty card; the eraser its nib.
+            Tool::Knife => {}
             Tool::VEraser => self.eraser_options(ui),
             Tool::Contour => self.contour_options(ui),
+            Tool::ShapeBuilder => self.shape_builder_options(ui),
             Tool::Blend => self.blend_options(ui),
+            Tool::OnPath => self.onpath_options(ui),
             Tool::Dimension => self.dim_options(ui),
             Tool::Measure => self.measure_options(ui),
             Tool::Move if self.dim_target().is_some() => {
@@ -2181,6 +2195,13 @@ impl App {
             _ if matches!(tool, Tool::ArtText | Tool::FrameText) || editing_text => {
                 section(ui, &pal, "Carácter", None, |ui| self.panel_character(ui));
                 section(ui, &pal, "Párrafo", None, |ui| self.panel_paragraph(ui));
+                // The letters' own stroke: open when they have one.
+                let stroked = self.letters_stroke().style.visible();
+                // YADESIGN_TEST=trazotexto: the card brought up into view.
+                if std::env::var("YADESIGN_TEST").is_ok_and(|t| t == "trazotexto") {
+                    ui.scroll_to_cursor(Some(egui::Align::TOP));
+                }
+                fold_section(ui, &pal, "prop-letters-stroke", "Trazado", stroked, |ui| self.letters_stroke_card(ui));
             }
             // A table chosen with the selection: Tabla's cards, then its place (no effects).
             Tool::Move if table.is_some() && sel.len() == 1 => {

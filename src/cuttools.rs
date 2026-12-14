@@ -1,8 +1,9 @@
-//! The knife drawn freehand and the eraser: a freehand line
+//! The knife drawn freehand (dragged with ⌥) and the eraser: a freehand line
 //! across the chosen objects splits each of them along it; the eraser rubs out the parts of the
 //! chosen vector objects it crosses (a shape loses that area, a line is cut where it passes),
 //! pixels of chosen pictures fade out under it, a click erases one dot and a double click deletes
-//! the object. What they leave is fitted to few cubic curves.
+//! the object. What they leave keeps the objects' own curves, split where they are cut
+//! (src/bezbool.rs).
 
 use crate::app::App;
 use crate::model::*;
@@ -10,20 +11,6 @@ use crate::theme::{num_field, pslider, section, segmented};
 use eframe::egui::{self, RichText};
 use kurbo::{BezPath, Point, Rect, Shape as _};
 use crate::theme::Tip;
-
-/// A closed path of points.
-fn polygon(pts: &[Point]) -> BezPath {
-    let mut b = BezPath::new();
-    for (i, p) in pts.iter().enumerate() {
-        if i == 0 {
-            b.move_to(*p);
-        } else {
-            b.line_to(*p);
-        }
-    }
-    b.close_path();
-    b
-}
 
 /// Where the ray from `p` along `d` leaves the rectangle `r` (p inside it).
 fn exit_point(r: Rect, p: Point, d: kurbo::Vec2) -> Point {
@@ -60,24 +47,28 @@ fn perimeter_at(r: Rect, p: Point) -> f64 {
 }
 
 /// The two sides of a freehand line across the rectangle `r` (which holds the whole line): the
-/// line runs on straight past both ends to `r`'s edge, and each side closes along that edge.
-fn split_rect(r: Rect, pts: &[Point]) -> Option<[BezPath; 2]> {
-    if pts.len() < 2 {
-        return None;
-    }
-    let d0 = (pts[0] - pts[1.min(pts.len() - 1)]).normalize();
-    let n = pts.len();
-    let d1 = (pts[n - 1] - pts[n - 2]).normalize();
+/// cut follows `curve` (the line smoothed, its curves as they are), runs on straight past both
+/// ends to `r`'s edge, and each side closes along that edge.
+pub(crate) fn split_rect(r: Rect, curve: &BezPath) -> Option<[BezPath; 2]> {
+    let ((p0, d0), (p1, d1)) = (crate::strokes::end_of(curve, true)?, crate::strokes::end_of(curve, false)?);
     if !d0.x.is_finite() || !d1.x.is_finite() {
         return None;
     }
-    let (e0, e1) = (exit_point(r, pts[0], d0), exit_point(r, pts[n - 1], d1));
+    let (e0, e1) = (exit_point(r, p0, d0), exit_point(r, p1, d1));
     let (t0, t1) = (perimeter_at(r, e0), perimeter_at(r, e1));
     let corners = [(0.0, Point::new(r.x0, r.y0)), (r.width(), Point::new(r.x1, r.y0)), (r.width() + r.height(), Point::new(r.x1, r.y1)), (2.0 * r.width() + r.height(), Point::new(r.x0, r.y1))];
     let per = 2.0 * (r.width() + r.height());
-    let mut line = vec![e0];
-    line.extend_from_slice(pts);
-    line.push(e1);
+    // The cut: in from the edge, along the curve, out to the edge.
+    let mut line = BezPath::new();
+    line.move_to(e0);
+    for el in curve.elements() {
+        match *el {
+            kurbo::PathEl::MoveTo(p) => line.line_to(p),
+            kurbo::PathEl::ClosePath => {}
+            other => line.push(other),
+        }
+    }
+    line.line_to(e1);
     // Clockwise from the exit back to the entry, and the other way round.
     let arc = |from: f64, to: f64, clockwise: bool| -> Vec<Point> {
         let span = if clockwise { (to - from).rem_euclid(per) } else { (from - to).rem_euclid(per) };
@@ -92,83 +83,24 @@ fn split_rect(r: Rect, pts: &[Point]) -> Option<[BezPath; 2]> {
         cs.into_iter().map(|c| c.1).collect()
     };
     let mut a = line.clone();
-    a.extend(arc(t1, t0, true));
+    for c in arc(t1, t0, true) {
+        a.line_to(c);
+    }
+    a.close_path();
     let mut b = line;
-    b.extend(arc(t1, t0, false));
-    Some([polygon(&a), polygon(&b)])
+    for c in arc(t1, t0, false) {
+        b.line_to(c);
+    }
+    b.close_path();
+    Some([a, b])
 }
 
 /// What's left of a line (page units) once the eraser's area is taken from it: its parts outside
-/// the area, cut exactly where its edge is and fitted back to few cubic curves as the line was.
-/// None when the eraser doesn't touch it.
+/// the area, its curves as they were, only cut exactly where the area's edge is (looked at every
+/// quarter point). None when the eraser doesn't touch it.
 fn erase_line(bez: &BezPath, eraser: &[Vec<[f64; 2]>]) -> Option<BezPath> {
-    let ft = crate::booleans::FIT_TOL / 10.0;
-    // Where the eraser's edge is between a point outside it and one inside (by halving).
-    let edge = |mut out: Point, mut inn: Point| {
-        for _ in 0..14 {
-            let m = out.midpoint(inn);
-            if inside(eraser, m) {
-                inn = m;
-            } else {
-                out = m;
-            }
-        }
-        out
-    };
-    let mut runs: Vec<Vec<Point>> = vec![];
-    let mut run: Vec<Point> = vec![];
-    let mut last: Option<(Point, bool)> = None;
-    let mut touched = false;
-    kurbo::flatten(bez.elements().iter().copied(), ft, |el| match el {
-        kurbo::PathEl::MoveTo(p) => {
-            runs.push(std::mem::take(&mut run));
-            let ins = inside(eraser, p);
-            touched |= ins;
-            if !ins {
-                run.push(p);
-            }
-            last = Some((p, ins));
-        }
-        kurbo::PathEl::LineTo(p) => {
-            let Some((from, mut was_in)) = last else { return };
-            // Walked in short steps, so no bite of the eraser is missed.
-            let steps = (from.distance(p) / 0.25).ceil().max(1.0) as usize;
-            let mut prev = from;
-            for k in 1..=steps {
-                let q = from.lerp(p, k as f64 / steps as f64);
-                let ins = inside(eraser, q);
-                match (was_in, ins) {
-                    (false, true) => {
-                        run.push(edge(prev, q));
-                        runs.push(std::mem::take(&mut run));
-                    }
-                    (true, false) => {
-                        run.push(edge(q, prev));
-                        run.push(q);
-                    }
-                    (false, false) => run.push(q),
-                    (true, true) => {}
-                }
-                touched |= ins;
-                prev = q;
-                was_in = ins;
-            }
-            last = Some((p, was_in));
-        }
-        _ => {}
-    });
-    runs.push(run);
-    if !touched {
-        return None;
-    }
-    let mut poly = BezPath::new();
-    for r in runs.iter().filter(|r| r.len() >= 2 && r.windows(2).any(|w| w[0].distance(w[1]) > 1e-9)) {
-        poly.move_to(r[0]);
-        for p in &r[1..] {
-            poly.line_to(*p);
-        }
-    }
-    Some(crate::curvefit::fit(&poly, crate::booleans::FIT_TOL))
+    let [outside, under] = crate::bezbool::split_line(bez, &|p| inside(eraser, p), 0.25);
+    (!under.elements().is_empty()).then_some(outside)
 }
 
 /// The eraser's outline along `pts` (page units), `w` wide with a square or a round nib: the nib
@@ -187,10 +119,12 @@ pub(crate) fn eraser_outline(pts: &[Point], w: f64, square: bool, zoom: f64) -> 
     (!out.elements().is_empty()).then_some(out)
 }
 
-/// What the eraser's area (page units, flattened within a tenth of `FIT_TOL` and merged) leaves
-/// of a vector object: a shape loses that area, a line is cut where it passes, both fitted back to
-/// few cubic curves. None when the eraser doesn't reach it; Some(None) when nothing is left.
-pub(crate) fn erase_vector(n: &Node, eraser: &[Vec<[f64; 2]>]) -> Option<Option<Node>> {
+/// What the eraser's area (`area` page units, and the same flattened within a tenth of `FIT_TOL`
+/// and merged, `eraser`) leaves of a vector object: a shape loses that area, a line is cut where
+/// it passes; both keep their own curves (split where the area's edge crosses them), and the
+/// shape's new edges are the area's. None when the eraser doesn't reach it; Some(None) when
+/// nothing is left.
+pub(crate) fn erase_vector(n: &Node, area: &BezPath, eraser: &[Vec<[f64; 2]>]) -> Option<Option<Node>> {
     let ft = crate::booleans::FIT_TOL / 10.0;
     let Kind::Shape(s) = &n.kind else { return None };
     let mut bez = s.geom.to_bez();
@@ -198,12 +132,12 @@ pub(crate) fn erase_vector(n: &Node, eraser: &[Vec<[f64; 2]>]) -> Option<Option<
     let closed = bez.elements().iter().any(|e| matches!(e, kurbo::PathEl::ClosePath));
     let left = if closed || !s.fill.is_none() {
         // A shape loses the area rubbed out; one the eraser doesn't reach stays as it is.
-        let c = crate::booleans::node_outline(n).map(|p| crate::booleans::flatten_tol(&p, ft))?;
-        let eraser = eraser.to_vec();
-        if !crate::booleans::overlaps(&c, &eraser) {
+        let own = crate::booleans::node_outline(n)?;
+        let c = crate::booleans::flatten_tol(&own, ft);
+        if !crate::booleans::overlaps(&c, &eraser.to_vec()) {
             return None;
         }
-        crate::booleans::run_fit_contours(crate::booleans::BoolOp::Subtract, &[c, eraser], ft).into_iter().find(|p| !p.elements().is_empty())
+        crate::bezbool::run(crate::booleans::BoolOp::Subtract, &[own, area.clone()]).into_iter().find(|p| !p.elements().is_empty())
     } else {
         // A line is cut where the eraser passes: its pieces outside it stay.
         Some(erase_line(&bez, eraser)?).filter(|p| !p.elements().is_empty())
@@ -238,8 +172,9 @@ fn inside(cs: &[Vec<[f64; 2]>], p: Point) -> bool {
 
 impl App {
     /// The freehand knife: each chosen object the line crosses in two pieces, one on each side,
-    /// along the line smoothed as the pencil smooths it (the pieces fitted to few cubic curves);
-    /// pictures, texts and groups as two clipping frames.
+    /// along the line smoothed as the pencil smooths it (the pieces keep their own curves and
+    /// take the line's, nodes only where they cross); lines are cut where it crosses them;
+    /// pictures, texts and groups become two clipping frames.
     pub(crate) fn knife_free(&mut self, page: usize, pts: &[Point]) {
         let Some(tab) = self.tab() else { return };
         let ids = crate::cutting::chosen_on(tab, page);
@@ -248,89 +183,108 @@ impl App {
             self.notify("Elige primero los objetos que quieras cortar.", now);
             return;
         }
-        // The hand-drawn line smoothed, then followed closely.
-        let smooth = crate::tools::fit_freehand(pts, (1.2 / tab.zoom).max(0.2)).to_bez();
-        let mut line: Vec<Point> = vec![];
-        kurbo::flatten(smooth.elements().iter().copied(), crate::booleans::FIT_TOL / 10.0, |el| {
-            if let kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) = el {
-                if line.last().is_none_or(|l| l.distance(p) > 1e-9) {
-                    line.push(p);
-                }
-            }
-        });
-        let pts: &[Point] = if line.len() >= 2 { &line } else { pts };
-        let line_box = pts.iter().fold(Rect::from_points(pts[0], pts[0]), |r, p| r.union_pt(*p));
-        let mut all = line_box;
-        for id in &ids {
-            if let Some(b) = tab.doc.get(*id).and_then(|n| n.page_bounds()) {
-                all = all.union(b);
-            }
-        }
-        let Some(halves) = split_rect(all.inflate(20.0, 20.0), pts) else { return };
-        let ft = crate::booleans::FIT_TOL / 10.0;
-        let cutter: Vec<Vec<[f64; 2]>> = crate::booleans::flatten_tol(&halves[0], ft);
-        let mut cuts: Vec<(u64, Vec<Node>)> = vec![];
-        for id in &ids {
-            let Some(n) = tab.doc.get(*id) else { continue };
-            let Some(bounds) = n.page_bounds() else { continue };
-            if n.locked || bounds.intersect(line_box.inflate(1.0, 1.0)).area() <= 0.0 {
-                continue;
-            }
-            let shape_like = matches!(&n.kind, Kind::Shape(s) if !s.frame && n.children.is_empty() && !matches!(s.geom, Geom::Table(_) | Geom::Chart(_) | Geom::Diagram(_) | Geom::Pack(_) | Geom::Code(_) | Geom::Math(_)));
-            let outline = if shape_like { crate::booleans::node_outline(n).map(|p| crate::booleans::flatten_tol(&p, ft)) } else { Some(crate::booleans::flatten_tol(&bounds.to_path(0.1), ft)) };
-            let Some(c) = outline else { continue };
-            let a = crate::booleans::run_fit_contours(crate::booleans::BoolOp::Intersect, &[c.clone(), cutter.clone()], ft);
-            let b = crate::booleans::run_fit_contours(crate::booleans::BoolOp::Subtract, &[c.clone(), cutter.clone()], ft);
-            let (Some(pa), Some(pb)) = (a.into_iter().find(|p| !p.elements().is_empty()), b.into_iter().find(|p| !p.elements().is_empty())) else { continue };
-            let pieces = if shape_like {
-                [pa, pb]
-                    .iter()
-                    .map(|p| {
-                        let mut piece = n.clone();
-                        if let Kind::Shape(s) = &mut piece.kind {
-                            s.geom = Geom::Path(VPath::from_bez(p));
-                            s.xf = Xf::default();
-                        }
-                        piece
-                    })
-                    .collect()
-            } else {
-                [pa, pb]
-                    .iter()
-                    .map(|p| {
-                        let mut f = Node::new(0, &format!("{} (corte)", n.name), Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(p)), fill: Paint::None, stroke: StrokeStyle::default(), xf: Xf::default(), frame: true }));
-                        f.children = vec![n.clone()];
-                        f
-                    })
-                    .collect()
-            };
-            cuts.push((*id, pieces));
-        }
+        let Some(cuts) = free_cuts(tab, page, pts) else { return };
         if cuts.is_empty() {
             let now = self.graph.now;
             self.notify("La línea no cruza ningún objeto elegido.", now);
             return;
         }
-        self.edit("Cortar con la cuchilla", |t| {
-            // The pieces stay chosen with what wasn't cut.
-            let cut_ids: Vec<u64> = cuts.iter().map(|c| c.0).collect();
-            let mut chosen: Vec<u64> = t.sel.iter().copied().filter(|s| !cut_ids.contains(s)).collect();
-            for (id, pieces) in cuts {
-                let Some(path) = t.doc.find(id) else { continue };
-                let fresh: Vec<Node> = pieces.iter().map(|p| crate::cutting::fresh_copy(&mut t.doc, p)).collect();
-                if let Some((list, i)) = t.doc.siblings_mut(&path) {
-                    list.remove(i);
-                    for (k, p) in fresh.iter().enumerate() {
-                        list.insert(i + k, p.clone());
-                    }
-                }
-                chosen.extend(fresh.iter().map(|p| p.id));
-            }
-            crate::ops::tidy_stories(&mut t.doc);
-            t.sel = chosen;
-        });
+        self.edit("Cortar con la cuchilla", |t| crate::cutting::apply_cuts(t, cuts));
     }
+}
 
+/// What the freehand knife along `pts` (page units, as drawn) makes of the chosen objects on
+/// `page` it crosses: each one's two pieces. None when the line is too short to cut.
+pub(crate) fn free_cuts(tab: &crate::app::DocTab, page: usize, pts: &[Point]) -> Option<Vec<(u64, Vec<Node>)>> {
+    let ids = crate::cutting::chosen_on(tab, page);
+    // The hand-drawn line smoothed (few curves), and followed closely to find what it crosses.
+    let smooth = crate::tools::fit_freehand(pts, (1.2 / tab.zoom).max(0.2)).to_bez();
+    let mut line: Vec<Point> = vec![];
+    kurbo::flatten(smooth.elements().iter().copied(), crate::booleans::FIT_TOL / 10.0, |el| {
+        if let kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) = el {
+            if line.last().is_none_or(|l| l.distance(p) > 1e-9) {
+                line.push(p);
+            }
+        }
+    });
+    if line.len() < 2 {
+        return None;
+    }
+    let line_box = line.iter().fold(Rect::from_points(line[0], line[0]), |r, p| r.union_pt(*p));
+    let mut all = line_box;
+    for id in &ids {
+        if let Some(b) = tab.doc.get(*id).and_then(|n| n.page_bounds()) {
+            all = all.union(b);
+        }
+    }
+    let halves = split_rect(all.inflate(20.0, 20.0), &smooth)?;
+    let ft = crate::booleans::FIT_TOL / 10.0;
+    let cutter: Vec<Vec<[f64; 2]>> = crate::booleans::merge_areas(&[(halves[0].clone(), false)], ft);
+    let mut cuts: Vec<(u64, Vec<Node>)> = vec![];
+    for id in &ids {
+        let Some(n) = tab.doc.get(*id) else { continue };
+        let Some(bounds) = n.page_bounds() else { continue };
+        if n.locked || bounds.intersect(line_box.inflate(1.0, 1.0)).area() <= 0.0 {
+            continue;
+        }
+        let shape_like = matches!(&n.kind, Kind::Shape(s) if !s.frame && n.children.is_empty() && !matches!(s.geom, Geom::Table(_) | Geom::Chart(_) | Geom::Diagram(_) | Geom::Pack(_) | Geom::Code(_) | Geom::Math(_) | Geom::Dim(_)));
+        // A line: its curves cut where the knife crosses them, the pieces on each side.
+        if matches!(&n.kind, Kind::Shape(s) if shape_like && crate::cutting::open_line(s)) {
+            let Some(path) = crate::booleans::node_outline(n) else { continue };
+            let sides = crate::bezbool::split_line(&path, &|p| inside(&cutter, p), 0.25);
+            if sides.iter().any(|p| p.elements().is_empty()) {
+                continue;
+            }
+            let pieces = sides
+                .iter()
+                .map(|p| {
+                    let mut piece = n.clone();
+                    if let Kind::Shape(s) = &mut piece.kind {
+                        s.geom = Geom::Path(VPath::from_bez(p));
+                        s.xf = Xf::default();
+                    }
+                    piece
+                })
+                .collect();
+            cuts.push((*id, pieces));
+            continue;
+        }
+        let outline = if shape_like { crate::booleans::node_outline(n) } else { Some(bounds.to_path(0.1)) };
+        let Some(c) = outline else { continue };
+        if !crate::booleans::overlaps(&crate::booleans::flatten_tol(&c, ft), &cutter) {
+            continue;
+        }
+        let a = crate::bezbool::run(crate::booleans::BoolOp::Intersect, &[c.clone(), halves[0].clone()]);
+        let b = crate::bezbool::run(crate::booleans::BoolOp::Subtract, &[c.clone(), halves[0].clone()]);
+        let (Some(pa), Some(pb)) = (a.into_iter().find(|p| !p.elements().is_empty()), b.into_iter().find(|p| !p.elements().is_empty())) else { continue };
+        let pieces = if shape_like {
+            [pa, pb]
+                .iter()
+                .map(|p| {
+                    let mut piece = n.clone();
+                    if let Kind::Shape(s) = &mut piece.kind {
+                        s.geom = Geom::Path(VPath::from_bez(p));
+                        s.xf = Xf::default();
+                    }
+                    piece
+                })
+                .collect()
+        } else {
+            [pa, pb]
+                .iter()
+                .map(|p| {
+                    let mut f = Node::new(0, &format!("{} (corte)", n.name), Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(p)), fill: Paint::None, stroke: StrokeStyle::default(), xf: Xf::default(), frame: true }));
+                    f.children = vec![n.clone()];
+                    f
+                })
+                .collect()
+        };
+        cuts.push((*id, pieces));
+    }
+    Some(cuts)
+}
+
+impl App {
     /// The eraser's outline along `pts` (page units), as its options and the zoom ask.
     fn eraser_area(&self, pts: &[Point]) -> Option<BezPath> {
         let zoom = self.tab().map(|t| t.zoom).unwrap_or(1.0);
@@ -376,7 +330,7 @@ impl App {
             }
             match &n.kind {
                 Kind::Shape(s) if !s.frame && n.children.is_empty() && matches!(s.geom, Geom::Rect { .. } | Geom::Ellipse { .. } | Geom::Polygon { .. } | Geom::Preset { .. } | Geom::Path(_)) => {
-                    if let Some(left) = erase_vector(n, &eraser) {
+                    if let Some(left) = erase_vector(n, &area, &eraser) {
                         changes.push((id, left));
                     }
                 }
@@ -501,16 +455,6 @@ impl App {
                 }
             }
         }
-    }
-
-    /// The knife's options: a straight line between two points, or freehand.
-    pub(crate) fn knife_options(&mut self, ui: &mut egui::Ui) {
-        let pal = self.pal;
-        section(ui, &pal, "Cuchilla", None, |ui| {
-            let w = ui.available_width();
-            segmented(ui, &pal, &mut self.knife_free, &[(false, "Recta"), (true, "Libre")], w);
-            crate::theme::note(ui, if self.knife_free { "Arrastra una línea a mano alzada sobre los objetos elegidos para cortarlos a lo largo de ella." } else { "Arrastra una línea recta sobre los objetos elegidos para partirlos en dos a lo largo de ella. Un clic sobre una curva elegida la corta ahí." });
-        });
     }
 
     /// The eraser's options: its thickness and nib, and for pictures its hardness

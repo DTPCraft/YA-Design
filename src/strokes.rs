@@ -27,7 +27,7 @@ pub fn draw(target: &mut Pixmap, local: &BezPath, st: &StrokeStyle, bbox: Rect, 
             if m.keep_line {
                 draw_line(target, local, st, bbox, a, clip, closed);
             }
-            draw_motifs(target, local, st, m, a, clip);
+            crate::motifbend::draw_motifs(target, local, st, m, a, clip);
         }
         None => draw_line(target, local, st, bbox, a, clip, closed),
     }
@@ -587,13 +587,13 @@ pub fn inner_nodes(path: &BezPath, closed: bool) -> Vec<(Point, Vec2)> {
 }
 
 /// A path flattened into points with their distance along it (for dashing and motifs).
-struct Track {
-    pts: Vec<Point>,
-    at: Vec<f64>,
+pub(crate) struct Track {
+    pub(crate) pts: Vec<Point>,
+    pub(crate) at: Vec<f64>,
 }
 
 impl Track {
-    fn of(path: &BezPath, tol: f64) -> Vec<Track> {
+    pub(crate) fn of(path: &BezPath, tol: f64) -> Vec<Track> {
         let mut out: Vec<Track> = vec![];
         kurbo::flatten(path.elements().iter().copied(), tol, |el| match el {
             PathEl::MoveTo(p) => out.push(Track { pts: vec![p], at: vec![0.0] }),
@@ -624,11 +624,11 @@ impl Track {
         out.retain(|t| t.pts.len() >= 2);
         out
     }
-    fn len(&self) -> f64 {
+    pub(crate) fn len(&self) -> f64 {
         *self.at.last().unwrap_or(&0.0)
     }
     /// The point at distance `s` and the direction there.
-    fn point(&self, s: f64) -> (Point, Vec2) {
+    pub(crate) fn point(&self, s: f64) -> (Point, Vec2) {
         let s = s.clamp(0.0, self.len());
         let i = match self.at.binary_search_by(|v| v.total_cmp(&s)) {
             Ok(i) => i.min(self.pts.len() - 2),
@@ -745,183 +745,6 @@ fn roughen(outline: &BezPath, amp: f64, seed: u32) -> BezPath {
         out.close_path();
     }
     out
-}
-
-/// Motifs along a line: copies one after another, one copy bent along it, or scattered copies;
-/// vector motifs in their own colours (or the line's), pictures as they are.
-fn draw_motifs(target: &mut Pixmap, local: &BezPath, st: &StrokeStyle, m: &Motif, a: Affine, clip: Option<&Mask>) {
-    let w = st.width.max(0.05);
-    let (mw0, mh0) = (m.w.max(1e-6), m.h.max(1e-6));
-    let h = m.size.max(0.02) * w;
-    let len_one = h * mw0 / mh0;
-    let tint = if m.tint && !st.paint.is_none() { Some(&st.paint) } else { None };
-    let draw_copy = |target: &mut Pixmap, xf: Affine| {
-        if let Some(img) = &m.image {
-            let to = a * xf * Affine::scale_non_uniform(mw0 / img.w().max(1) as f64, mh0 / img.h().max(1) as f64);
-            target.draw_pixmap(0, 0, img.0.as_ref().as_ref(), &tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() }, skia_xf(to), clip);
-        }
-        crate::paints::draw_shapes(target, &m.shapes, a * xf, tint, clip);
-    };
-    let place = |p: Point, d: Vec2, scale: f64, turn: f64, across: f64| -> Affine {
-        let ang = if m.rotate { d.y.atan2(d.x) } else { 0.0 } + turn;
-        let nrm = Vec2::new(-d.y, d.x);
-        Affine::translate((p + nrm * across).to_vec2()) * Affine::rotate(ang) * Affine::scale(scale) * Affine::scale_non_uniform(len_one / mw0, h / mh0) * Affine::translate((-mw0 / 2.0, -mh0 / 2.0))
-    };
-    let mut rng = m.seed.wrapping_mul(2654435761).max(1);
-    let mut rand = move || {
-        rng ^= rng << 13;
-        rng ^= rng >> 17;
-        rng ^= rng << 5;
-        (rng % 10_000) as f64 / 10_000.0
-    };
-    for t in Track::of(local, (w * 0.05).clamp(0.02, 0.5)) {
-        let l = t.len();
-        match m.mode {
-            MotifMode::Stretch if m.image.is_none() => {
-                // One copy bent along the whole line: its length to the line's, its height across it.
-                // Long straight stretches of the motif are cut into short ones first, so they bend
-                // with the line instead of cutting across its curves.
-                let step = mw0 / 320.0;
-                // Where along the line each place of the motif goes: all of it stretched, or only
-                // its middle (its ends keep their proportions, at the motif's height).
-                let k = h / mh0;
-                let along = |x: f64| -> f64 {
-                    match m.keep_ends {
-                        Some([g0, g1]) if g1 > g0 && (g0 + (mw0 - g1)) * k < l * 0.9 => {
-                            let (head, tail) = (g0 * k, (mw0 - g1) * k);
-                            if x <= g0 {
-                                x * k
-                            } else if x >= g1 {
-                                l - (mw0 - x) * k
-                            } else {
-                                head + (x - g0) / (g1 - g0) * (l - head - tail)
-                            }
-                        }
-                        _ => x / mw0 * l,
-                    }
-                };
-                bend_shapes(target, m, &t, &along, step, h, tint, a, clip);
-            }
-            MotifMode::Scatter => {
-                let step = (len_one * (1.0 + m.spacing)).max(len_one * 0.05).max(0.2);
-                let mut s = step / 2.0;
-                let mut guard = 0;
-                while s < l && guard < 50_000 {
-                    guard += 1;
-                    let (p, d) = t.point(s);
-                    let scale = (1.0 + (rand() - 0.5) * m.jitter.clamp(0.0, 1.0) * 1.2).max(0.1);
-                    let turn = (rand() - 0.5) * m.jitter.clamp(0.0, 1.0) * std::f64::consts::PI;
-                    let across = (rand() - 0.5) * 2.0 * m.scatter * h;
-                    draw_copy(target, place(p, d, scale, turn, across));
-                    s += step * (0.6 + rand() * 0.8);
-                }
-            }
-            _ => {
-                // Copies one after another, whole (never bent): the line is cut at its corners,
-                // each stretch filled with copies end to end (without spacing exactly, each copy's
-                // ends on the line), so they meet at the corners and follow curves chord by chord.
-                let corners: Vec<f64> = {
-                    let n = t.pts.len();
-                    let mut v = vec![];
-                    for i in 1..n.saturating_sub(1) {
-                        let (d0, d1) = (t.pts[i] - t.pts[i - 1], t.pts[i + 1] - t.pts[i]);
-                        if d0.hypot() > 1e-9 && d1.hypot() > 1e-9 && d0.normalize().dot(d1.normalize()) < 0.9 {
-                            v.push(t.at[i]);
-                        }
-                    }
-                    v
-                };
-                let mut bounds = vec![0.0];
-                bounds.extend(corners.iter().copied().filter(|c| *c > 1e-6 && *c < l - 1e-6));
-                bounds.push(l);
-                let seamless = m.spacing.abs() < 1e-6;
-                for piece in bounds.windows(2) {
-                    let (s0, s1) = (piece[0], piece[1]);
-                    let span = s1 - s0;
-                    if span < 1e-6 {
-                        continue;
-                    }
-                    // The arc each copy takes along this stretch.
-                    let arcs: Vec<(f64, f64)> = if seamless {
-                        let n = ((span / len_one).round() as usize).clamp(1, 50_000);
-                        (0..n).map(|i| (s0 + span * i as f64 / n as f64, s0 + span * (i + 1) as f64 / n as f64)).collect()
-                    } else {
-                        let step = (len_one * (1.0 + m.spacing)).max(len_one * 0.05).max(0.2);
-                        let n = ((((span - len_one) / step).floor() as i64 + 1).max(1) as usize).min(50_000);
-                        let fit = if n > 1 { (span - len_one) / (n - 1) as f64 } else { 0.0 };
-                        (0..n)
-                            .map(|i| {
-                                let c = if n > 1 { s0 + len_one / 2.0 + fit * i as f64 } else { s0 + span / 2.0 };
-                                ((c - len_one / 2.0).max(s0), (c + len_one / 2.0).min(s1))
-                            })
-                            .collect()
-                    };
-                    for (a0, a1) in arcs {
-                        let (pa, pb) = (t.point(a0).0, t.point(a1).0);
-                        let chord = pb - pa;
-                        let len = chord.hypot();
-                        if len < 1e-9 {
-                            continue;
-                        }
-                        // The copy whole, as long as its chord: its ends on the line.
-                        let k = len / len_one;
-                        draw_copy(target, place(pa.midpoint(pb), chord / len, k, 0.0, 0.0));
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// A vector motif's shapes bent along a stretch of a line: a place `x` of the motif goes to
-/// `along(x)` on the line, its height across it (long straight runs are cut into steps of `step`
-/// first, so they bend with the line).
-#[allow(clippy::too_many_arguments)]
-fn bend_shapes(target: &mut Pixmap, m: &Motif, t: &Track, along: &dyn Fn(f64) -> f64, step: f64, h: f64, tint: Option<&Paint>, a: Affine, clip: Option<&Mask>) {
-    let (mw0, mh0) = (m.w.max(1e-6), m.h.max(1e-6));
-    let step = step.max(1e-6);
-    // The way across the line turns smoothly round its corners (over about the motif's height),
-    // so a copy bending round a corner sweeps round it instead of folding over itself.
-    let l = t.len();
-    let closed = t.pts.len() > 2 && t.pts[0].distance(t.pts[t.pts.len() - 1]) < 1e-6;
-    let r = (h * 0.5).min(l * 0.25);
-    let dir_at = |s: f64| -> Vec2 {
-        let at = |x: f64| if closed { x.rem_euclid(l) } else { x.clamp(0.0, l) };
-        let sum = t.point(at(s - r)).1 + t.point(at(s)).1 * 2.0 + t.point(at(s + r)).1;
-        if sum.hypot() > 1e-9 {
-            sum.normalize()
-        } else {
-            t.point(at(s)).1
-        }
-    };
-    for s in &m.shapes {
-        let mut b = BezPath::new();
-        for tr in Track::of(&s.path.to_bez(), mw0 / 600.0) {
-            let mut started = false;
-            for (k, q1) in tr.pts.iter().enumerate() {
-                let n = if k == 0 { 1 } else { ((q1.x - tr.pts[k - 1].x).abs().max((q1.y - tr.pts[k - 1].y).abs() * 0.25) / step).ceil().clamp(1.0, 4000.0) as usize };
-                for j in 1..=n {
-                    let q = if k == 0 { *q1 } else { tr.pts[k - 1].lerp(*q1, j as f64 / n as f64) };
-                    let sa = along(q.x);
-                    let p = t.point(if closed { sa.rem_euclid(l) } else { sa }).0;
-                    let d = dir_at(sa);
-                    let nrm = Vec2::new(-d.y, d.x);
-                    let r = p + nrm * ((q.y - mh0 / 2.0) * h / mh0);
-                    if started {
-                        b.line_to(r);
-                    } else {
-                        b.move_to(r);
-                        started = true;
-                    }
-                }
-            }
-            b.close_path();
-        }
-        if let Some(sp) = to_skia_path(&b) {
-            let paint = tint.unwrap_or(&s.fill);
-            crate::paints::fill_path(target, &sp, &b, paint, b.bounding_box(), a, clip);
-        }
-    }
 }
 
 /// tiny-skia's path as curves.

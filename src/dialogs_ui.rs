@@ -275,21 +275,31 @@ impl App {
                     }
                 });
             }
-            Dialog::ImageSize { w, h, dpi, keep, resample, w0, h0 } => {
+            Dialog::ImageSize { pic, w, h, dpi, keep, resample, w0, h0 } => {
                 close = escape;
+                // The picture it acts on (the Lienzo stays as it is).
+                let name = self.tab().and_then(|t| t.doc.get(*pic)).map(|n| n.name.clone()).unwrap_or_default();
+                ui.label(RichText::new(format!("«{name}» · {} × {} px", *w0, *h0)).size(12.0).color(pal.muted));
+                ui.add_space(6.0);
+                // Without resampling its pixels stay: only its resolution (its size on the page)
+                // changes.
+                if !*resample {
+                    (*w, *h) = (*w0, *h0);
+                }
                 egui::Grid::new("imgsize").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                     ui.label("Ancho");
-                    if crate::theme::num_field!(ui, w, 1.0..=30000.0, ui.add(crate::units::Num::new(w).range(1.0..=30000.0).suffix(" px"))).changed() && *keep {
-                        *h = (*w * *h0 / *w0).round();
+                    if ui.add_enabled_ui(*resample, |ui| crate::theme::num_field!(ui, w, 1.0..=30000.0, ui.add(crate::units::Num::new(w).range(1.0..=30000.0).suffix(" px")))).inner.changed() && *keep {
+                        *h = (*w * *h0 / *w0).round().max(1.0);
                     }
                     ui.end_row();
                     ui.label("Alto");
-                    if crate::theme::num_field!(ui, h, 1.0..=30000.0, ui.add(crate::units::Num::new(h).range(1.0..=30000.0).suffix(" px"))).changed() && *keep {
-                        *w = (*h * *w0 / *h0).round();
+                    if ui.add_enabled_ui(*resample, |ui| crate::theme::num_field!(ui, h, 1.0..=30000.0, ui.add(crate::units::Num::new(h).range(1.0..=30000.0).suffix(" px")))).inner.changed() && *keep {
+                        *w = (*h * *w0 / *h0).round().max(1.0);
                     }
                     ui.end_row();
                     ui.label("Resolución");
-                    crate::theme::num_field!(ui, dpi, 36.0..=1200.0, ui.add(crate::units::Num::new(dpi).range(36.0..=1200.0).suffix(" ppp")));
+                    // (A picture enlarged on the page has few pixels per inch: its own isn't cut.)
+                    crate::theme::num_field!(ui, dpi, 1.0..=9600.0, ui.add(crate::units::Num::new(dpi).range(1.0..=9600.0).suffix(" ppp")));
                     ui.end_row();
                     ui.label("");
                     ui.vertical(|ui| {
@@ -304,21 +314,25 @@ impl App {
                         close = true;
                     }
                     if primary(ui, &pal, "Aplicar") {
-                        let (nw, nh, nd, rs, ow) = (*w, *h, *dpi, *resample, *w0);
-                        self.apply_image_size(nw, nh, nd, rs, ow);
+                        let (id, nw, nh, nd, rs) = (*pic, *w, *h, *dpi, *resample);
+                        self.picture_image_size(id, nw, nh, nd, rs);
                         close = true;
                     }
                 });
             }
-            Dialog::CanvasSize { w, h, anchor } => {
+            Dialog::CanvasSize { pic, w, h, anchor } => {
                 close = escape;
-                let (unit, rdpi) = self.tab().map(|t| (t.doc.unit, t.doc.dpi)).unwrap_or((Unit::Pt, 72.0));
+                // The picture whose canvas it is (the Lienzo stays as it is).
+                let size = self.tab().and_then(|t| t.doc.get(*pic)).and_then(|n| if let Kind::Pixel(p) = &n.kind { Some((n.name.clone(), p.raster.w(), p.raster.h())) } else { None });
+                let (name, w0, h0) = size.unwrap_or_default();
+                ui.label(RichText::new(format!("«{name}» · {w0} × {h0} px")).size(12.0).color(pal.muted));
+                ui.add_space(6.0);
                 egui::Grid::new("canvassize").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                     ui.label("Ancho");
-                    unit_field(ui, w, unit, rdpi);
+                    crate::theme::num_field!(ui, w, 1.0..=30000.0, ui.add(crate::units::Num::new(w).range(1.0..=30000.0).suffix(" px")));
                     ui.end_row();
                     ui.label("Alto");
-                    unit_field(ui, h, unit, rdpi);
+                    crate::theme::num_field!(ui, h, 1.0..=30000.0, ui.add(crate::units::Num::new(h).range(1.0..=30000.0).suffix(" px")));
                     ui.end_row();
                     ui.label("Ancla");
                     crate::theme::anchor_picker(ui, &pal, anchor);
@@ -330,21 +344,8 @@ impl App {
                         close = true;
                     }
                     if primary(ui, &pal, "Aplicar") {
-                        let (nw, nh, (ax, ay)) = (*w, *h, *anchor);
-                        self.edit("Tamaño del Lienzo", |t| {
-                            let i = t.page;
-                            if let Some(p) = t.pages_mut().get_mut(i) {
-                                let dx = (nw - p.w) * ax as f64 / 2.0;
-                                let dy = (nh - p.h) * ay as f64 / 2.0;
-                                p.w = nw;
-                                p.h = nh;
-                                p.keep_own_setup();
-                                for l in &mut p.layers {
-                                    l.transform_by(kurbo::Affine::translate((dx, dy)));
-                                }
-                            }
-                            t.need_fit = true;
-                        });
+                        let (id, nw, nh, an) = (*pic, *w, *h, *anchor);
+                        self.picture_canvas_size(id, nw, nh, an);
                         close = true;
                     }
                 });
@@ -452,35 +453,4 @@ impl App {
         close
     }
 
-    fn apply_image_size(&mut self, w: f64, h: f64, dpi: f64, resample: bool, w0: f64) {
-        let s = w / w0.max(1.0);
-        self.edit("Tamaño de imagen", |t| {
-            t.doc.dpi = dpi;
-            let k = 72.0 / dpi;
-            let i = t.page;
-            let Some(p) = t.pages().get(i).cloned() else { return };
-            let (nw, nh) = (w * k, h * k);
-            let m = kurbo::Affine::scale_non_uniform(nw / p.w, nh / p.h);
-            let pg = &mut t.pages_mut()[i];
-            pg.w = nw;
-            pg.h = nh;
-            pg.keep_own_setup();
-            for l in &mut pg.layers {
-                l.transform_by(m);
-                if resample {
-                    l.walk_mut(&mut |n| {
-                        if let Kind::Pixel(px) = &mut n.kind {
-                            let rw = ((px.raster.w() as f64) * s).round().max(1.0) as u32;
-                            let rh = ((px.raster.h() as f64) * s).round().max(1.0) as u32;
-                            let (sx, sy) = (rw as f64 / px.raster.w() as f64, rh as f64 / px.raster.h() as f64);
-                            let new = crate::raster::resample(&px.raster.0, rw, rh);
-                            px.raster = Raster(std::sync::Arc::new(new));
-                            px.xf.set(px.xf.a() * kurbo::Affine::scale_non_uniform(1.0 / sx, 1.0 / sy));
-                        }
-                    });
-                }
-            }
-            t.need_fit = true;
-        });
-    }
 }

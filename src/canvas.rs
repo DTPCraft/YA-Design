@@ -57,7 +57,7 @@ fn glyph_line(painter: &egui::Painter, pts: Vec<Pos2>, c: Color32) {
 
 /// The pointer for turning: an arc with an arrow at each end, round the corner it
 /// faces (`out`, away from the box).
-fn rotate_glyph(painter: &egui::Painter, c: Pos2, out: Vec2, col: Color32) {
+pub(crate) fn rotate_glyph(painter: &egui::Painter, c: Pos2, out: Vec2, col: Color32) {
     let a0 = out.y.atan2(out.x);
     let r = 8.5f32;
     let arc: Vec<Pos2> = (0..=12).map(|k| a0 - 0.95 + 1.9 * k as f32 / 12.0).map(|a| c + Vec2::new(a.cos(), a.sin()) * r).collect();
@@ -518,9 +518,11 @@ impl App {
             self.paint_chart(&painter);
             self.paint_knife(&painter);
             self.paint_cut_trails(&painter);
+            self.paint_shape_builder(&painter);
             self.paint_dim_draft(&painter);
             self.paint_measure(&painter);
             self.paint_blend_drag(&painter);
+            self.paint_onpath(&painter);
             self.paint_move_distances(&painter);
             // A gradient colour chosen on the Lienzo: its colour card beside it.
             self.grad_stop_popover(ui.ctx());
@@ -687,6 +689,8 @@ impl App {
 
     fn overlays(&mut self, ui: &egui::Ui, painter: &egui::Painter, view: Rect) {
         self.overlays_extra(painter, view);
+        // Pixel: the opened picture's canvas edge (src/picture.rs).
+        self.paint_open_picture(painter, view);
         // Revisión automática: the words not in the dictionary, underlined (only here).
         self.paint_spelling(painter, view);
         if self.settings.hidden_chars {
@@ -836,7 +840,8 @@ impl App {
                 // One object's own box (the limits it was made with) turns, slants and scales with
                 // it; several share the box round them all.
                 let corners = crate::tools::box_corners(xf_to_screen(tab, view, page) * frame, b);
-                if crate::tools::shows_handles(tool) {
+                // (Fórmula: none while a formula is typed; its own box shows.)
+                if crate::tools::shows_handles(tool) && !(tool == Tool::Formula && self.math_edit.is_some()) {
                     let mut edge = corners.to_vec();
                     edge.push(corners[0]);
                     painter.add(Shape::line(edge, Stroke::new(1.0, sel_c)));
@@ -894,7 +899,7 @@ impl App {
                     // scaling from the centre (⌥) go round. Drag it anywhere; a double click puts
                     // it back in the middle. The Cut group's tools leave it out (a drag from an
                     // object's middle is theirs).
-                    if let Some(c) = tab.pivot_point().filter(|_| !crate::tools::is_cut_tool(tool)) {
+                    if let Some(c) = tab.pivot_point().filter(|_| !crate::tools::box_without_centre(tool)) {
                         let c = page_to_screen(tab, view, page, c);
                         painter.circle_stroke(c, 5.0, Stroke::new(1.5, sel_c));
                         painter.circle_filled(c, 1.6, sel_c);
@@ -968,7 +973,7 @@ impl App {
         }
         // A live shape's own handles (the orange ones): a rectangle's corners (filled
         // when chosen with ⇧), a star's inner point, the rounding, the outer point.
-        if tool == Tool::Node || (crate::tools::shows_handles(tool) && tool != Tool::Move && !crate::tools::is_cut_tool(tool)) {
+        if tool == Tool::Node || (crate::tools::shows_handles(tool) && tool != Tool::Move && !crate::tools::box_without_centre(tool)) {
             for id in &tab.sel {
                 let Some(Node { kind: Kind::Shape(s), .. }) = tab.doc.get(*id) else { continue };
                 if !crate::tools::has_shape_handles(&s.geom) {
@@ -1095,6 +1100,8 @@ impl App {
                     }
                 }
             }
+            // The chosen nodes' box (⌥ double click on them, src/pennodes.rs).
+            self.paint_node_box(ui, painter, view);
         }
         // The pen's rubber band.
         if tool == Tool::Pen {

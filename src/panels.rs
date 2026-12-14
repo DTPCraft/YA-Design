@@ -207,7 +207,8 @@ impl App {
                         crate::theme::num_field!(ui, &mut self.sel_opts.tolerance, 0.0..=255.0, ui.add(crate::units::Num::new(&mut self.sel_opts.tolerance).range(0.0..=255.0)));
                         crate::theme::checkbox(ui, &mut self.sel_opts.contiguous, "Contiguo");
                     }
-                    if ui.button("Invertir").clicked() {
+                    // (Pixel's own: dimmed as in the menus with no picture chosen.)
+                    if ui.add_enabled(self.can_act(&Action::SelectInverse), egui::Button::new("Invertir")).clicked() {
                         act = Some(Action::SelectInverse);
                     }
                     if ui.button("Deseleccionar").clicked() {

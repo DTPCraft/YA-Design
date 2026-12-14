@@ -415,6 +415,126 @@ fn stroke_attrs(s: &StrokeStyle, bbox: kurbo::Rect, defs: &mut String, next: &mu
     a
 }
 
+/// A line's motifs (laid out as the Lienzo lays them, src/motifbend.rs: bent copies as paths,
+/// placed ones as their shapes), in the shape's own units.
+fn svg_motifs(s: &ShapeData, out: &mut String, defs: &mut String, next: &mut usize) {
+    let Some(m) = s.stroke.motif.as_ref().filter(|_| s.stroke.visible()) else { return };
+    let tint = if m.tint && !s.stroke.paint.is_none() { Some(&s.stroke.paint) } else { None };
+    let paints = crate::paints::shape_paints(&m.shapes, tint);
+    let tol = 0.01 / s.xf.a().determinant().abs().sqrt().max(1e-9);
+    out.push_str(&format!("<g transform=\"{}\">", affine_attr(s.xf.a())));
+    for piece in crate::motifbend::motif_pieces(&s.geom.to_bez(), &s.stroke, m, tol) {
+        match piece {
+            crate::motifbend::MotifPiece::Bent(b, si, outline) => {
+                let Some(p) = paints.get(si).and_then(|(fill, line)| if outline { line.clone() } else { Some(fill.clone()) }) else { continue };
+                let attr = paint_attr(&p, kurbo::Shape::bounding_box(&b), defs, next, "fill");
+                out.push_str(&format!("<path d=\"{}\" {attr} fill-rule=\"{}\"/>", bez_d(&b), if outline { "nonzero" } else { "evenodd" }));
+            }
+            crate::motifbend::MotifPiece::Copy(xf) => {
+                out.push_str(&format!("<g transform=\"{}\">", affine_attr(xf)));
+                for (sh, (fill, line)) in m.shapes.iter().zip(&paints) {
+                    let p = sh.path.to_bez();
+                    let bb = kurbo::Shape::bounding_box(&p);
+                    let f = paint_attr(fill, bb, defs, next, "fill");
+                    let st = match (&sh.stroke, line) {
+                        (Some((_, w)), Some(lp)) => format!("{} stroke-width=\"{w:.4}\"", paint_attr(lp, bb, defs, next, "stroke")),
+                        _ => "stroke=\"none\"".into(),
+                    };
+                    out.push_str(&format!("<path d=\"{}\" {f} {st} fill-rule=\"evenodd\"/>", bez_d(&p)));
+                }
+                out.push_str("</g>");
+            }
+        }
+    }
+    out.push_str("</g>");
+}
+
+/// A blend mode as CSS names it.
+fn css_blend(b: Blend) -> String {
+    match b {
+        Blend::ColorDodge => "color-dodge".to_string(),
+        Blend::ColorBurn => "color-burn".to_string(),
+        Blend::HardLight => "hard-light".to_string(),
+        Blend::SoftLight => "soft-light".to_string(),
+        Blend::Add => "plus-lighter".to_string(),
+        _ => format!("{b:?}").to_lowercase(),
+    }
+}
+
+/// The letters' own strokes (Trazado on text) as paths over them, in the text's units (`xf` places
+/// them): a plain line as an SVG stroke; one inside or outside the letters, of varying width,
+/// rough or drawn as a pattern, as the area it covers (cut to the letters' inside or outside); a
+/// stroke of several lines line by line; its opacity, blend mode and blur as SVG has them.
+fn svg_letter_strokes(fl: &crate::text::FrameLayout, xf: Affine, out: &mut String, defs: &mut String, next: &mut usize) {
+    for (ts, letters) in crate::textstroke::outlines(fl) {
+        let st = &ts.style;
+        let Some(bbox) = crate::textstroke::bounds(&letters) else { continue };
+        let mut attrs = String::new();
+        if ts.mix.opacity < 0.999 {
+            attrs.push_str(&format!(" opacity=\"{:.3}\"", ts.mix.opacity));
+        }
+        if ts.mix.blend != Blend::Normal {
+            attrs.push_str(&format!(" style=\"mix-blend-mode:{}\"", css_blend(ts.mix.blend)));
+        }
+        if ts.mix.blur > 0.0 {
+            *next += 1;
+            let id = format!("b{next}");
+            defs.push_str(&format!("<filter id=\"{id}\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feGaussianBlur stdDeviation=\"{:.3}\"/></filter>", ts.mix.blur / 2.0));
+            attrs.push_str(&format!(" filter=\"url(#{id})\""));
+        }
+        out.push_str(&format!("<g transform=\"{}\"{attrs}>", affine_attr(xf)));
+        // Each of its lines round all the letters, and the letters' outline.
+        let mut lines: Vec<(StrokeStyle, kurbo::BezPath)> = vec![];
+        let mut outline = kurbo::BezPath::new();
+        for l in &letters {
+            outline.extend(l.iter());
+            let parts = if !st.lines.is_empty() && st.motif.is_none() { crate::strokes::multi_lines(l, st, true) } else { vec![(l.clone(), st.clone())] };
+            for (k, (p, sub)) in parts.into_iter().enumerate() {
+                match lines.get_mut(k) {
+                    Some((_, all)) => all.extend(p.iter()),
+                    None => lines.push((sub, p)),
+                }
+            }
+        }
+        for (sub, path) in &lines {
+            let plain = sub.width_points().is_none() && sub.nib.is_none() && sub.rough <= 0.0 && sub.pattern == LinePattern::None;
+            let aligned = sub.align != StrokeAlign::Center;
+            if plain && !aligned && matches!(sub.paint, Paint::Solid(_) | Paint::Linear(_) | Paint::Radial(_)) {
+                let stroke = stroke_attrs(sub, bbox, defs, next);
+                out.push_str(&format!("<path d=\"{}\" fill=\"none\" {stroke}/>", bez_d(path)));
+                continue;
+            }
+            let Some(area) = crate::strokes::stroke_area(path, sub, 4.0, true) else { continue };
+            let paint_box = kurbo::Shape::bounding_box(&area).union(bbox);
+            let fill = paint_attr(&sub.paint, paint_box, defs, next, "fill");
+            let clip = if aligned {
+                *next += 1;
+                let cid = format!("c{next}");
+                let d = if sub.align == StrokeAlign::Outside {
+                    let mut b = kurbo::Shape::to_path(&paint_box.inflate(sub.width + 2.0, sub.width + 2.0), 0.1);
+                    b.extend(outline.iter());
+                    b
+                } else {
+                    outline.clone()
+                };
+                defs.push_str(&format!("<clipPath id=\"{cid}\"><path d=\"{}\" clip-rule=\"evenodd\"/></clipPath>", bez_d(&d)));
+                format!(" clip-path=\"url(#{cid})\"")
+            } else {
+                String::new()
+            };
+            out.push_str(&format!("<path d=\"{}\" {fill} stroke=\"none\" fill-rule=\"nonzero\"{clip}/>", bez_d(&area)));
+        }
+        // Its markers, when it has some, in its paint.
+        for l in &letters {
+            for (head, _) in crate::strokes::marker_shapes(l, st, true) {
+                let fill = paint_attr(&st.paint, kurbo::Shape::bounding_box(&head), defs, next, "fill");
+                out.push_str(&format!("<path d=\"{}\" {fill} stroke=\"none\"/>", bez_d(&head)));
+            }
+        }
+        out.push_str("</g>");
+    }
+}
+
 fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &mut usize) {
     if !n.visible {
         return;
@@ -424,15 +544,7 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
         style.push_str(&format!(" opacity=\"{:.3}\"", n.opacity));
     }
     if n.blend != Blend::Normal {
-        let css = format!("{:?}", n.blend).to_lowercase();
-        style.push_str(&format!(" style=\"mix-blend-mode:{}\"", match n.blend {
-            Blend::ColorDodge => "color-dodge".to_string(),
-            Blend::ColorBurn => "color-burn".to_string(),
-            Blend::HardLight => "hard-light".to_string(),
-            Blend::SoftLight => "soft-light".to_string(),
-            Blend::Add => "plus-lighter".to_string(),
-            _ => css,
-        }));
+        style.push_str(&format!(" style=\"mix-blend-mode:{}\"", css_blend(n.blend)));
     }
     match &n.kind {
         Kind::Group => {
@@ -468,7 +580,8 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
         Kind::Shape(s) => {
             let bbox = s.local_bounds();
             let fill = paint_attr(&s.fill, bbox, defs, next, "fill");
-            let stroke = stroke_attrs(&s.stroke, bbox, defs, next);
+            // A line drawn with motifs: the motifs instead of the line (or over it).
+            let stroke = if s.stroke.motif.as_ref().is_some_and(|m| !m.keep_line) { "stroke=\"none\"".to_string() } else { stroke_attrs(&s.stroke, bbox, defs, next) };
             let d = bez_d(&s.geom.to_bez());
             // A contour's steps (outside ones behind the object; inside ones are drawn after it).
             let contour = n.vfx.contour.as_ref().map(|c| (c.dir == 0, crate::contour::page_steps(&s.geom.to_bez(), s, c, s.xf.a())));
@@ -497,6 +610,7 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
             }
             if n.children.is_empty() {
                 out.push_str(&format!("<path transform=\"{}\" d=\"{d}\" {fill} {stroke} fill-rule=\"evenodd\"{style}/>", affine_attr(s.xf.a())));
+                svg_motifs(s, out, defs, next);
             } else {
                 *next += 1;
                 let cid = format!("c{next}");
@@ -546,6 +660,8 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
                 let (h, a) = svg_color(g.color);
                 out.push_str(&format!("<path transform=\"{}\" d=\"{}\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>", affine_attr(crate::text::glyph_affine(t.xf.a(), g)), bez_d(&b)));
             }
+            // The letters' own strokes, over them.
+            svg_letter_strokes(fl, t.xf.a(), out, defs, next);
             // Fills and strokes added over the letters.
             if !n.appearance.is_empty() {
                 let letters = crate::render::glyph_outline(fl);
@@ -559,8 +675,26 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
         }
         Kind::Pixel(p) => {
             use base64::Engine;
-            if let Ok(png) = p.raster.0.encode_png() {
-                out.push_str(&format!("<image transform=\"{}\" width=\"{}\" height=\"{}\" href=\"data:image/png;base64,{}\"{style}/>", affine_attr(p.xf.a()), p.raster.w(), p.raster.h(), base64::engine::general_purpose::STANDARD.encode(png)));
+            let image = |out: &mut String, style: &str| {
+                if let Ok(png) = p.raster.0.encode_png() {
+                    out.push_str(&format!("<image transform=\"{}\" width=\"{}\" height=\"{}\" href=\"data:image/png;base64,{}\"{style}/>", affine_attr(p.xf.a()), p.raster.w(), p.raster.h(), base64::engine::general_purpose::STANDARD.encode(png)));
+                }
+            };
+            if n.children.is_empty() {
+                image(out, &style);
+            } else {
+                // Its layers over its own pixels (unless hidden), cut to its canvas.
+                *next += 1;
+                let cid = format!("c{next}");
+                defs.push_str(&format!("<clipPath id=\"{cid}\"><rect transform=\"{}\" width=\"{}\" height=\"{}\"/></clipPath>", affine_attr(p.xf.a()), p.raster.w(), p.raster.h()));
+                out.push_str(&format!("<g id=\"{}\"{style} clip-path=\"url(#{cid})\">", xml(&n.name)));
+                if n.base_shown() {
+                    image(out, "");
+                }
+                for c in &n.children {
+                    svg_node(tab, c, out, defs, next);
+                }
+                out.push_str("</g>");
             }
         }
         Kind::Adjust(_) => {}

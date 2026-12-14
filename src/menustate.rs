@@ -56,6 +56,11 @@ impl App {
                 A::Close | A::CloseAll | A::Save | A::SaveAs | A::Revert | A::Place | A::Export | A::QuickExport(_) | A::Package | A::DocSetup | A::Print | A::Undo | A::Redo | A::Cut | A::Copy | A::Paste | A::PasteInPlace | A::Delete | A::Duplicate | A::SelectAll | A::Deselect
             );
         };
+        // Pixel's own commands only in Pixel with a picture chosen; an opened picture stays whole
+        // (src/picture.rs).
+        if !crate::picture::allows(self.persona, tab, a) {
+            return false;
+        }
         let s = match s {
             Some(s) => s,
             None => return true,
@@ -124,6 +129,12 @@ impl App {
             }
             _ => true,
         }
+    }
+
+    /// Whether a command can be used now (the palettes' buttons dim as the menus do).
+    pub(crate) fn can_act(&self, a: &Action) -> bool {
+        let info = self.sel_info();
+        self.action_enabled(a, info.as_ref())
     }
 
     /// Dims every command of a menu that can't be used now.

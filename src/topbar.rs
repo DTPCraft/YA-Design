@@ -218,7 +218,7 @@ fn insert_items() -> Vec<MItem> {
 fn image_items() -> Vec<MItem> {
     vec![
         a("Tamaño de imagen…", Action::ImageSize, Some("Alt+Cmd+I")),
-        a("Tamaño del Lienzo…", Action::CanvasSize, Some("Alt+Cmd+C")),
+        a("Tamaño del lienzo…", Action::CanvasSize, Some("Alt+Cmd+C")),
         a("Configuración del documento…", Action::DocSetup, Some("Alt+Cmd+P")),
         S(),
         sub("Rotar", vec![a("90° a la izquierda", Action::RotateCanvas(-90), None), a("90° a la derecha", Action::RotateCanvas(90), None), a("180°", Action::RotateCanvas(180), None)]),
@@ -419,8 +419,15 @@ impl App {
             }
             // The dialogs, for captures at small window sizes.
             (Some("docsetup"), 200) => act = Some(Action::DocSetup),
-            (Some("canvassize"), 200) => act = Some(Action::CanvasSize),
-            (Some("imagesize"), 200) => act = Some(Action::ImageSize),
+            // (For the Lienzo's first picture: they act on the chosen one.)
+            (Some("canvassize"), 200) => {
+                self.choose_first_picture();
+                act = Some(Action::CanvasSize);
+            }
+            (Some("imagesize"), 200) => {
+                self.choose_first_picture();
+                act = Some(Action::ImageSize);
+            }
             (Some("textframe"), 200) => act = Some(Action::TextFrameOptions),
             (Some("pages"), 150) => self.left_tab = 1,
             // Trace: the curves view, the trace alone, or «Vectorizar» (then Draw, to see it).
@@ -817,10 +824,18 @@ impl App {
                     egui::Popup::open_id(&ctx, egui::Popup::default_response_id(&insert));
                 }
             }
-            let items = insert_items();
+            // Their commands that can't act now are dimmed, as in the menu bar (Pixel's own need
+            // Pixel and a picture chosen).
+            let mut items = insert_items();
+            self.gate_items(&mut items);
             egui::Popup::menu(&insert).show(|ui| crate::menus::draw_menu_items(ui, &items, &mut act));
             let image = cap_button(ui, &pal, rm, "image", "image", "Imagen: tamaño, Lienzo, rotar y voltear", true);
-            let items = image_items();
+            // YADESIGN_TEST=picmenu / picmenupixel / picmenunone: this menu open (src/picture.rs).
+            if matches!(test.as_deref(), Some("picmenu" | "picmenupixel" | "picmenunone")) && self.frame_no == 215 {
+                egui::Popup::open_id(&ctx, egui::Popup::default_response_id(&image));
+            }
+            let mut items = image_items();
+            self.gate_items(&mut items);
             egui::Popup::menu(&image).show(|ui| crate::menus::draw_menu_items(ui, &items, &mut act));
             if cap_button(ui, &pal, rp, "print", "printer", &crate::keys::os("Imprimir (⌘P)"), false).clicked() {
                 act = Some(Action::Print);

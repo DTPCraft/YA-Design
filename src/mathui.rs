@@ -136,19 +136,37 @@ impl App {
         self.math_begin(made, None);
     }
 
-    /// A click with the Fórmula tool, or a double click on a formula: editing it (the caret where
-    /// it was clicked), or a new formula there. True when it was taken.
+    /// A click with the Fórmula tool: a formula clicked is edited (the caret where it was
+    /// clicked); a graph is chosen with its settings (the Gráfica tab); a picture is chosen (to
+    /// read it); elsewhere a new formula, or the one typed ends. True when it was taken.
     pub(crate) fn math_click(&mut self, page: usize, p: Point, tol: f64) -> bool {
-        let hit = self.object_at(page, p, tol).filter(|id| matches!(self.tab().and_then(|t| t.doc.get(*id)).map(|n| &n.kind), Some(Kind::Shape(s)) if matches!(s.geom, Geom::Math(_))));
+        let hit = self.object_at(page, p, tol);
+        let (formula, graph, picture) = match hit.and_then(|id| self.tab().and_then(|t| t.doc.get(id))) {
+            Some(n) => (matches!(&n.kind, Kind::Shape(s) if matches!(s.geom, Geom::Math(_))), n.plot.is_some(), matches!(n.kind, Kind::Pixel(_))),
+            None => (false, false, false),
+        };
         match hit {
-            Some(id) => {
+            Some(id) if formula => {
                 let local = self.tab().and_then(|t| t.doc.get(id)).and_then(|n| match &n.kind {
                     Kind::Shape(s) => Some(s.xf.a().inverse() * p),
                     _ => None,
                 });
+                // Its keys at hand.
+                if self.math_kb >= KEYBOARDS.len() {
+                    self.math_kb = 0;
+                }
                 self.math_begin(id, local);
             }
-            None => {
+            Some(id) if graph || picture => {
+                self.math_end();
+                if let Some(t) = self.tab_mut() {
+                    t.sel = vec![id];
+                }
+                if graph {
+                    self.math_kb = KEYBOARDS.len();
+                }
+            }
+            _ => {
                 if self.math_edit.is_some() {
                     self.math_end();
                     return true;
@@ -391,6 +409,7 @@ impl App {
         self.math_kb = tab;
         if tab == KEYBOARDS.len() {
             self.plot_options(ui);
+            self.math_read_section(ui);
             return;
         }
         section(ui, &pal, "Fórmula", None, |ui| {
@@ -461,19 +480,7 @@ impl App {
                 }
             }
         });
-        // A formula (or a graph) read from a picture on the Lienzo.
-        section(ui, &pal, "Leer una imagen", None, |ui| {
-            let picture = self.tab().and_then(|t| t.first_selected()).filter(|n| matches!(n.kind, Kind::Pixel(_))).map(|n| n.id);
-            crate::theme::note(ui, "Elige en el Lienzo una imagen con una fórmula o una gráfica: se lee en este ordenador y queda como fórmula o gráfica editable.");
-            if ui.add_enabled(picture.is_some() && self.math_read.is_none(), egui::Button::new("Leer la fórmula o la gráfica")).tip("Lee la imagen elegida sin conexión y pone a su lado la fórmula o la gráfica que encuentra").clicked() {
-                if let Some(id) = picture {
-                    self.math_read_picture(id);
-                }
-            }
-            if let Some(msg) = &self.math_read_note {
-                ui.add(egui::Label::new(RichText::new(msg).size(11.0).color(pal.muted)).wrap());
-            }
-        });
+        self.math_read_section(ui);
         // The look applies to the formula worked on, or to the next one.
         if (f.size, f.family.clone(), ink) != before {
             match target {
@@ -499,6 +506,23 @@ impl App {
             }
         }
         let _ = Color32::WHITE;
+    }
+
+    /// «Leer una imagen»: a formula (or a graph) read from the picture chosen on the Lienzo.
+    fn math_read_section(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal;
+        crate::theme::section(ui, &pal, "Leer una imagen", None, |ui| {
+            let picture = self.tab().and_then(|t| t.first_selected()).filter(|n| matches!(n.kind, Kind::Pixel(_))).map(|n| n.id);
+            crate::theme::note(ui, "Elige en el Lienzo una imagen con una fórmula o una gráfica: se lee en este ordenador y queda como fórmula o gráfica editable.");
+            if ui.add_enabled(picture.is_some() && self.math_read.is_none(), egui::Button::new("Leer la fórmula o la gráfica")).tip("Lee la imagen elegida sin conexión y pone a su lado la fórmula o la gráfica que encuentra").clicked() {
+                if let Some(id) = picture {
+                    self.math_read_picture(id);
+                }
+            }
+            if let Some(msg) = &self.math_read_note {
+                ui.add(egui::Label::new(RichText::new(msg).size(11.0).color(pal.muted)).wrap());
+            }
+        });
     }
 
     /// Chemistry's structures as shapes (a benzene ring, rings of six and five, a zigzag chain)
@@ -620,17 +644,23 @@ impl App {
                     t.insert(page, Node::new(id, "Fórmula", Kind::Shape(ShapeData { geom: Geom::Math(Box::new(f)), fill: Paint::Solid(ink), stroke: StrokeStyle::default(), xf: Xf::translate(at.x, at.y), frame: false })));
                     t.sel = vec![id];
                 });
+                // Its keys at hand (a click on it edits it).
+                if self.math_kb >= KEYBOARDS.len() {
+                    self.math_kb = 0;
+                }
                 self.math_read_note = Some(match unsure {
-                    0 => "Fórmula leída: edítala en el Lienzo con doble clic.".to_string(),
-                    1 => "Fórmula leída, con un signo dudoso: revísala en el Lienzo con doble clic.".to_string(),
-                    n => format!("Fórmula leída, con {n} signos dudosos: revísala en el Lienzo con doble clic."),
+                    0 => "Fórmula leída: está a la derecha de la imagen; haz clic en ella para editarla.".to_string(),
+                    1 => "Fórmula leída, con un signo dudoso: haz clic en ella para revisarla.".to_string(),
+                    n => format!("Fórmula leída, con {n} signos dudosos: haz clic en ella para revisarla."),
                 });
             }
             Reading::Graph { functions, x, y, grid, size, note } => {
                 let n = functions.len();
                 let list: Vec<String> = functions.iter().map(|f| format!("y = {}", f.0)).collect();
                 self.plot_from_reading(page, at, functions, x, y, grid, (size.0 * scale, size.1 * scale));
-                let mut msg = format!("Gráfica leída ({}): {}. Ajústala en la pestaña Gráfica.", if n == 1 { "1 función".to_string() } else { format!("{n} funciones") }, list.join("; "));
+                // Its settings at hand, to edit it.
+                self.math_kb = KEYBOARDS.len();
+                let mut msg = format!("Gráfica leída ({}): {}. Está a la derecha de la imagen; edítala aquí arriba.", if n == 1 { "1 función".to_string() } else { format!("{n} funciones") }, list.join("; "));
                 if let Some(note) = note {
                     msg.push(' ');
                     msg.push_str(&note);
@@ -638,6 +668,84 @@ impl App {
                 self.math_read_note = Some(msg);
             }
             Reading::Nothing(why) => self.math_read_note = Some(why),
+        }
+    }
+
+    /// YADESIGN_TEST=math…: the Math mode's screenshots. mathread / mathgraph: a picture of a
+    /// formula (of a graph) put on the Lienzo and read. mathpick: a picture chosen with the
+    /// Fórmula tool. mathmade: a formula typed with it and ended. mathclick / mathclickgraph: a
+    /// formula (a graph) clicked with it. mathreal: the picture YADESIGN_PICTURE chosen and read
+    /// as a person would («Leer la fórmula o la gráfica»).
+    pub(crate) fn math_test_step(&mut self, test: &str) {
+        let tol = 4.0 / self.tab().map(|t| t.zoom).unwrap_or(1.0);
+        let middle = |app: &Self| app.tab().map(|t| app.page_point(t, app.canvas_rect.center()));
+        let centre_of = |app: &Self, id: u64| app.tab().and_then(|t| Some((t.page_of(id)?, t.doc.get(id)?.page_bounds()?.center())));
+        match (test, self.frame_no) {
+            ("mathread" | "mathgraph", 20) => self.math_read_sample(test == "mathgraph"),
+            ("mathpick" | "mathreal", 20) => {
+                let pm = std::env::var("YADESIGN_PICTURE").ok().and_then(|p| crate::fileio::load_image(std::path::Path::new(&p)).ok());
+                let pm = pm.or_else(|| {
+                    let (_, db) = crate::mathocr::samples::system_fonts();
+                    crate::mathocr::samples::render_formula(&db, "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}", None, 3.0)
+                });
+                let (Some(pm), Some(page)) = (pm, self.tab().map(|t| t.page)) else { return };
+                // About 260 points wide, at the top left of the page.
+                let s = (260.0 / pm.width().max(1) as f64).min(1.0);
+                self.edit("Imagen", |t| {
+                    let id = t.doc.new_id();
+                    t.insert(page, Node::new(id, "Imagen", Kind::Pixel(PixelData { raster: Raster(std::sync::Arc::new(pm)), xf: Xf::from(kurbo::Affine::translate((40.0, 80.0)) * kurbo::Affine::scale(s)), source: None })));
+                    t.sel = vec![id];
+                });
+                self.set_tool(crate::tools::Tool::Formula);
+            }
+            ("mathreal", 30) => {
+                if let Some(id) = self.tab().and_then(|t| t.sel.first().copied()) {
+                    self.math_read_picture(id);
+                }
+            }
+            ("mathmade", 20) => {
+                let Some((page, p)) = middle(self) else { return };
+                self.set_tool(crate::tools::Tool::Formula);
+                self.code_tool_press(crate::tools::Tool::Formula, page, p, tol);
+                if let Some(ed) = self.math_edit.as_mut() {
+                    for c in "E=mc^2".chars() {
+                        ed.type_char(c);
+                    }
+                }
+                self.math_apply(true);
+            }
+            // Esc: the formula typed ends, chosen.
+            ("mathmade", 40) => self.math_end(),
+            ("mathclick", 20) => {
+                let Some((page, p)) = middle(self) else { return };
+                self.math_new_at(page, Point::new(p.x - 80.0, p.y));
+                if let Some(ed) = self.math_edit.as_mut() {
+                    ed.insert_latex("\\frac{a + b}{2} = \\sqrt{x}");
+                }
+                self.math_apply(true);
+                self.math_end();
+                if let Some(t) = self.tab_mut() {
+                    t.sel.clear();
+                }
+            }
+            ("mathclickgraph", 20) => {
+                let Some((page, p)) = middle(self) else { return };
+                let plot = crate::plot::Plot::default();
+                self.plot_insert(page, Point::new(p.x - plot.w / 2.0, p.y - plot.h / 2.0), plot);
+                self.math_kb = 0;
+                if let Some(t) = self.tab_mut() {
+                    t.sel.clear();
+                }
+            }
+            // A click with the Fórmula tool on the formula (the graph) made.
+            ("mathclick" | "mathclickgraph", 40) => {
+                self.set_tool(crate::tools::Tool::Formula);
+                let id = self.tab().and_then(|t| t.pages().get(t.page).and_then(|pg| pg.layers.iter().flat_map(|l| l.children.iter()).last().map(|n| n.id)));
+                if let Some((page, c)) = id.and_then(|id| centre_of(self, id)) {
+                    self.code_tool_press(crate::tools::Tool::Formula, page, c, tol);
+                }
+            }
+            _ => {}
         }
     }
 

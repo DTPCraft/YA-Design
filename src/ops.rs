@@ -201,10 +201,11 @@ pub(crate) fn text_outline(tab: &DocTab, n: &Node) -> Option<kurbo::BezPath> {
 impl App {
     pub fn delete_selection(&mut self) {
         let Some(tab) = self.tab() else { return };
-        if tab.sel.is_empty() {
+        // An opened picture stays (its layers go).
+        let ids: Vec<u64> = tab.sel.iter().copied().filter(|id| tab.open_pic != Some(*id)).collect();
+        if ids.is_empty() {
             return;
         }
-        let ids = tab.sel.clone();
         self.edit("Borrar", |t| {
             remove_nodes(&mut t.doc, &ids);
             tidy_stories(&mut t.doc);
@@ -217,6 +218,12 @@ impl App {
         let pixel = self.persona == Persona::Pixel && self.tab().map(|t| t.active_pixel().is_some() || t.psel.is_some()).unwrap_or(false);
         let Some(tab) = self.tab_mut() else { return };
         let page = tab.page;
+        // An opened picture: its layers.
+        let layers: Option<Vec<u64>> = tab.open_picture().and_then(|p| tab.doc.get(p)).map(|n| n.children.iter().filter(|c| c.visible && !c.locked).map(|c| c.id).collect());
+        if let Some(ids) = layers.filter(|_| !pixel) {
+            tab.sel = ids;
+            return;
+        }
         if pixel {
             if let Some(pg) = tab.pages().get(page).cloned() {
                 let scale = (tab.doc.dpi / 72.0).min(3000.0 / pg.w.max(pg.h).max(1.0));
@@ -278,6 +285,10 @@ impl App {
 
     pub fn copy(&mut self, cut: bool) {
         let Some(tab) = self.tab() else { return };
+        // An opened picture isn't cut away while its layers are edited.
+        if cut && tab.open_pic.is_some_and(|p| tab.sel.contains(&p)) {
+            return;
+        }
         let nodes: Vec<Node> = sel_in_order(tab).iter().filter_map(|(_, p)| tab.doc.node(p).cloned()).collect();
         if nodes.is_empty() {
             return;
@@ -446,10 +457,11 @@ impl App {
 
     pub fn nudge(&mut self, dx: f64, dy: f64) {
         let Some(tab) = self.tab() else { return };
-        if tab.sel.is_empty() {
+        // An opened picture stays where it is (its layers move).
+        let ids: Vec<u64> = tab.sel.iter().copied().filter(|id| tab.open_pic != Some(*id)).collect();
+        if ids.is_empty() {
             return;
         }
-        let ids = tab.sel.clone();
         self.edit("Mover", |t| {
             for id in ids {
                 if let Some(n) = t.doc.get_mut(id) {
@@ -461,6 +473,10 @@ impl App {
 
     pub fn transform_selection(&mut self, label: &str, m: &dyn Fn(Point) -> Affine) {
         let Some(tab) = self.tab() else { return };
+        // An opened picture isn't turned, flipped or scaled while its layers are edited.
+        if tab.open_pic.is_some_and(|p| tab.sel.contains(&p)) {
+            return;
+        }
         let Some(b) = tab.sel_bounds() else { return };
         // Each object round its own reference point (Transformar ▸ Cada objeto).
         if self.settings.xf_each && tab.sel.len() > 1 {
@@ -929,6 +945,15 @@ impl App {
                         }
                         if s.to == id {
                             s.to = m.id;
+                        }
+                    }
+                    // So does the path or an object of objects on a path.
+                    if let Some(Some(s)) = t.doc.node_mut(&parent).map(|g| g.on_path.as_deref_mut()) {
+                        if s.path == id {
+                            s.path = m.id;
+                        }
+                        for i in s.items.iter_mut().filter(|i| **i == id) {
+                            *i = m.id;
                         }
                     }
                 }

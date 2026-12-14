@@ -57,6 +57,8 @@ impl OverflowTest {
         steps.push((Persona::Layout, Step::TableSection(1)));
         steps.push((Persona::Layout, Step::TableSection(2)));
         steps.push((Persona::Pixel, Step::Open));
+        // Their windows act on the chosen picture.
+        steps.push((Persona::Pixel, Step::Select(0)));
         for a in [A::ImageSize, A::CanvasSize] {
             steps.push((Persona::Pixel, Step::Window(a)));
         }

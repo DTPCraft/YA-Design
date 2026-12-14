@@ -101,9 +101,13 @@ block2 = "0.6"
 
 [profile.dev]
 opt-level = 2
+# Only file and line numbers for errors: full debugging data made the build folder several times
+# bigger, and nothing reads it.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 [profile.release]
 opt-level = 3
@@ -115,3 +119,8 @@ strip = true
 # instead of tapping); everything else is winit 0.30.13 as published (vendor/winit).
 [patch.crates-io]
 winit = { path = "vendor/winit" }
+# egui's text painting (epaint 0.37.0 as published), keeping its glyph hinting set up for each
+# size, and finding it again for a variable font in its default place, instead of setting it up
+# again whenever the size changes or for every glyph: the first frame drew its text several times
+# slower (only src/text/font_face.rs differs).
+epaint = { path = "vendor/epaint" }

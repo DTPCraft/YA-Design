@@ -76,8 +76,10 @@ pub enum Dialog {
     Export(ExportState),
     /// `scale`: the content scales with the page; otherwise it stays at `anchor` (column, row).
     DocSetup { unit: Unit, units: crate::model::DocUnits, dpi: f64, w: f64, h: f64, facing: bool, bleed: f64, color: ColorMode, profile: Option<String>, scale: bool, anchor: (u8, u8), mgmt: ColorSettings },
-    ImageSize { w: f64, h: f64, dpi: f64, keep: bool, resample: bool, w0: f64, h0: f64 },
-    CanvasSize { w: f64, h: f64, anchor: (u8, u8) },
+    /// The chosen picture's (`pic`) pixels and resolution (src/picture.rs).
+    ImageSize { pic: u64, w: f64, h: f64, dpi: f64, keep: bool, resample: bool, w0: f64, h0: f64 },
+    /// The chosen picture's canvas, in pixels, from `anchor` (column, row).
+    CanvasSize { pic: u64, w: f64, h: f64, anchor: (u8, u8) },
     StepRepeat { count: u32, dx: f64, dy: f64 },
     /// `grep`: the text to find is a pattern (GREP; $1… in the change).
     FindReplace { find: String, replace: String, case: bool, grep: bool, found: Option<(u64, usize, usize)> },
@@ -167,14 +169,16 @@ impl Dialog {
             },
         }
     }
-    pub fn image_size(t: &DocTab) -> Dialog {
-        let p = t.pages().get(t.page);
-        let (w, h) = p.map(|p| (p.w * t.doc.dpi / 72.0, p.h * t.doc.dpi / 72.0)).unwrap_or((1000.0, 1000.0));
-        Dialog::ImageSize { w: w.round(), h: h.round(), dpi: t.doc.dpi, keep: true, resample: true, w0: w.round(), h0: h.round() }
+    /// «Tamaño de imagen» of picture `pic`: its pixels and resolution.
+    pub fn image_size(t: &DocTab, pic: u64) -> Option<Dialog> {
+        let Kind::Pixel(p) = &t.doc.get(pic)?.kind else { return None };
+        let (w, h) = (p.raster.w() as f64, p.raster.h() as f64);
+        Some(Dialog::ImageSize { pic, w, h, dpi: crate::picture::shown_ppi(p), keep: true, resample: true, w0: w, h0: h })
     }
-    pub fn canvas_size(t: &DocTab) -> Dialog {
-        let p = t.pages().get(t.page);
-        Dialog::CanvasSize { w: p.map(|p| p.w).unwrap_or(595.0), h: p.map(|p| p.h).unwrap_or(842.0), anchor: (1, 1) }
+    /// «Tamaño del lienzo» of picture `pic`: its canvas in pixels.
+    pub fn canvas_size(t: &DocTab, pic: u64) -> Option<Dialog> {
+        let Kind::Pixel(p) = &t.doc.get(pic)?.kind else { return None };
+        Some(Dialog::CanvasSize { pic, w: p.raster.w() as f64, h: p.raster.h() as f64, anchor: (1, 1) })
     }
     pub fn title(&self) -> String {
         match self {
@@ -185,7 +189,7 @@ impl Dialog {
             Dialog::Export(_) => "Exportar".into(),
             Dialog::DocSetup { .. } => "Configuración del documento".into(),
             Dialog::ImageSize { .. } => "Tamaño de imagen".into(),
-            Dialog::CanvasSize { .. } => "Tamaño del Lienzo".into(),
+            Dialog::CanvasSize { .. } => "Tamaño del lienzo".into(),
             Dialog::StepRepeat { .. } => "Duplicar con parámetros".into(),
             Dialog::FindReplace { .. } => "Buscar y reemplazar".into(),
             Dialog::InsertPages { .. } => "Insertar Lienzos".into(),

@@ -537,6 +537,8 @@ pub fn draw_warped_glyphs(target: &mut Pixmap, fl: &crate::text::FrameLayout, vf
             target.fill_path(&sp, &paint, FillRule::Winding, skia_xf(fx), clip);
         }
     }
+    // The letters' own strokes, bent with them.
+    crate::render::draw_letter_strokes(target, fl, fx, clip, Some(&|l: &BezPath| vfx.warp_path(l, bx)));
     for d in &fl.decos {
         let r = Rect::new(d.x0, d.y - d.thick / 2.0, d.x1, d.y + d.thick / 2.0);
         let warped = vfx.warp_path(&kurbo::Shape::to_path(&r, 0.1), bx);

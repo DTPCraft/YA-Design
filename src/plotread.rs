@@ -5,8 +5,18 @@
 //! exponentials, logarithms, roots, 1/x): the simplest that fits, its numbers rounded where that
 //! changes nothing that shows.
 
-use crate::mathocr::{classes, colours, components, cut_out, features, ink_of, is_bar, Bx, Comp, Gray, Reading, Templates, K};
+use crate::mathocr::{classes, colours, components, cut_out, features, ink_of, is_bar, knob, Bx, Comp, Gray, Reading, Templates, K};
 use std::f64::consts::PI;
+
+/// (Tests: with MATHOCR_DEBUG set, why a picture is not read as a graph.)
+macro_rules! why {
+    ($($t:tt)*) => {
+        #[cfg(test)]
+        if std::env::var("MATHOCR_DEBUG").is_ok() {
+            println!($($t)*);
+        }
+    };
+}
 
 /// A long straight line of the picture: an axis, a grid line or the frame.
 #[derive(Clone, Debug)]
@@ -301,8 +311,99 @@ fn scale_of(nums: &[(f64, Bx)], across: bool) -> Option<Scale> {
 }
 
 /// Reads a picture as a graph; None when it has no axes (or nothing drawn along them).
-/// A graph read in a picture, and whether its scale came from numbers read by its axes.
-pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Reading, bool)> {
+/// A graph read in a picture, and whether its scale came from numbers read by its axes; when
+/// none is read, whether the picture has a graph's axes and scale all the same.
+pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Result<(Reading, bool), bool> {
+    // As it is; a photo of a page a little askew (its lines not found level): straightened by
+    // its long lines.
+    let mut sure = false;
+    if let Some(r) = straightened(pm).and_then(|level| read_level_graph(&level, tm, &mut sure)) {
+        return Ok(r);
+    }
+    read_level_graph(pm, tm, &mut sure).ok_or(sure)
+}
+
+/// The tilt (degrees) of a picture's long lines (axes, grid, frame): the angle at which one row
+/// and one column of ink are longest; and how many times longer than level they are (curves and
+/// type make no long rows and columns at once, whatever their slant).
+fn line_tilt(mask: &[bool], w: usize, h: usize) -> (f32, f64) {
+    let pts: Vec<(f32, f32)> = (0..w * h).filter(|&i| mask[i]).map(|i| ((i % w) as f32, (i / w) as f32)).collect();
+    if pts.len() < 50 {
+        return (0.0, 1.0);
+    }
+    let n = (w + h) * 2 + 4;
+    let longest = |deg: f32| -> u32 {
+        let (s, c) = deg.to_radians().sin_cos();
+        let (mut rows, mut cols) = (vec![0u32; n], vec![0u32; n]);
+        for &(x, y) in &pts {
+            let r = (y * c - x * s + w as f32 + 1.0).round();
+            if r >= 0.0 && (r as usize) < n {
+                rows[r as usize] += 1;
+            }
+            let k = (x * c + y * s + h as f32 + 1.0).round();
+            if k >= 0.0 && (k as usize) < n {
+                cols[k as usize] += 1;
+            }
+        }
+        rows.into_iter().max().unwrap_or(0) + cols.into_iter().max().unwrap_or(0)
+    };
+    let level = longest(0.0);
+    let mut best = (0.0f32, level);
+    for k in -60..=60 {
+        let a = k as f32 * 0.1;
+        let v = longest(a);
+        if v > best.1 {
+            best = (a, v);
+        }
+    }
+    let around = best.0;
+    for k in -5..=5 {
+        let a = around + k as f32 * 0.02;
+        let v = longest(a);
+        if v > best.1 {
+            best = (a, v);
+        }
+    }
+    (best.0, best.1 as f64 / level.max(1) as f64)
+}
+
+/// A picture whose long lines are a little askew, turned straight (on its paper's colour); None
+/// when they are straight already.
+fn straightened(pm: &tiny_skia::Pixmap) -> Option<tiny_skia::Pixmap> {
+    let (rgb, lum) = colours(pm);
+    let ink = ink_of(&lum);
+    let mask: Vec<bool> = ink.v.iter().map(|v| *v >= 0.3).collect();
+    let (deg, gain) = line_tilt(&mask, ink.w, ink.h);
+    why!("inclinación {deg:.2}°, ganancia {gain:.3}");
+    // (A photo is seldom more than a few degrees askew: a larger turn must line up far better.)
+    let need = if deg.abs() <= 2.5 { knob("GRAPHSKEW", 1.4) } else { 2.5 };
+    if deg.abs() < 0.3 || gain < need as f64 || knob("STRAIGHTEN", 1.0) < 0.5 {
+        return None;
+    }
+    let paper = {
+        let step = (rgb.len() / 4000).max(1);
+        let mut s: Vec<[f32; 3]> = rgb.iter().step_by(step).copied().collect();
+        let mut m = [0.0f32; 3];
+        for c in 0..3 {
+            s.sort_by(|a, b| a[c].total_cmp(&b[c]));
+            m[c] = s[s.len() / 2][c];
+        }
+        m
+    };
+    let (w, h) = (pm.width() as f32, pm.height() as f32);
+    let (s, c) = deg.to_radians().sin_cos();
+    let (nw, nh) = ((w * c.abs() + h * s.abs()).ceil(), (w * s.abs() + h * c.abs()).ceil());
+    let mut out = tiny_skia::Pixmap::new(nw as u32, nh as u32)?;
+    let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    out.fill(tiny_skia::Color::from_rgba8(byte(paper[0]), byte(paper[1]), byte(paper[2]), 255));
+    let tr = tiny_skia::Transform::from_translate(-w / 2.0, -h / 2.0).post_rotate(-deg).post_translate(nw / 2.0, nh / 2.0);
+    out.draw_pixmap(0, 0, pm.as_ref(), &tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() }, tr, None);
+    Some(out)
+}
+
+/// Reads a level picture as a graph (see `read_graph`).
+/// (`sure`: set when the picture has axes and a scale, a graph's for certain.)
+fn read_level_graph(pm: &tiny_skia::Pixmap, tm: &Templates, sure: &mut bool) -> Option<(Reading, bool)> {
     let (rgb, lum) = colours(pm);
     let ink = ink_of(&lum);
     let (w, h) = (ink.w, ink.h);
@@ -321,7 +422,13 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
         m
     };
     let chroma: Vec<f32> = rgb.iter().map(|c| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])).collect();
-    let coloured = |i: usize, c: f32, d: f32| chroma[i] >= c && dist3(rgb[i], paper) >= d;
+    // (Of another hue than the paper: a tinted paper in a shadow is only darker.)
+    let hue = |c: [f32; 3]| {
+        let m = c[0].max(c[1]).max(c[2]).max(0.02);
+        [c[0] / m, c[1] / m, c[2] / m]
+    };
+    let paper_hue = hue(paper);
+    let coloured = |i: usize, c: f32, d: f32| chroma[i] >= c && dist3(rgb[i], paper) >= d && (knob("HUE", 1.0) < 0.5 || dist3(hue(rgb[i]), paper_hue) >= d);
     // What is drawn along each way: the ink over a few pixels that way, above what the paper
     // itself shows (the grain of a photo or a JPEG evens out, a faint grid line does not).
     let along = |horizontal: bool| -> Vec<bool> {
@@ -347,6 +454,19 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
     };
     let hl: Vec<Line> = find_lines(&along(true), &ink, &rgb, true).into_iter().filter(|l| l.solid >= 0.4).collect();
     let vl: Vec<Line> = find_lines(&along(false), &ink, &rgb, false).into_iter().filter(|l| l.solid >= 0.4).collect();
+    // The picture's own border (a chart's frame round its title and legend, no darker than its
+    // grid lines): no line of the graph.
+    let inside = |ls: Vec<Line>, dim: usize| -> Vec<Line> {
+        let within = |l: &Line| l.at >= 3.0 && l.at <= dim as f32 - 4.0;
+        let mut inks: Vec<f32> = ls.iter().filter(|l| within(l)).map(|l| l.ink).collect();
+        if inks.len() < 2 || knob("BORDER", 1.0) < 0.5 {
+            return ls;
+        }
+        inks.sort_by(f32::total_cmp);
+        let usual = inks[inks.len() / 2];
+        ls.into_iter().filter(|l| within(l) || l.ink > 1.2 * usual).collect()
+    };
+    let (hl, vl) = (inside(hl, h), inside(vl, w));
     // The axes: the darkest long lines one each way that meet.
     let mut axes: Option<(usize, usize, f32)> = None;
     for (i, a) in hl.iter().enumerate() {
@@ -365,7 +485,11 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
             }
         }
     }
-    let (ah, av, _) = axes?;
+    why!("líneas: {:?}", hl.iter().chain(vl.iter()).map(|l| (l.at as i32, l.from, l.to, (l.ink * 100.0) as i32, (l.solid * 100.0) as i32, l.core as i32)).collect::<Vec<_>>());
+    let Some((ah, av, _)) = axes else {
+        why!("gráfica: sin ejes ({} líneas horizontales, {} verticales)", hl.len(), vl.len());
+        return None;
+    };
     let (xa, ya) = (hl[ah].clone(), vl[av].clone());
     let dark = xa.ink.max(ya.ink);
     // The other lines: the frame (as dark as the axes) or the grid (lighter, or many).
@@ -380,6 +504,7 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
     let top = long_v.iter().map(|l| l.from).min().unwrap_or(ya.from).min(long_h.iter().map(|l| l.lo).min().unwrap_or(h));
     let bottom = long_v.iter().map(|l| l.to).max().unwrap_or(ya.to).max(long_h.iter().map(|l| l.hi).max().unwrap_or(0));
     if right <= left + 20 || bottom <= top + 20 {
+        why!("gráfica: caja pequeña");
         return None;
     }
     // What is drawn firmly: the curves, the type and the axes; the lines are taken out (where
@@ -430,10 +555,85 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
             let n = c.px.len().min(400);
             c.px.iter().take(n).filter(|&&p| chroma[p as usize] >= 0.25).count() * 3 > n
         };
-        if compact && !colourful {
+        // A letter of a label in a curve's colour («y = x²», «f») is type too: small, and
+        // much of its box inked (a curve's piece that small is a thin stroke across its box).
+        let letter = colourful && ch <= (0.05 * h.max(w) as f32).max(9.0) && cw <= 1.6 * ch + 2.0 && c.px.len() as f32 >= 0.22 * cw * ch && knob("LETTER", 1.0) > 0.5;
+        if compact && (!colourful || letter) {
             text.push(i);
         } else if cw.max(ch) >= 4.0 {
             curve.push(i);
+        }
+    }
+    // A dashed curve: thin dashes one after another (a gap about a dash long at most), many of
+    // them across the graph, are a curve's pieces, not type.
+    {
+        let thin = |c: &Comp| {
+            let len = c.bx.w().hypot(c.bx.h());
+            len >= 5.0 && (c.px.len() as f32) / len <= (0.28 * len).max(1.6)
+        };
+        // A piece's centre, the spread of its pixels along and across its main direction, and
+        // that direction.
+        let shape = |c: &Comp| -> (f32, f32, f32, f32, f32) {
+            let n = c.px.len().max(1) as f32;
+            let at = |p: u32| ((p as usize % w) as f32, (p as usize / w) as f32);
+            let (mx, my) = c.px.iter().fold((0.0, 0.0), |s, &p| (s.0 + at(p).0 / n, s.1 + at(p).1 / n));
+            let (mut xx, mut yy, mut xy) = (0.0f32, 0.0f32, 0.0f32);
+            for &p in &c.px {
+                let (dx, dy) = (at(p).0 - mx, at(p).1 - my);
+                xx += dx * dx / n;
+                yy += dy * dy / n;
+                xy += dx * dy / n;
+            }
+            let half = (xx + yy) / 2.0;
+            let disc = (half * half - (xx * yy - xy * xy)).max(0.0).sqrt();
+            (mx, my, (half + disc).sqrt(), (half - disc).max(0.0).sqrt(), 0.5 * (2.0 * xy).atan2(xx - yy))
+        };
+        // A dash: thin and straight (much longer than thick).
+        let dashes: Vec<usize> = text.iter().copied().filter(|&i| thin(&comps[i]) && knob("DASHES", 1.0) > 0.5).filter(|&i| {
+            let (_, _, along, across, _) = shape(&comps[i]);
+            along >= 3.0 * across.max(0.5)
+        }).collect();
+        let shapes: Vec<(f32, f32, f32, f32, f32)> = dashes.iter().map(|&i| shape(&comps[i])).collect();
+        // Two directions alike (either way round).
+        let alike = |a: f32, b: f32| {
+            let d = (a - b).rem_euclid(PI as f32);
+            d.min(PI as f32 - d) <= 0.6
+        };
+        let mut parent: Vec<usize> = (0..dashes.len()).collect();
+        fn root(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                p[i] = p[p[i]];
+                i = p[i];
+            }
+            i
+        }
+        for a in 0..dashes.len() {
+            for b in a + 1..dashes.len() {
+                let (ba, bb) = (comps[dashes[a]].bx, comps[dashes[b]].bx);
+                let reach = ba.w().hypot(ba.h()).max(bb.w().hypot(bb.h())) * 1.3 + 2.0;
+                let gap = (-ba.x_overlap(&bb)).max(0.0).hypot((-ba.y_overlap(&bb)).max(0.0));
+                // Alike in length, and one after the other along their direction (the two bars
+                // of «=», or letters side by side, are not).
+                let (sa, sb) = (shapes[a], shapes[b]);
+                let link = (sb.1 - sa.1).atan2(sb.0 - sa.0);
+                let lined = sa.2.max(sb.2) <= 2.5 * sa.2.min(sb.2) && alike(sa.4, sb.4) && alike(link, sa.4) && alike(link, sb.4);
+                if gap <= reach && lined {
+                    let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                    parent[ra] = rb;
+                }
+            }
+        }
+        let mut chains: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+        for k in 0..dashes.len() {
+            let r = root(&mut parent, k);
+            chains.entry(r).or_default().push(dashes[k]);
+        }
+        for chain in chains.into_values() {
+            let span = chain.iter().map(|&i| comps[i].bx).reduce(|a, b| a.union(&b)).map(|b| b.w().max(b.h())).unwrap_or(0.0);
+            if chain.len() >= 4 && span >= 0.12 * w.min(h) as f32 {
+                text.retain(|t| !chain.contains(t));
+                curve.extend(chain);
+            }
         }
     }
     // Axes are long beside the type (a tall stroke of a formula is not).
@@ -441,6 +641,7 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
     heights.sort_by(f32::total_cmp);
     if let Some(&th) = heights.get(heights.len() / 2) {
         if xa.core < 3.5 * th || ya.core < 3.5 * th {
+            why!("gráfica: ejes cortos junto al texto");
             return None;
         }
     }
@@ -483,8 +684,10 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
     // bar and a stroke that meet it are no axes).
     let light_ways = [&hl, &vl].map(|l| l.iter().filter(|l| l.ink < 0.6 * dark).count());
     if sx.is_none() && sy.is_none() && tick_step(true).is_none() && tick_step(false).is_none() && light_ways.iter().any(|n| *n < 2) {
+        why!("gráfica: sin escala");
         return None;
     }
+    *sure = true;
     let (ox, oy) = (ya.at as f64, xa.at as f64);
     let guess = |step: Option<f64>, other: Option<f64>, span: f64| step.or(other).unwrap_or(span / 12.0);
     let (sx, sy) = match (sx, sy) {
@@ -534,6 +737,7 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
     let view_x = [to_x(left as f64), to_x(right as f64 + 1.0)];
     let view_y = [to_y(bottom as f64 + 1.0), to_y(top as f64)];
     if !(view_x[1] > view_x[0] && view_y[1] > view_y[0]) || !view_x.iter().chain(view_y.iter()).all(|v| v.is_finite()) {
+        why!("gráfica: vista {view_x:?} {view_y:?}");
         return None;
     }
     // The curves: their pieces by colour, followed column by column.
@@ -614,6 +818,9 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
     }
     // Long ones first; the same function twice once.
     fits.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    // Labels that write a curve's function («y = x² − 2»): read like a formula.
+    let written = if knob("LABELS", 1.0) > 0.5 { written_functions(&ink, &label, &comps, &text, tm) } else { vec![] };
+    let mut used = vec![false; written.len()];
     let mut functions: Vec<(String, [u8; 4])> = vec![];
     let mut loose = false;
     for (f, pts, col) in &fits {
@@ -621,11 +828,30 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
         if pts.len() < 8 || span < 0.06 * (view_x[1] - view_x[0]) {
             continue;
         }
-        let expr = f.model.expr();
+        let mut expr = f.model.expr();
+        // A short level stroke (a legend's frame or its sample line) is no function: a constant
+        // one crosses the whole graph.
+        if expr.replace(',', ".").replace('−', "-").replace(' ', "").parse::<f64>().is_ok() && span < 0.4 * (view_x[1] - view_x[0]) && knob("SHORTLEVEL", 1.0) > 0.5 {
+            continue;
+        }
+        let mut rms = f.rms_px;
+        // The function as its label writes it, when it follows the curve as well as the one fitted.
+        let near = written
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| !used[*k])
+            .map(|(k, (_, e))| (k, (pts.iter().map(|p| (p.1 - crate::plot::eval(e, p.0, 0.0, p.0)).powi(2)).sum::<f64>() / pts.len() as f64).sqrt() * px_y))
+            .filter(|(_, r)| r.is_finite())
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((k, r)) = near.filter(|(_, r)| *r <= (1.25 * f.rms_px + 0.6).max(1.5)) {
+            used[k] = true;
+            expr = written[k].0.clone();
+            rms = r;
+        }
         if functions.iter().any(|(e, _)| *e == expr) {
             continue;
         }
-        if f.rms_px > 2.5 {
+        if rms > 2.5 {
             loose = true;
         }
         let c = if chroma_of(*col) < 0.15 && lum_of(*col) < 0.45 { [0x1D, 0x1D, 0x1F, 255] } else { [(col[0] * 255.0).round() as u8, (col[1] * 255.0).round() as u8, (col[2] * 255.0).round() as u8, 255] };
@@ -635,12 +861,144 @@ pub(crate) fn read_graph(pm: &tiny_skia::Pixmap, tm: &Templates) -> Option<(Read
         }
     }
     if functions.is_empty() {
+        why!("gráfica: sin curvas");
         return None;
     }
     if loose {
         note.push("Alguna curva no se ajusta bien a ninguna función conocida: se puso la más parecida.".into());
     }
     Some((Reading::Graph { functions, x: view_x, y: view_y, grid, size: ((right + 1 - left) as f64, (bottom + 1 - top) as f64), note: (!note.is_empty()).then(|| note.join(" ")) }, scaled))
+}
+
+/// Labels by the curves or in a legend that write a function («y = x² − 2», «f(x) = sin x»),
+/// read like a formula: each one's function as the Gráfica tab writes it, and its expression.
+fn written_functions(ink: &Gray, label: &[u32], comps: &[Comp], text: &[usize], tm: &Templates) -> Vec<(String, crate::plot::Expr)> {
+    // Lines of type: pieces side by side, the small ones (scripts, the bars of =) by them.
+    let mut order: Vec<usize> = text.to_vec();
+    order.sort_by(|a, b| comps[*a].bx.x0.total_cmp(&comps[*b].bx.x0));
+    let mut lines: Vec<(Bx, f32, Vec<usize>)> = vec![];
+    for &c in &order {
+        let b = comps[c].bx;
+        let joined = lines.iter_mut().rev().take(8).find(|(lb, lh, _)| {
+            let along = b.x0 - lb.x1 <= 0.9 * lh.max(b.h()) + 1.0 && b.x0 >= lb.x0 - 1.0;
+            let across = if b.h() <= 0.7 * *lh { b.cy() >= lb.y0 - 0.6 * *lh && b.cy() <= lb.y1 + 0.3 * *lh } else { b.y_overlap(lb) >= 0.35 * b.h().min(lb.h()) };
+            along && across
+        });
+        match joined {
+            Some((lb, lh, m)) => {
+                *lb = lb.union(&b);
+                *lh = lh.max(b.h());
+                m.push(c);
+            }
+            None => lines.push((b, b.h(), vec![c])),
+        }
+    }
+    let mut out = vec![];
+    for (lb, lh, m) in lines {
+        if m.len() < 3 || lb.w() < 2.0 * lh || lh < 5.0 || out.len() >= 8 {
+            continue;
+        }
+        // Only the line's own ink (no grid line or curve crossing it), with a margin.
+        let (g, _) = cut_out(ink, label, comps, &m);
+        let pad = (0.4 * lh).ceil() as usize + 2;
+        let mut big = Gray::new(g.w + 2 * pad, g.h + 2 * pad);
+        for y in 0..g.h {
+            for x in 0..g.w {
+                big.v[(y + pad) * big.w + x + pad] = g.v[y * g.w + x];
+            }
+        }
+        let Some(latex) = crate::mathocr::read_ink(&big, tm) else { continue };
+        let Some((_, rhs)) = latex.split_once('=') else { continue };
+        let rhs = rhs.trim();
+        if rhs.is_empty() || rhs.contains('=') || rhs.contains('_') {
+            continue;
+        }
+        let plain = plain_function(rhs);
+        let Ok(e) = crate::plot::parse(rhs) else { continue };
+        // Written plainly only when it means the same.
+        let same = crate::plot::parse(&plain).is_ok_and(|p| [-2.3f64, -0.7, 0.4, 1.3, 2.9].iter().all(|&x| {
+            let (a, b) = (crate::plot::eval(&e, x, 0.0, x), crate::plot::eval(&p, x, 0.0, x));
+            (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-9 * a.abs().max(1.0)
+        }));
+        out.push((if same { plain } else { rhs.to_string() }, e));
+    }
+    out
+}
+
+/// A function written in LaTeX as the Gráfica tab writes it: x^2 − 2, 3sin(2x), √x, e^x, 1/x.
+fn plain_function(latex: &str) -> String {
+    let mut s = latex.to_string();
+    for (a, b) in [("\\left", ""), ("\\right", ""), ("\\,", ""), ("\\;", ""), ("\\!", ""), ("\\cdot", "·"), ("\\times", "·"), ("\\pi", "π"), ("\\theta", "θ"), ("{,}", ",")] {
+        s = s.replace(a, b);
+    }
+    // The text inside the braces opening at `open`, and the index after the closing one.
+    fn braced(s: &str, open: usize) -> (String, usize) {
+        let mut depth = 0;
+        for (k, c) in s.char_indices().skip_while(|(k, _)| *k < open) {
+            if c == '{' {
+                depth += 1;
+            } else if c == '}' {
+                depth -= 1;
+                if depth == 0 {
+                    return (s[open + 1..k].to_string(), k + 1);
+                }
+            }
+        }
+        (s[(open + 1).min(s.len())..].to_string(), s.len())
+    }
+    for _ in 0..16 {
+        let Some(i) = s.find("\\frac{") else { break };
+        let (a, after) = braced(&s, i + 5);
+        let (b, end) = if s[after..].starts_with('{') { braced(&s, after) } else { (String::new(), after) };
+        s = format!("{}({})/({}){}", &s[..i], a, b, &s[end..]);
+    }
+    for _ in 0..16 {
+        let Some(i) = s.find("\\sqrt{") else { break };
+        let (a, end) = braced(&s, i + 5);
+        s = format!("{}√({}){}", &s[..i], a, &s[end..]);
+    }
+    // Function names, their argument in brackets.
+    for name in ["arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "sin", "cos", "tan", "cot", "sec", "csc", "exp", "ln", "log"] {
+        let pat = format!("\\{name}");
+        while let Some(i) = s.find(&pat) {
+            let rest = s[i + pat.len()..].trim_start().to_string();
+            let arg: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ',' | 'π' | 'θ')).collect();
+            s = if rest.starts_with('(') || rest.starts_with('{') || arg.is_empty() { format!("{}{name}{}", &s[..i], rest) } else { format!("{}{name}({arg}){}", &s[..i], &rest[arg.len()..]) };
+        }
+    }
+    let s = s.replace('{', "(").replace('}', ")").replace('\\', "");
+    // Brackets round one number or letter dropped: x^(2) → x^2, (1)/(x) → 1/x, √(x) → √x.
+    let cs: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let single = |t: &[char]| !t.is_empty() && (t.iter().all(|c| c.is_ascii_digit() || *c == ',' || *c == '.') || (t.len() == 1 && (t[0].is_alphabetic())));
+    let mut out = String::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '(' {
+            if let Some(len) = cs[i + 1..].iter().position(|c| *c == ')') {
+                let inner = &cs[i + 1..i + 1 + len];
+                let before = out.chars().last();
+                let after = cs.get(i + len + 2).copied();
+                let fname = out.chars().rev().take_while(|c| c.is_ascii_alphabetic()).count() >= 2;
+                if single(inner) && !fname && (matches!(before, Some('^' | '/' | '√')) || after == Some('/')) {
+                    out.extend(inner.iter());
+                    i += len + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(cs[i]);
+        i += 1;
+    }
+    // Signs set apart, a true minus.
+    let mut pretty = String::new();
+    for (k, c) in out.chars().enumerate() {
+        match c {
+            '+' | '-' if k > 0 && !pretty.ends_with(['(', '^']) => pretty.push_str(if c == '+' { " + " } else { " − " }),
+            '-' => pretty.push('−'),
+            c => pretty.push(c),
+        }
+    }
+    pretty
 }
 
 fn chroma_of(c: [f32; 3]) -> f32 {

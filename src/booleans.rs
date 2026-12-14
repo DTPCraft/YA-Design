@@ -84,7 +84,7 @@ fn to_bez(shapes: &[Vec<Vec<[f64; 2]>>]) -> BezPath {
 }
 
 /// A polygon's signed area.
-fn poly_area(c: &[[f64; 2]]) -> f64 {
+pub(crate) fn poly_area(c: &[[f64; 2]]) -> f64 {
     let n = c.len();
     (0..n).map(|i| {
         let (a, b) = (c[i], c[(i + 1) % n]);
@@ -229,13 +229,11 @@ pub fn run(kind: BoolOp, items: &[Contours]) -> Vec<BezPath> {
 }
 
 /// Combines outlines (page space, bottom first) as `run` does, worked out from them flattened
-/// within a tenth of `FIT_TOL` and fitted back as «Contornear trazado» fits its outlines: few
-/// cubic Béziers within `FIT_TOL`, corners kept sharp and straight edges kept as lines (no
-/// quadratic curves, no runs of short pieces).
+/// within a tenth of `FIT_TOL`, each result drawn with the original curves split where the
+/// outlines cross (src/bezbool.rs): straight edges stay lines, curves the same curves, new nodes
+/// only at the crossings (what can't be traced back is fitted with few cubic curves).
 pub fn run_fit(kind: BoolOp, items: &[BezPath]) -> Vec<BezPath> {
-    let ft = FIT_TOL / 10.0;
-    let cs: Vec<Contours> = items.iter().map(|p| flatten_tol(p, ft)).collect();
-    run_fit_contours(kind, &cs, ft)
+    crate::bezbool::run(kind, items)
 }
 
 /// `run_fit` on outlines already flattened within `ft`.
@@ -271,7 +269,7 @@ pub fn overlaps(a: &Contours, b: &Contours) -> bool {
     op(a, b, OverlayRule::Intersect).iter().flatten().map(|c| poly_area(c)).sum::<f64>().abs() > 1e-6
 }
 
-fn run_with(kind: BoolOp, items: &[Contours], out: &dyn Fn(Contours) -> BezPath) -> Vec<BezPath> {
+pub(crate) fn run_with(kind: BoolOp, items: &[Contours], out: &dyn Fn(Contours) -> BezPath) -> Vec<BezPath> {
     if items.len() < 2 {
         return vec![];
     }

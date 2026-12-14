@@ -22,7 +22,7 @@
 use crate::app::DocTab;
 use crate::model::*;
 use crate::text::{FontData, FontDb};
-use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Vec2};
+use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -673,68 +673,6 @@ fn diagram_baseline(l: &crate::graph::TextLine, face: &FontData) -> f64 {
     l.size * asc + (crate::graph::line_h(l) - l.size * body) / 2.0
 }
 
-/// A path flattened into points with their distance along it (strokes.rs's own, for motifs).
-struct Track {
-    pts: Vec<Point>,
-    at: Vec<f64>,
-}
-
-impl Track {
-    fn of(path: &BezPath, tol: f64) -> Vec<Track> {
-        let mut out: Vec<Track> = vec![];
-        kurbo::flatten(path.elements().iter().copied(), tol, |el| match el {
-            PathEl::MoveTo(p) => out.push(Track { pts: vec![p], at: vec![0.0] }),
-            PathEl::LineTo(p) => {
-                if let Some(t) = out.last_mut() {
-                    let last = *t.pts.last().unwrap();
-                    let d = last.distance(p);
-                    if d > 1e-9 {
-                        let s = t.at.last().unwrap() + d;
-                        t.pts.push(p);
-                        t.at.push(s);
-                    }
-                }
-            }
-            PathEl::ClosePath => {
-                if let Some(t) = out.last_mut() {
-                    let (first, last) = (t.pts[0], *t.pts.last().unwrap());
-                    let d = last.distance(first);
-                    if d > 1e-9 {
-                        let s = t.at.last().unwrap() + d;
-                        t.pts.push(first);
-                        t.at.push(s);
-                    }
-                }
-            }
-            _ => {}
-        });
-        out.retain(|t| t.pts.len() >= 2);
-        out
-    }
-    fn len(&self) -> f64 {
-        *self.at.last().unwrap_or(&0.0)
-    }
-    fn point(&self, s: f64) -> (Point, Vec2) {
-        let s = s.clamp(0.0, self.len());
-        let i = match self.at.binary_search_by(|v| v.total_cmp(&s)) {
-            Ok(i) => i.min(self.pts.len() - 2),
-            Err(i) => i.saturating_sub(1).min(self.pts.len() - 2),
-        };
-        let (a, b) = (self.pts[i], self.pts[i + 1]);
-        let span = (self.at[i + 1] - self.at[i]).max(1e-12);
-        let t = (s - self.at[i]) / span;
-        let d = b - a;
-        (a + d * t, if d.hypot() > 1e-12 { d.normalize() } else { Vec2::new(1.0, 0.0) })
-    }
-}
-
-/// One motif along a line: a copy placed by a transform (motif units → the line's), or a shape
-/// of it bent along the line.
-enum Piece {
-    Copy(Affine),
-    Bent(BezPath, usize),
-}
-
 // ---------------------------------------------------------------------------------------------
 // Writing a page
 
@@ -1145,120 +1083,39 @@ impl<'a> Em<'a> {
         }
     }
 
-    /// Motifs along a line (strokes.rs's `draw_motifs`, as vectors): copies one after another,
-    /// one copy bent along it, or scattered copies.
+    /// Motifs along a line (laid out as the renderer lays them out, src/motifbend.rs, as
+    /// vectors): copies one after another bent along it, one copy bent along it, or scattered
+    /// copies.
     fn motifs(&mut self, out: &mut Ops, local: &BezPath, st: &StrokeStyle, m: &Motif, a: Affine) {
-        let w = st.width.max(0.05);
         let (mw0, mh0) = (m.w.max(1e-6), m.h.max(1e-6));
-        let h = m.size.max(0.02) * w;
-        let len_one = h * mw0 / mh0;
         let tint = if m.tint && !st.paint.is_none() { Some(st.paint.clone()) } else { None };
-        let place = |p: Point, d: Vec2, scale: f64, turn: f64, across: f64| -> Affine {
-            let ang = if m.rotate { d.y.atan2(d.x) } else { 0.0 } + turn;
-            let nrm = Vec2::new(-d.y, d.x);
-            Affine::translate((p + nrm * across).to_vec2()) * Affine::rotate(ang) * Affine::scale(scale) * Affine::scale_non_uniform(len_one / mw0, h / mh0) * Affine::translate((-mw0 / 2.0, -mh0 / 2.0))
-        };
-        let mut rng = m.seed.wrapping_mul(2654435761).max(1);
-        let mut rand = move || {
-            rng ^= rng << 13;
-            rng ^= rng >> 17;
-            rng ^= rng << 5;
-            (rng % 10_000) as f64 / 10_000.0
-        };
-        let mut pieces: Vec<Piece> = vec![];
-        for t in Track::of(local, (w * 0.05).clamp(0.02, 0.5)) {
-            let l = t.len();
-            match m.mode {
-                MotifMode::Stretch if m.image.is_none() => {
-                    let step = mw0 / 320.0;
-                    let k = h / mh0;
-                    let along = |x: f64| -> f64 {
-                        match m.keep_ends {
-                            Some([g0, g1]) if g1 > g0 && (g0 + (mw0 - g1)) * k < l * 0.9 => {
-                                let (head, tail) = (g0 * k, (mw0 - g1) * k);
-                                if x <= g0 {
-                                    x * k
-                                } else if x >= g1 {
-                                    l - (mw0 - x) * k
-                                } else {
-                                    head + (x - g0) / (g1 - g0) * (l - head - tail)
-                                }
-                            }
-                            _ => x / mw0 * l,
-                        }
-                    };
-                    for (si, s) in m.shapes.iter().enumerate() {
-                        let mut b = BezPath::new();
-                        for tr in Track::of(&s.path.to_bez(), mw0 / 600.0) {
-                            let mut started = false;
-                            for (k, q1) in tr.pts.iter().enumerate() {
-                                let n = if k == 0 { 1 } else { ((q1.x - tr.pts[k - 1].x).abs().max((q1.y - tr.pts[k - 1].y).abs() * 0.25) / step).ceil().clamp(1.0, 4000.0) as usize };
-                                for j in 1..=n {
-                                    let q = if k == 0 { *q1 } else { tr.pts[k - 1].lerp(*q1, j as f64 / n as f64) };
-                                    let (p, d) = t.point(along(q.x));
-                                    let nrm = Vec2::new(-d.y, d.x);
-                                    let r = p + nrm * ((q.y - mh0 / 2.0) * h / mh0);
-                                    if started {
-                                        b.line_to(r);
-                                    } else {
-                                        b.move_to(r);
-                                        started = true;
-                                    }
-                                }
-                            }
-                            b.close_path();
-                        }
-                        pieces.push(Piece::Bent(b, si));
-                    }
-                }
-                MotifMode::Scatter => {
-                    let step = (len_one * (1.0 + m.spacing)).max(len_one * 0.05).max(0.2);
-                    let mut s = step / 2.0;
-                    let mut guard = 0;
-                    while s < l && guard < 50_000 {
-                        guard += 1;
-                        let (p, d) = t.point(s);
-                        let scale = (1.0 + (rand() - 0.5) * m.jitter.clamp(0.0, 1.0) * 1.2).max(0.1);
-                        let turn = (rand() - 0.5) * m.jitter.clamp(0.0, 1.0) * std::f64::consts::PI;
-                        let across = (rand() - 0.5) * 2.0 * m.scatter * h;
-                        pieces.push(Piece::Copy(place(p, d, scale, turn, across)));
-                        s += step * (0.6 + rand() * 0.8);
-                    }
-                }
-                _ => {
-                    let step = (len_one * (1.0 + m.spacing)).max(len_one * 0.05).max(0.2);
-                    let n = (((l - len_one) / step).floor() as i64 + 1).max(1) as usize;
-                    let n = n.min(50_000);
-                    let fit = if n > 1 { (l - len_one) / (n - 1) as f64 } else { 0.0 };
-                    for i in 0..n {
-                        let c = if n > 1 { len_one / 2.0 + fit * i as f64 } else { l / 2.0 };
-                        let (p, d) = t.point(c);
-                        pieces.push(Piece::Copy(place(p, d, 1.0, 0.0, 0.0)));
-                    }
-                }
-            }
-        }
-        for piece in pieces {
+        let paints = crate::paints::shape_paints(&m.shapes, tint.as_ref());
+        // Bent shapes follow the line within a hundredth of a point on the page.
+        let tol = 0.01 / avg_scale(a).max(1e-9);
+        for piece in crate::motifbend::motif_pieces(local, st, m, tol) {
             match piece {
-                Piece::Copy(xf) => {
+                crate::motifbend::MotifPiece::Copy(xf) => {
                     let at = a * xf;
                     if let Some(img) = &m.image {
                         self.picture(out, img, at * Affine::scale_non_uniform(mw0 / img.w().max(1) as f64, mh0 / img.h().max(1) as f64));
                     }
-                    for s in &m.shapes {
+                    for (s, (fill, line)) in m.shapes.iter().zip(paints.iter()) {
                         let shape = s.path.to_bez();
                         let Some(sb) = bbox_of(&shape) else { continue };
-                        self.fill(out, &shape, tint.as_ref().unwrap_or(&s.fill), sb, at, Rule::EvenOdd);
-                        if let Some((p, sw)) = &s.stroke {
-                            let line = StrokeStyle { paint: tint.clone().unwrap_or_else(|| p.clone()), width: *sw, ..Default::default() };
+                        self.fill(out, &shape, fill, sb, at, Rule::EvenOdd);
+                        if let (Some((_, sw)), Some(p)) = (&s.stroke, line) {
+                            let line = StrokeStyle { paint: p.clone(), width: *sw, ..Default::default() };
                             self.stroke(out, &shape, &line, sb, at, is_closed(&shape));
                         }
                     }
                 }
-                Piece::Bent(b, si) => {
+                crate::motifbend::MotifPiece::Bent(b, si, outline) => {
                     let Some(bb) = bbox_of(&b) else { continue };
-                    let paint = tint.clone().unwrap_or_else(|| m.shapes[si].fill.clone());
-                    self.fill(out, &b, &paint, bb, a, Rule::EvenOdd);
+                    let Some((fill, line)) = paints.get(si) else { continue };
+                    let paint = if outline { line.clone() } else { Some(fill.clone()) };
+                    if let Some(p) = paint {
+                        self.fill(out, &b, &p, bb, a, if outline { Rule::NonZero } else { Rule::EvenOdd });
+                    }
                 }
             }
         }
@@ -1363,10 +1220,21 @@ impl<'a> Em<'a> {
             Kind::Shape(s) => self.shape(n, s, m, out),
             Kind::Text(t) => self.text(n, t, m, out),
             Kind::Pixel(p) => {
-                self.picture(out, &p.raster, m * p.xf.a());
-                if !n.children.is_empty() {
+                if n.children.is_empty() {
+                    self.picture(out, &p.raster, m * p.xf.a());
+                } else {
+                    // Its layers over its own pixels (unless hidden), cut to its canvas.
+                    let mut cut = kurbo::Shape::to_path(&p.local_bounds(), 0.1);
+                    cut.apply_affine(m * p.xf.a());
+                    out.op("q\n");
+                    out.path_only(&cut);
+                    out.op("W n\n");
+                    if n.base_shown() {
+                        self.picture(out, &p.raster, m * p.xf.a());
+                    }
                     let mut sc = Scope { root: Root::Node(n, Container::Pixel), path: vec![], m };
                     self.children(&n.children, m, out, &mut sc);
+                    out.op("Q\n");
                 }
             }
             Kind::Adjust(_) => {}
@@ -1785,6 +1653,8 @@ impl<'a> Em<'a> {
                     warped.apply_affine(fx);
                     self.solid(out, &warped, g.color, Rule::NonZero);
                 }
+                // The letters' own strokes, bent with them.
+                self.letter_strokes(out, fl, fx, Some(&|l: &BezPath| n.vfx.warp_path(l, rect)));
                 for d in &fl.decos {
                     let r = Rect::new(d.x0, d.y - d.thick / 2.0, d.x1, d.y + d.thick / 2.0);
                     let mut warped = n.vfx.warp_path(&r.to_path(0.1), rect);
@@ -1817,6 +1687,7 @@ impl<'a> Em<'a> {
                 }
             }
             self.letters(out, fl, fx);
+            self.letter_strokes(out, fl, fx, None);
             if !n.appearance.is_empty() {
                 let letters = crate::render::glyph_outline(fl);
                 let lb = bbox_of(&letters).unwrap_or(rect);
@@ -1880,6 +1751,72 @@ impl<'a> Em<'a> {
         }
     }
 
+    /// The letters' own strokes (Trazado on text) over them, each written as an object's stroke
+    /// is (its several lines, inside or outside the letters, dashes, patterns, gradients), with its
+    /// opacity (taken once, as a group of its own, where its lines overlap) and blend mode; a
+    /// blurred one as a picture of it. `warp` bends the letters first.
+    fn letter_strokes(&mut self, out: &mut Ops, fl: &crate::text::FrameLayout, fx: Affine, warp: Option<&dyn Fn(&BezPath) -> BezPath>) {
+        for (ts, letters) in crate::textstroke::outlines(fl) {
+            let letters: Vec<BezPath> = match warp {
+                Some(w) => letters.iter().map(|l| w(l)).collect(),
+                None => letters,
+            };
+            let Some(bbox) = crate::textstroke::bounds(&letters) else { continue };
+            let (st, mix) = (&ts.style, ts.mix);
+            if mix.opacity <= 0.001 {
+                continue;
+            }
+            if mix.blur > 0.0 {
+                self.blurred_letter_strokes(out, &ts, &letters, bbox, fx);
+                continue;
+            }
+            let (a0, b0) = (self.alpha, self.blend);
+            if mix.opacity < 0.999 {
+                let mut inner = Ops::default();
+                self.alpha = 1.0;
+                self.blend = Blend::Normal;
+                for l in &letters {
+                    self.stroke(&mut inner, l, st, bbox, fx, true);
+                }
+                self.alpha = a0;
+                self.blend = b0;
+                if let Some((name, b)) = self.form(inner) {
+                    let gs = self.gs(mix.opacity * a0, mix.opacity * a0, if mix.blend != Blend::Normal { mix.blend } else { b0 }, None);
+                    self.invoke(out, &name, gs, b);
+                }
+            } else {
+                if mix.blend != Blend::Normal {
+                    self.blend = mix.blend;
+                }
+                for l in &letters {
+                    self.stroke(out, l, st, bbox, fx, true);
+                }
+                self.blend = b0;
+            }
+        }
+    }
+
+    /// A blurred stroke round letters: a picture of it as the renderer draws it, laid on the page
+    /// with its opacity and blend mode.
+    fn blurred_letter_strokes(&mut self, out: &mut Ops, ts: &TextStroke, letters: &[BezPath], bbox: Rect, fx: Affine) {
+        let st = &ts.style;
+        let reach = letters.iter().map(|l| crate::strokes::stroke_bounds(l, st)).fold(bbox, |a, b| a.union(b));
+        let spread = (ts.mix.blur as f64 * 3.0 + 2.0) * avg_scale(fx);
+        let Some((b, k, pw, ph)) = self.box_pixels(fx.transform_rect_bbox(reach).inflate(spread, spread).intersect(self.keep)) else { return };
+        let Some(mut pm) = tiny_skia::Pixmap::new(pw, ph) else { return };
+        let to = Affine::scale(k) * Affine::translate((-b.x0, -b.y0)) * fx;
+        for l in letters {
+            crate::strokes::draw(&mut pm, l, st, bbox, to, None, true);
+        }
+        crate::filters::gaussian_blur(&mut pm, ts.mix.blur * avg_scale(to) as f32);
+        if pm.pixels().iter().all(|p| p.alpha() == 0) {
+            return;
+        }
+        let (name, w, h) = self.image(&pm, None);
+        let gs = self.gs(ts.mix.opacity * self.alpha, ts.mix.opacity * self.alpha, if ts.mix.blend != Blend::Normal { ts.mix.blend } else { self.blend }, None);
+        self.place(out, &name, w, h, Affine::translate((b.x0, b.y0)) * Affine::scale(1.0 / k), gs);
+    }
+
     // -----------------------------------------------------------------------------------------
     // Pictures of what PDF can't draw
 
@@ -1888,6 +1825,11 @@ impl<'a> Em<'a> {
     fn raster_frame(&self, n: &Node, m: Affine) -> Option<(Rect, f64, u32, u32)> {
         let b0 = n.page_bounds()?;
         let reach = fx_reach(&n.effects) + 2.0;
+        // The letters' own strokes reach past a text's box.
+        let reach = reach + match &n.kind {
+            Kind::Text(t) => self.tab.layouts.get(&t.story).and_then(|l| l.frame(n.id)).map(|fl| crate::textstroke::reach(fl) * avg_scale(t.xf.a())).unwrap_or(0.0),
+            _ => 0.0,
+        };
         self.box_pixels(m.transform_rect_bbox(b0.inflate(reach, reach)).intersect(self.keep))
     }
 

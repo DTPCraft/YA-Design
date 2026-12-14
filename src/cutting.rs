@@ -1,9 +1,10 @@
 //! Cutting objects in Draw and Form (the Lienzo stays as it is): «Recortar» keeps what's inside a
 //! rectangle of the chosen objects, as a clipping frame that can be released; the knife
 //! («Cuchilla») dragged across chosen objects splits each one it is drawn on in two along the
-//! straight line — shapes into two shapes with their own outline (few cubic curves), lines into
-//! two lines, pictures, texts and groups into two clipping frames holding a copy each. A click on
-//! a chosen curve still cuts the curve there. With nothing chosen they do nothing.
+//! straight line (along the pointer's path when dragged with ⌥, src/cuttools.rs) — shapes into
+//! two shapes with their own curves (split where the line crosses them), lines into two lines,
+//! pictures, texts and groups into two clipping frames holding a copy each. A click on a chosen
+//! curve still cuts the curve there. With nothing chosen they do nothing.
 
 use crate::app::App;
 use crate::model::*;
@@ -73,7 +74,7 @@ fn split_open(path: &BezPath, line: kurbo::Line) -> Option<[BezPath; 2]> {
 }
 
 /// Whether a shape is a line (open, with no fill): the knife cuts it rather than its area.
-fn open_line(s: &ShapeData) -> bool {
+pub(crate) fn open_line(s: &ShapeData) -> bool {
     s.fill.is_none() && !s.geom.to_bez().elements().iter().any(|e| matches!(e, kurbo::PathEl::ClosePath))
 }
 
@@ -142,6 +143,7 @@ impl App {
             Tool::Knife => "Elige primero los objetos que quieras cortar.",
             Tool::VEraser => "Elige primero los objetos que quieras borrar.",
             Tool::Contour => "Elige primero el objeto o el texto artístico de la silueta.",
+            Tool::OnPath => "Elige primero los objetos que quieras poner en un trazado.",
             _ => "Elige primero los dos objetos que quieras mezclar.",
         };
         self.notify(msg, now);
@@ -174,7 +176,8 @@ impl App {
 
     /// The knife dragged from `a` to `b` (page units): each chosen object the dragged line is on
     /// in two pieces, cut straight along the line (carried on across the whole object), one on
-    /// each side of it. Shapes' pieces are fitted to few cubic curves; lines are only split.
+    /// each side of it. Shapes' pieces keep their own curves, split where the line crosses them;
+    /// lines are only split.
     pub(crate) fn knife_line(&mut self, page: usize, a: Point, b: Point) {
         if (b - a).hypot() < 1e-6 {
             return;
@@ -311,7 +314,8 @@ impl App {
     pub(crate) fn knife_click(&mut self, page: usize, pt: Point) {
         let Some(tab) = self.tab() else { return };
         let tol = 8.0 / tab.zoom;
-        let Some(id) = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, pt, tol, true)) else { return };
+        // Inside an opened picture (Pixel): its layers.
+        let Some(id) = tab.open_hit(page, pt, tol).or_else(|| tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, pt, tol, true))) else { return };
         if !matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Shape(_))) || !within_chosen(tab, id) {
             return;
         }
@@ -365,7 +369,13 @@ impl App {
     /// taken from a rounded square and a circle added to a star (Geometría), their nodes shown;
     /// =cortecontornos: «Crear contornos» on a contour, a blend and a text with a contour, their
     /// nodes shown; =corteborrador: the eraser dragged across a chosen circle and line and a
-    /// circle not chosen, the nodes left shown. The node counts are printed (YADESIGN_CORTE).
+    /// circle not chosen, the nodes left shown; =cortelibre: the knife dragged with ⌥ along a wave
+    /// across the chosen star (a freehand cut; one piece moved a little); =cortemotivos: lines with
+    /// curves and corners drawn with motifs, bent along them; =corteobjetos: a triangle and a dot
+    /// dragged onto a curve with Objetos en trazado (its options and handles shown);
+    /// =corteobjetosesp: the same, then its spacing handle dragged further along the curve;
+    /// =corteobjetosopc: the same, then upright, off the curve, from 10 % to 90 % and reversed.
+    /// The node counts are printed (YADESIGN_CORTE).
     pub(crate) fn cut_test(&mut self, ctx: &eframe::egui::Context) {
         use crate::tools::Tool;
         use eframe::egui;
@@ -477,6 +487,18 @@ impl App {
                     chosen = vec![sq, s];
                     tool = Tool::Move;
                 }
+                "cortelibre" => {
+                    chosen = vec![star(&mut tab, (160.0, 160.0))];
+                    shape(&mut tab, "Círculo", Geom::Ellipse { w: 150.0, h: 150.0 }, (220.0, 520.0), 0x0A84FF, Some((0x0B2A6B, 3.0)));
+                }
+                "cortemotivos" => {
+                    crate::motifbend::sample(&mut tab);
+                    tool = Tool::Move;
+                }
+                "corteobjetos" | "corteobjetosesp" | "corteobjetosopc" => {
+                    chosen = crate::onpath::sample(&mut tab).0;
+                    tool = Tool::OnPath;
+                }
                 _ => {}
             }
             tab.sel = chosen;
@@ -524,6 +546,89 @@ impl App {
                             n.transform_by(kurbo::Affine::translate((14.0, 12.0)));
                         }
                     });
+                }
+            }
+            // The knife dragged with ⌥ along a wave across the star: a freehand cut.
+            "cortelibre" if (40..=75).contains(&f) => {
+                let Some(tab) = self.tab() else { return };
+                let Some(b) = tab.sel_bounds() else { return };
+                let at = |t: f64| Point::new(b.x0 - 60.0 + (b.width() + 120.0) * t, b.center().y + 10.0 + 45.0 * (t * std::f64::consts::TAU * 1.25).sin());
+                let way: Vec<egui::Pos2> = (0..=27).map(|k| crate::canvas::page_to_screen(tab, self.canvas_rect, 0, at(k as f64 / 27.0))).collect();
+                match f {
+                    40 => ev(&mut self.pending_events, way[0], None),
+                    42 => {
+                        self.pending_events.push(egui::Event::ModifiersChanged(egui::Modifiers::ALT));
+                        self.pending_events.push(egui::Event::PointerButton { pos: way[0], button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::ALT });
+                    }
+                    43..=69 => ev(&mut self.pending_events, way[(f - 42) as usize], None),
+                    70 => ev(&mut self.pending_events, way[27], Some((egui::PointerButton::Primary, false))),
+                    _ => {}
+                }
+            }
+            "cortelibre" if f == 90 => {
+                let sel = self.tab().map(|t| t.sel.clone()).unwrap_or_default();
+                println!("YADESIGN_CORTE: a mano alzada, {} piezas, nodos {:?}", sel.len(), nodes(self, &sel));
+                if let Some(&second) = sel.get(1) {
+                    self.edit("Mover", |t| {
+                        if let Some(n) = t.doc.get_mut(second) {
+                            n.transform_by(kurbo::Affine::translate((14.0, 12.0)));
+                        }
+                    });
+                }
+            }
+            // Objetos en trazado: the triangle and the dot dragged onto the curve; then (esp) the
+            // spacing handle dragged further along it.
+            "corteobjetos" | "corteobjetosesp" | "corteobjetosopc" if (40..=75).contains(&f) => {
+                let Some(tab) = self.tab() else { return };
+                let (a, z) = (crate::canvas::page_to_screen(tab, self.canvas_rect, 0, Point::new(132.0, 143.0)), crate::canvas::page_to_screen(tab, self.canvas_rect, 0, Point::new(218.75, 292.5)));
+                match f {
+                    40 => ev(&mut self.pending_events, a, None),
+                    42 => ev(&mut self.pending_events, a, Some((egui::PointerButton::Primary, true))),
+                    43..=69 => ev(&mut self.pending_events, a + (z - a) * ((f - 42) as f32 / 27.0), None),
+                    70 => ev(&mut self.pending_events, z, Some((egui::PointerButton::Primary, false))),
+                    _ => {}
+                }
+            }
+            "corteobjetos" | "corteobjetosesp" | "corteobjetosopc" if f == 90 => {
+                let copies = self.onpath_target().and_then(|g| self.tab()?.doc.get(g)?.on_path.as_deref().map(|s| s.made.len()));
+                println!("YADESIGN_CORTE: objetos en trazado, copias {copies:?}");
+            }
+            // (opc) Then six of them upright, 12 pt off the curve, from 10 % to 90 % of it, the
+            // other way round, as set in the options.
+            "corteobjetosopc" if f == 100 => {
+                let Some(g) = self.onpath_target() else { return };
+                let Some(mut s) = self.tab().and_then(|t| t.doc.get(g)?.on_path.as_deref().cloned()) else { return };
+                (s.count, s.turn, s.offset, s.start, s.end, s.reverse) = (6, false, 12.0, 10.0, 90.0, true);
+                self.onpath_draft = s.settings();
+                self.live_edit("Objetos en trazado", |t| {
+                    if let Some(n) = t.doc.get_mut(g) {
+                        n.on_path = Some(Box::new(s));
+                    }
+                    crate::onpath::rebuild_doc(&mut t.doc, &t.layouts);
+                });
+            }
+            "corteobjetosopc" if f == 110 => {
+                let copies = self.onpath_target().and_then(|g| self.tab()?.doc.get(g)?.on_path.as_deref().map(|s| s.made.len()));
+                println!("YADESIGN_CORTE: verticales, desplazados, del 10 al 90 %, invertidos; copias {copies:?}");
+            }
+            "corteobjetosesp" if (100..=125).contains(&f) => {
+                let key = egui::Id::unique("corteobjetosesp");
+                if f == 100 {
+                    if let Some(v) = self.onpath_test_spacing() {
+                        ctx.data_mut(|d| d.insert_temp(key, v));
+                    }
+                }
+                let Some((a, z)) = ctx.data(|d| d.get_temp::<(egui::Pos2, egui::Pos2)>(key)) else { return };
+                match f {
+                    100 => ev(&mut self.pending_events, a, None),
+                    102 => ev(&mut self.pending_events, a, Some((egui::PointerButton::Primary, true))),
+                    103..=119 => ev(&mut self.pending_events, a + (z - a) * ((f - 102) as f32 / 17.0), None),
+                    120 => ev(&mut self.pending_events, z, Some((egui::PointerButton::Primary, false))),
+                    125 => {
+                        let copies = self.onpath_target().and_then(|g| self.tab()?.doc.get(g)?.on_path.as_deref().map(|s| (s.made.len(), s.by_count, s.spacing)));
+                        println!("YADESIGN_CORTE: espaciado arrastrado, (copias, por cantidad, espaciado) {copies:?}");
+                    }
+                    _ => {}
                 }
             }
             // The eraser dragged down across the chosen circle and line, and the circle not chosen.

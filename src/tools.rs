@@ -90,6 +90,8 @@ pub enum Tool {
     Contour,
     /// Mezclar: a live blend dragged from one object to another, in the Cut group.
     Blend,
+    /// Objetos en trazado: copies of the chosen objects laid live along a path, in the Cut group.
+    OnPath,
     /// Cotas: dimension lines that measure (and follow) what they measure.
     Dimension,
     /// Medir: a line dragged between two points shows their distance and angle as it moves.
@@ -100,6 +102,9 @@ pub enum Tool {
     Formula,
     /// Deck: the views of a presentation, drawn and chosen on the Lienzo.
     Deck,
+    /// Generador de formas: the regions the chosen shapes' outlines make, joined or taken away
+    /// with a click or a drag (in the Dibujo group, after Línea).
+    ShapeBuilder,
 }
 
 pub struct ToolInfo {
@@ -179,11 +184,13 @@ pub fn info(t: Tool) -> ToolInfo {
         Tool::VEraser => i("Borrador", "tool-eraser-vector", 'E'),
         Tool::Contour => i("Silueta", "tool-contour", ' '),
         Tool::Blend => i("Mezclar", "tool-blend", ' '),
+        Tool::OnPath => i("Objetos en trazado", "tool-onpath", ' '),
         Tool::Dimension => i("Cotas", "tool-dimension", ' '),
         Tool::Measure => i("Medir", "tool-measure", ' '),
         Tool::Code => i("Código", "tool-code", 'Q'),
         Tool::Formula => i("Fórmula", "tool-formula", 'F'),
         Tool::Deck => i("Vistas", "tool-deck", ' '),
+        Tool::ShapeBuilder => i("Generador de formas", "tool-shape-builder", ' '),
     }
 }
 
@@ -205,7 +212,7 @@ const PACK: Group = Group { name: "Envase", tools: &[Tool::Pack] };
 const STITCH: Group = Group { name: "Puntadas", tools: &[Tool::Stitch] };
 // 3 — Shapes and lines: «Formas y figuras» (FORMS, by collection), drawing, artistic lines and
 // connectors.
-const DRAW: Group = Group { name: "Dibujo", tools: &[Tool::Pen, Tool::Pencil, Tool::Line] };
+const DRAW: Group = Group { name: "Dibujo", tools: &[Tool::Pen, Tool::Pencil, Tool::Line, Tool::ShapeBuilder] };
 // Dimension lines (the dimension tools, in one).
 const DIMENSION: Group = Group { name: "Cotas", tools: &[Tool::Dimension, Tool::Measure] };
 pub const FLOW: &[Tool] = &[
@@ -233,7 +240,7 @@ const OUTLINE: Group = Group { name: "Trazado", tools: &[Tool::Outline] };
 const EYEDROPPER: Group = Group { name: "Cuentagotas", tools: &[Tool::Eyedropper] };
 // 6 — Pages, and cutting: crop, knife, eraser, silhouette (contour) and blend.
 const PAGES: Group = Group { name: "Lienzo", tools: &[Tool::PageTool] };
-const CUT: Group = Group { name: "Cortar", tools: &[Tool::Crop, Tool::Knife, Tool::VEraser, Tool::Contour, Tool::Blend] };
+const CUT: Group = Group { name: "Cortar", tools: &[Tool::Crop, Tool::Knife, Tool::VEraser, Tool::Contour, Tool::Blend, Tool::OnPath] };
 // 7 — Pixels.
 const MARQUEE: Group = Group { name: "Selección de píxeles", tools: &[Tool::MarqueeRect, Tool::MarqueeEllipse] };
 const LASSO: Group = Group { name: "Lazo (mano alzada)", tools: &[Tool::Lasso, Tool::PolyLasso] };
@@ -409,7 +416,7 @@ pub fn tool_hint(t: Tool) -> &'static str {
         Tool::FrameText => "Arrastra para crear un marco de texto, o haz clic en un texto para editarlo.",
         Tool::Gradient => "Arrastra sobre un objeto para darle un degradado; ⌥ lo hace radial. Arrastra sus extremos para girarlo o estirarlo y sus colores para moverlos; doble clic en su línea añade un color.",
         Tool::Fill => "Clic en un objeto para darle el color de relleno actual.",
-        Tool::Knife => "Elige los objetos y arrastra una línea recta sobre ellos: se parten en dos a lo largo de ella (formas, líneas, imágenes y textos). Un clic sobre una curva elegida la corta ahí. Sin nada elegido no corta.",
+        Tool::Knife => "Elige los objetos y arrastra sobre ellos para partirlos en línea recta; con ⌥ pulsada, a mano alzada. Un clic sobre una curva elegida la corta ahí. Sin nada elegido no corta.",
         Tool::RectFrame | Tool::EllipseFrame => "Arrastra para crear un marco de imagen; Archivo › Colocar… lo llena.",
         Tool::MarqueeRect | Tool::MarqueeEllipse => "Arrastra para seleccionar. Mayús añade, ⌥ resta, Mayús+⌥ interseca. Clic fuera deselecciona.",
         Tool::Lasso => "Arrastra alrededor de una zona para seleccionarla.",
@@ -444,11 +451,13 @@ pub fn tool_hint(t: Tool) -> &'static str {
         Tool::VEraser => "Elige los objetos y arrastra sobre ellos para borrar las partes por las que pasas (un clic borra un punto; doble clic, el objeto entero). Sin nada elegido no borra.",
         Tool::Contour => "Elige un objeto o un texto artístico y arrastra hacia fuera para una silueta exterior, o hacia su centro para una interior. Sin nada elegido no hace nada.",
         Tool::Blend => "Elige dos objetos (formas o textos artísticos) y arrastra de uno a otro para mezclarlos con pasos intermedios; la mezcla sigue a sus extremos. Sin nada elegido no hace nada.",
+        Tool::OnPath => "Elige los objetos y arrástralos hasta un trazado (o haz clic en él): sus copias se reparten a lo largo de él. Arrastra los tiradores del trazado para cambiar el inicio, el final y el espaciado.",
         Tool::Measure => "Arrastra de un punto a otro: la distancia y el ángulo se ven al momento, y dónde cruza los objetos.",
         Tool::Dimension => "Clic en dos puntos y donde va la línea para medir; los puntos se anclan a los objetos y la cota los sigue. Angular: vértice, cada lado y el arco. Segmento: clic en un segmento.",
         Tool::Code => "Clic en el Lienzo: el código elegido, con los datos y el aspecto de las opciones (su vista previa está en ellas). Clic en un código lo elige para cambiarlo.",
-        Tool::Formula => "Clic en el Lienzo: una fórmula nueva, escrita ahí mismo. Clic en una fórmula: la editas en el Lienzo (las flechas y Tab la recorren; Esc termina).",
-        Tool::Deck => "Arrastra en el Lienzo para marcar una vista de la presentación; clic en una para elegirla y arrástrala para moverla."
+        Tool::Formula => "Clic en el Lienzo: una fórmula nueva, escrita ahí mismo. Clic en una fórmula: la editas en el Lienzo (las flechas y Tab la recorren; Esc termina). Clic en una gráfica: sus ajustes.",
+        Tool::Deck => "Arrastra en el Lienzo para marcar una vista de la presentación; clic en una para elegirla y arrástrala para moverla.",
+        Tool::ShapeBuilder => "Elige formas que se solapen: sus regiones se marcan bajo el puntero. Clic en una región o arrastra por varias para unirlas en una forma; con ⌥, para quitarlas."
     }
 }
 
@@ -582,6 +591,11 @@ pub enum Drag {
     Measure { page: usize, a: Point, b: Point },
     /// Mezclar: dragged from an object (`from`) towards the one it will blend into.
     BlendDraw { page: usize, from: u64, start: Point, cur: Point },
+    /// Objetos en trazado: dragged from the chosen objects towards the path they will go along.
+    OnPathDraw { page: usize, start: Point, cur: Point },
+    /// Objetos en trazado: a handle of a live group (`which`: 0 where they start, 1 where they
+    /// end, 2 the spacing) dragged along its path.
+    OnPathHandle { page: usize, group: u64, which: u8 },
     /// A chart's title, subtitle, legend or axis title dragged where it goes (`base`: how far
     /// it was moved when the drag began, chart units).
     ChartPart { chart: u64, part: crate::chart::Part, page: usize, start: Point, base: [f64; 2], moved: bool },
@@ -622,10 +636,21 @@ pub enum Drag {
     /// The selection's centre point being moved.
     Pivot { page: usize },
     /// A box drawn with the Node tool: the nodes inside it are chosen (added to those chosen
-    /// with ⇧).
-    NodeMarquee { page: usize, start: Point, cur: Point, add: bool },
+    /// with ⇧). `on`: it began on a path being edited (a click there only lets its nodes go).
+    NodeMarquee { page: usize, start: Point, cur: Point, add: bool, on: bool },
+    /// A stretch between two nodes dragged with the Node tool (src/pennodes.rs): the one from
+    /// node `k` of part `sub`, held at `t` along it; `orig` the path as it was, `moved` once it
+    /// changed (its undo step taken).
+    NodeSeg { node: u64, sub: usize, k: usize, t: f64, start: Point, orig: Node, moved: bool },
+    /// The chosen nodes' box (⌥ double click on them, src/pennodes.rs): a handle scales them,
+    /// beside a corner they turn about its centre point, which is dragged too. `b` the box as it
+    /// was (page units), `orig` the paths as they were.
+    NodeBox { page: usize, part: crate::pennodes::BoxPart, b: kurbo::Rect, start: Point, orig: Vec<(u64, Node)>, moved: bool },
     /// One of a live shape's own handles (a rectangle's corner, a star's points).
     ShapeHandle { node: u64, handle: ShapeHandle, start: Point, orig: Node },
+    /// Generador de formas: the regions taken so far (in order) along the pointer's way, whether
+    /// they're taken away (⌥) and the regions they belong to.
+    Build { page: usize, pts: Vec<Point>, picked: Vec<usize>, remove: bool, cache: std::rc::Rc<crate::shapebuilder::Cache> },
     /// The selection being slanted from the middle handle of a side (1 top, 3 right, 5 bottom,
     /// 7 left), the opposite side (or the centre point, with ⌥) staying put.
     Skew { page: usize, handle: usize, frame: Affine, bounds: kurbo::Rect, start: Point, orig: Vec<(u64, Node)> },
@@ -922,16 +947,23 @@ pub fn drag_shape_handle(geom: &mut Geom, handle: ShapeHandle, start: Point, p: 
 
 /// Whether the tool shows the selection's box with its handles and centre point: Move, and the
 /// tools that draw shapes (what they just drew stays selected and can be resized, turned and
-/// flipped at once).
+/// flipped at once). Fórmula too: the picture to read, or the formula or graph made, stays chosen
+/// with its box.
 pub fn shows_handles(tool: Tool) -> bool {
-    matches!(tool, Tool::Move | Tool::Rect | Tool::Ellipse | Tool::Polygon | Tool::Star | Tool::Shape(_) | Tool::Line | Tool::RectFrame | Tool::EllipseFrame | Tool::Gradient | Tool::Outline | Tool::PageTool | Tool::Eyedropper) || is_cut_tool(tool)
+    matches!(tool, Tool::Move | Tool::Rect | Tool::Ellipse | Tool::Polygon | Tool::Star | Tool::Shape(_) | Tool::Line | Tool::RectFrame | Tool::EllipseFrame | Tool::Gradient | Tool::Outline | Tool::PageTool | Tool::Eyedropper | Tool::Formula) || is_cut_tool(tool)
 }
 
-/// The Cut group's tools (Recortar, Cuchilla, Borrador, Silueta, Mezcla): they work on the chosen
-/// objects alone, which stay chosen with their box's handles (size, turn and slant; no centre
-/// point, so a drag from an object's middle is the tool's).
+/// The tools whose selection box has no centre point (a click or a drag from an object's middle
+/// is theirs): the Cut group's, and Fórmula (a click on a formula edits it).
+pub fn box_without_centre(tool: Tool) -> bool {
+    is_cut_tool(tool) || tool == Tool::Formula
+}
+
+/// The Cut group's tools (Recortar, Cuchilla, Borrador, Silueta, Mezcla, Objetos en trazado): they
+/// work on the chosen objects alone, which stay chosen with their box's handles (size, turn and
+/// slant; no centre point, so a drag from an object's middle is the tool's).
 pub fn is_cut_tool(tool: Tool) -> bool {
-    matches!(tool, Tool::Crop | Tool::Knife | Tool::VEraser | Tool::Contour | Tool::Blend)
+    matches!(tool, Tool::Crop | Tool::Knife | Tool::VEraser | Tool::Contour | Tool::Blend | Tool::OnPath)
 }
 
 /// The node under `pt` on a page (top first). Picks the object inside its layer, or the deepest
@@ -947,8 +979,9 @@ pub fn hit_test(page: &Page, pt: Point, tol: f64, deep: bool) -> Option<u64> {
                     continue;
                 }
                 if node_hit(c, pt, tol) {
-                    // A blend's ends are taken on their own (to move, reshape or colour them).
-                    return Some(if deep { deepest(c, pt, tol) } else { crate::blends::end_at(c, pt, tol).map(|e| e.id).unwrap_or(c.id) });
+                    // A blend's ends, and the objects and the path of objects on a path, are taken
+                    // on their own (to move, reshape or colour them).
+                    return Some(if deep { deepest(c, pt, tol) } else { crate::blends::end_at(c, pt, tol).or_else(|| crate::onpath::own_at(c, pt, tol)).map(|e| e.id).unwrap_or(c.id) });
                 }
             }
         } else if node_hit(layer, pt, tol) {
@@ -962,6 +995,10 @@ fn deepest(n: &Node, pt: Point, tol: f64) -> u64 {
     // A blend: into its ends; its steps belong to the whole blend.
     if n.blend_spec.is_some() {
         return crate::blends::end_at(n, pt, tol).map(|e| deepest(e, pt, tol)).unwrap_or(n.id);
+    }
+    // Objects on a path: into its objects and its path; its copies belong to the whole.
+    if n.on_path.is_some() {
+        return crate::onpath::own_at(n, pt, tol).map(|e| deepest(e, pt, tol)).unwrap_or(n.id);
     }
     // Into groups, and into what a frame or clipping mask holds.
     if n.is_group() || (matches!(n.kind, Kind::Shape(_) | Kind::Text(_)) && !n.children.is_empty()) {
@@ -1019,6 +1056,10 @@ fn node_hit_once(n: &Node, pt: Point, tol: f64) -> bool {
             let lp = p.xf.a().inverse() * pt;
             if !p.local_bounds().contains(lp) {
                 return false;
+            }
+            // A picture with layers is taken anywhere on its canvas.
+            if !n.children.is_empty() {
+                return true;
             }
             let (x, y) = (lp.x.max(0.0) as u32, lp.y.max(0.0) as u32);
             p.raster.0.pixel(x.min(p.raster.w() - 1), y.min(p.raster.h() - 1)).map(|c| c.alpha() > 8).unwrap_or(false)
@@ -1112,8 +1153,18 @@ pub fn resize_node(n: &mut Node, m: Affine, top: bool) {
     if let Some(mk) = &mut n.mask {
         mk.xf.set(m * mk.xf.a());
     }
+    // Objects on a path: where its objects were laid moves with them.
+    if let Some(s) = n.on_path.as_deref_mut() {
+        s.moved_by(m);
+    }
     let is_frame = matches!(&n.kind, Kind::Shape(s) if s.frame);
-    if n.is_group() || (!is_frame && !top) || (!is_frame && !n.children.is_empty()) {
+    if matches!(n.kind, Kind::Pixel(_)) {
+        // A picture's layers follow its pixels exactly (one object: its texts and lines scale
+        // with it).
+        for c in &mut n.children {
+            c.transform_by(m);
+        }
+    } else if n.is_group() || (!is_frame && !top) || (!is_frame && !n.children.is_empty()) {
         for c in &mut n.children {
             resize_node(c, m, false);
         }
@@ -1170,6 +1221,10 @@ pub fn scale_whole(n: &mut Node, m: Affine, k: f64) {
     }
     if let Some(x) = &mut n.vfx.extrude {
         x.depth *= k;
+    }
+    // A picture's layers were scaled with it, whole, by resize_node.
+    if matches!(n.kind, Kind::Pixel(_)) {
+        return;
     }
     // A frame's content and a mask's: moved and scaled with it (a group's members were moved by
     // resize_node already).

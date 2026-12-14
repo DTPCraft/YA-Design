@@ -514,6 +514,11 @@ fn render_node_once(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: 
     // An isolated layer the size of what the node covers on screen.
     let Some(b) = n.page_bounds() else { return };
     let ext = fx_extent(&n.effects) * avg_scale(xf);
+    // The letters' own strokes reach past a text's box.
+    let ext = ext + match &n.kind {
+        Kind::Text(t) => ctx.layouts.get(&t.story).and_then(|l| l.frame(n.id)).map(|fl| crate::textstroke::reach(fl) * avg_scale(xf * t.xf.a())).unwrap_or(0.0),
+        _ => 0.0,
+    };
     let dev = xf.transform_rect_bbox(b).inflate(ext + 2.0, ext + 2.0);
     // Cut to the target, but with the effects' reach past its edges: a blur, a bevel or a
     // shadow near an edge is worked out on the whole object there, so it looks the same however
@@ -783,16 +788,40 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
             let a = xf * p.xf.a();
             let scale = avg_scale(a);
             let quality = if ctx.draft || scale >= 2.0 { tiny_skia::FilterQuality::Nearest } else { tiny_skia::FilterQuality::Bilinear };
-            if crate::spot::spot_plate() {
-                // A picture holds no spot ink: on a spot plate it knocks the ink out (white).
-                let white = tinted_alpha(p.raster.0.as_ref(), Rgba::WHITE, 1.0);
-                target.draw_pixmap(0, 0, white.as_ref(), &PixmapPaint { quality, ..Default::default() }, skia_xf(a), clip);
-            } else {
-                target.draw_pixmap(0, 0, p.raster.0.as_ref().as_ref(), &PixmapPaint { quality, ..Default::default() }, skia_xf(a), clip);
+            let base = |target: &mut Pixmap, clip: Option<&Mask>, a: Affine| {
+                if crate::spot::spot_plate() {
+                    // A picture holds no spot ink: on a spot plate it knocks the ink out (white).
+                    let white = tinted_alpha(p.raster.0.as_ref(), Rgba::WHITE, 1.0);
+                    target.draw_pixmap(0, 0, white.as_ref(), &PixmapPaint { quality, ..Default::default() }, skia_xf(a), clip);
+                } else {
+                    target.draw_pixmap(0, 0, p.raster.0.as_ref().as_ref(), &PixmapPaint { quality, ..Default::default() }, skia_xf(a), clip);
+                }
+            };
+            if n.children.is_empty() {
+                base(target, clip, a);
+                return;
+            }
+            // Its layers over its own pixels, on a layer of their own the size of its canvas on
+            // the target (an adjustment among them changes the picture alone), cut to its canvas.
+            let dev = a.transform_rect_bbox(p.local_bounds()).intersect(Rect::new(0.0, 0.0, target.width() as f64, target.height() as f64));
+            if !(dev.width() > 0.0 && dev.height() > 0.0) {
+                return;
+            }
+            let (x0, y0) = (dev.x0.floor() as i32, dev.y0.floor() as i32);
+            let (w, h) = ((dev.x1.ceil() as i32 - x0).max(1) as u32, (dev.y1.ceil() as i32 - y0).max(1) as u32);
+            let off = Affine::translate((-(x0 as f64), -(y0 as f64)));
+            let (Some(mut sub), Some(frame)) = (Pixmap::new(w, h), to_skia_path(&kurbo::Shape::to_path(&p.local_bounds(), 0.1))) else { return };
+            if n.base_shown() {
+                base(&mut sub, None, off * a);
             }
             for c in &n.children {
-                render_node(ctx, c, target, xf, clip);
+                render_node(ctx, c, &mut sub, off * xf, None);
             }
+            if let Some(mut m) = Mask::new(w, h) {
+                m.fill_path(&frame, FillRule::Winding, true, skia_xf(off * a));
+                sub.apply_mask(&m);
+            }
+            target.draw_pixmap(x0, y0, sub.as_ref(), &PixmapPaint::default(), Transform::identity(), clip);
         }
         Kind::Adjust(_) => {}
     }
@@ -927,12 +956,38 @@ pub fn draw_glyphs(target: &mut Pixmap, fl: &crate::text::FrameLayout, fx: Affin
         let a = crate::text::glyph_affine(fx, g);
         target.fill_path(&path, &paint, FillRule::Winding, skia_xf(a), clip);
     }
+    // The letters' own strokes, over them.
+    draw_letter_strokes(target, fl, fx, clip, None);
     for d in &fl.decos {
         let r = Rect::new(d.x0, d.y - d.thick / 2.0, d.x1, d.y + d.thick / 2.0);
         if let Some(p) = to_skia_path(&kurbo::Shape::to_path(&r, 0.1)) {
             paint.set_color(skia_color(d.color));
             target.fill_path(&p, &paint, FillRule::Winding, skia_xf(fx), clip);
         }
+    }
+}
+
+/// The letters' own strokes (Trazado on text): each round every letter that has it, as an
+/// object's stroke is drawn (inside, centred or outside, several lines, dashes, patterns...), on
+/// its own layer when it has an opacity, a blur or a blend mode; `warp` bends the letters' outlines
+/// first (envelope, perspective).
+pub fn draw_letter_strokes(target: &mut Pixmap, fl: &crate::text::FrameLayout, fx: Affine, clip: Option<&Mask>, warp: Option<&dyn Fn(&kurbo::BezPath) -> kurbo::BezPath>) {
+    for (ts, letters) in crate::textstroke::outlines(fl) {
+        let letters: Vec<kurbo::BezPath> = match warp {
+            Some(w) => letters.iter().map(|l| w(l)).collect(),
+            None => letters,
+        };
+        let Some(bbox) = crate::textstroke::bounds(&letters) else { continue };
+        let st = &ts.style;
+        let reach = letters.iter().map(|l| crate::strokes::stroke_bounds(l, st)).fold(bbox, |a, b| a.union(b));
+        let dev = fx.transform_rect_bbox(reach).inflate(2.0, 2.0);
+        let mut mix = ts.mix;
+        mix.blur *= avg_scale(fx) as f32;
+        mixed(target, mix, dev, clip, |pm, off, c| {
+            for l in &letters {
+                crate::strokes::draw(pm, l, st, bbox, off * fx, c, true);
+            }
+        });
     }
 }
 

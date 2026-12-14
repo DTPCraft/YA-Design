@@ -147,7 +147,7 @@ la barra (⌃5) con Selección, Celdas, Texto, Mano y Zoom; sus documentos nuevo
 
 ## Pack — embalajes y cajas (hecho)
 
-Notas en research/observe/2026-11-29. Motor propio (src/pack.rs) y modo en la barra (⌃8), con
+Motor propio (src/pack.rs) y modo en la barra (⌃8), con
 Selección, Envase, Texto, Marcos de imagen, Formas y figuras, Mano y Zoom; sus documentos nuevos
 son de Form.
 
@@ -167,7 +167,7 @@ son de Form.
 
 ## Stitch — bordados (hecho)
 
-Notas en research/observe/2026-11-29. Motor propio (src/stitch.rs) y modo en la barra (⌃9), con
+Motor propio (src/stitch.rs) y modo en la barra (⌃9), con
 Selección, Puntadas, Texto, Formas y figuras, Dibujo, Mano y Zoom; sus documentos son de Draw y la
 página es el bastidor.
 
@@ -384,8 +384,7 @@ página es el bastidor.
 - Impresión, Ajuste avanzado: Tintas y tramas en una fila por tinta (casilla, tinta, lineatura,
   ángulo y trama), para CMYK y las tintas planas, sin salirse.
 - Pack: 12 cajas nuevas (fondo automático, fondo 1-2-3, americana, autoarmable, con asa,
-  colgador, expositor, cono, porción de tarta, gema, explosiva y bolsa de compras); notas en
-  research/observe/2026-12-08.
+  colgador, expositor, cono, porción de tarta, gema, explosiva y bolsa de compras).
 - Esquinas de rectángulo: 10 adornos nuevos (cimacio, trébol, hoja, ojiva, arco, lóbulo, corona,
   cola de milano, escalera y concha) con su forma editable con un tirador redondo en el Lienzo y
   con «Forma» en las opciones.
@@ -425,7 +424,7 @@ página es el bastidor.
 - Orden de los modos: Draw, Form y Pixel (los que están activos al empezar), luego AI, Board,
   Chart, Code, Deck, Graph, Font, Math, Pack, Stitch y Trace (Board y Trace no estaban en la
   lista: van en su sitio alfabético). ⌃1…⌃9 siguen ese orden; los demás no tienen atajo.
-- Maquetación y texto (notas en research/observe/2026-12-09/notes-text.md):
+- Maquetación y texto:
   - Notas al pie (al pie de la columna, con filete) y notas al final (tras el texto, con su
     título), con sus opciones (numeración, inicio, reinicio por Lienzo, antes/después del
     número, superíndice, estilo, filete, espacios). Se insertan, editan y eliminan.
@@ -590,6 +589,41 @@ página es el bastidor.
   escribe los estilos como una sola familia (comprobado con el sistema).
 - Math lee mejor las fórmulas: fórmulas difíciles de 19 a 29 de 30, imágenes inclinadas de 4 a
   29 de 30, letra pequeña de 16 a 22 de 26.
+
+## Pedidos del 13 de diciembre de 2026 (hechos el 14 de diciembre)
+
+- Linux: el error «LimitsExceeded … max_texture_dimension_3d» volvía porque el ajuste que pide a la
+  tarjeta gráfica solo lo que su controlador permite se aplicaba únicamente en iPhone, iPad y
+  Android; ahora se aplica en todos los sistemas (src/lib.rs `desktop_graphics`).
+- Arranque más rápido: la ventana aparece un tercio antes y una muestra se abre hasta un 45 %
+  antes (preparación de los glifos de la fuente del sistema corregida en vendor/epaint, barra de
+  menús de macOS sin construir dos veces, perfiles de color leídos en segundo plano, Vulkan
+  primero en Windows y Linux con vuelta a todo si no está). `YADESIGN_TIMING=1` mide cada etapa.
+- Cuchilla: arrastrar corta en línea recta; con ⌥ (Alt) corta a mano alzada. Cuchilla, Borrador y
+  Geometría conservan las curvas originales cortadas en los cruces (src/bezbool.rs): sin nodos de
+  más.
+- Motivos a lo largo del trazado: se curvan con el trazado y sus esquinas (src/motifbend.rs).
+- Herramienta «Objetos en trazado» (al final del grupo Recortar): copias de lo elegido a lo largo
+  de un trazado, vivas, con cantidad o espaciado (que se cambia al momento y arrastrando en el
+  Lienzo), alineadas o rectas, desplazamiento, inicio y fin, invertir y convertir en objetos.
+- Herramienta «Generador de formas» (al final del grupo Pluma): resalta las zonas de las formas
+  que se solapan, une las que se pulsan o arrastran y, con ⌥, las quita.
+- El texto, entero o por caracteres, admite un trazado con todas las opciones del Trazado.
+- Edición de nodos: arrastrar sobre un objeto relleno elige los nodos con un recuadro; las flechas
+  mueven los nodos elegidos; ⌥ y doble clic sobre varios nodos muestran tiradores para girarlos y
+  escalarlos con su punto central; un tramo entre dos nodos se arrastra sin mover el objeto; los
+  botones se llaman Unir, Separar y Cerrar. Las puntas y marcadores hechos con la selección
+  conservan sus nodos.
+- Math: con la herramienta Fórmula, la imagen elegida sigue elegida con sus tiradores, la fórmula
+  o gráfica hecha queda elegida, y un clic en una fórmula la edita (en una gráfica, sus ajustes).
+  Lectura de imágenes reales (capturas web, JPEG, fotos con sombra y grano, fórmulas entre texto,
+  gráficas con leyendas, rejillas y curvas discontinuas) con los signos del estilo tipográfico
+  clásico (assets/mathocr, licencia GUST): lecturas exactas de 44,5 % a 70,6 % en un conjunto de
+  1440 imágenes; avisa con claridad cuando no puede leerla.
+- Pixel: doble clic en una imagen la abre con sus capas (las herramientas crean subcapas en ella;
+  Capas las muestra, oculta y bloquea); un clic fuera la cierra. Los menús solo de Pixel se
+  atenúan fuera de Pixel o sin imagen elegida; «Tamaño de imagen» y «Tamaño del lienzo» actúan
+  sobre la imagen elegida.
 
 ## Plataformas
 

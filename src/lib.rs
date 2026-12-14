@@ -17,6 +17,9 @@ mod curvefit;
 mod autoframe;
 mod app;
 mod booleans;
+mod bezbool;
+mod motifbend;
+mod onpath;
 mod brand;
 mod colormgmt;
 mod colorui;
@@ -96,6 +99,7 @@ mod ops2;
 mod paints;
 mod palettes;
 mod panels;
+mod picture;
 mod print;
 mod printsys;
 mod print_preview;
@@ -124,7 +128,9 @@ mod textimport;
 pub mod docimport;
 mod textpanels;
 mod textpath;
+mod textstroke;
 mod shapes2;
+mod shapebuilder;
 mod shapelib;
 mod snapping;
 mod spell;
@@ -145,8 +151,21 @@ mod vfx;
 use eframe::egui;
 use std::path::PathBuf;
 
+/// When the program started, and whether to tell how long each stage of starting takes
+/// (YADESIGN_TIMING=1 prints it, to keep the start quick).
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// With YADESIGN_TIMING=1: how long after the start `stage` was reached.
+pub(crate) fn startup_mark(stage: &str) {
+    if std::env::var_os("YADESIGN_TIMING").is_some() {
+        let t = STARTED.get_or_init(std::time::Instant::now).elapsed();
+        eprintln!("arranque: {stage} a los {} ms", t.as_millis());
+    }
+}
+
 /// Runs YA! Design with the program's arguments (desktop, iOS and iPadOS).
 pub fn run() -> eframe::Result<()> {
+    STARTED.get_or_init(std::time::Instant::now);
     let args: Vec<String> = std::env::args().collect();
     // macOS: started from the bare program file, YA! Design runs again from an app bundle beside
     // it, so the system (and YA! Font) knows it as YA! Design.
@@ -179,6 +198,7 @@ pub fn run() -> eframe::Result<()> {
             }
         }
     }
+    warm_up();
     let screenshot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Documents given on the command line (or by the Finder) open at start.
     let mut open: Vec<PathBuf> = vec![];
@@ -194,6 +214,12 @@ pub fn run() -> eframe::Result<()> {
         }
         if !a.starts_with("--") && !a.starts_with("-psn") {
             open.push(PathBuf::from(a));
+        }
+    }
+    // --studio: its sample is made on another thread while the window opens.
+    if open.is_empty() {
+        if let Some(name) = args.iter().position(|a| a == "--studio").and_then(|i| args.get(i + 1)) {
+            sample::make_ahead(app::studio_persona(name));
         }
     }
     // YADESIGN_WINDOW=WxH opens the window at another size (checks of small screens).
@@ -242,21 +268,142 @@ pub fn run() -> eframe::Result<()> {
     let mut options = eframe::NativeOptions { viewport, ..Default::default() };
     #[cfg(target_os = "macos")]
     {
-        if screenshot.is_some() {
-            options.event_loop_builder = Some(Box::new(|b| {
+        let quiet = screenshot.is_some();
+        // The menu bar is made by the program itself, right after the window first shows, so the
+        // plain one winit makes (and this one replaces) is left out; only the test of the window's
+        // own menu bar (no system bar made) keeps it.
+        let own_menu = !std::env::var("YADESIGN_TEST").is_ok_and(|t| t.starts_with("objmenu"));
+        if quiet || own_menu {
+            options.event_loop_builder = Some(Box::new(move |b| {
                 use winit::platform::macos::EventLoopBuilderExtMacOS;
-                b.with_activate_ignoring_other_apps(false);
+                if quiet {
+                    b.with_activate_ignoring_other_apps(false);
+                }
+                if own_menu {
+                    b.with_default_menu(false);
+                }
             }));
         }
     }
+    startup_mark("antes de abrir la ventana");
+    if std::env::var_os("YADESIGN_TIMING").is_some() {
+        options.window_builder = Some(Box::new(|b| {
+            startup_mark("creando la ventana");
+            b
+        }));
+    }
     #[cfg(target_os = "ios")]
     mobile_graphics(&mut options.wgpu_options);
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let native = native_graphics();
+        desktop_graphics(&mut options.wgpu_options, native);
+        // Vulkan alone starts sooner; if it can't show the window (no Vulkan chip), the window
+        // opens again (it was never shown) with every kind of graphics, as before.
+        if native.is_some() {
+            let again = (options.viewport.clone(), screenshot.clone(), open.clone());
+            let created = std::cell::Cell::new(false);
+            let created_ref = &created;
+            let first = eframe::run_native(
+                brand::NAME,
+                options,
+                Box::new(move |cc| {
+                    created_ref.set(true);
+                    Ok(Box::new(app::App::new(cc, screenshot, open)))
+                }),
+            );
+            if created.get() || !matches!(first, Err(eframe::Error::Wgpu(_))) {
+                return first;
+            }
+            let (viewport, screenshot, open) = again;
+            let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+            desktop_graphics(&mut options.wgpu_options, None);
+            return eframe::run_native(brand::NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, open)))));
+        }
+    }
     eframe::run_native(brand::NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, open)))))
+}
+
+/// What the first picture needs from the disk, read on another thread while the window and the
+/// graphics get ready: the colour profiles installed (the start window lists them).
+fn warm_up() {
+    std::thread::spawn(|| {
+        icc::installed();
+    });
+}
+
+/// wgpu's checks of indirect drawing make two extra GPU programs whenever it starts; nothing in
+/// YA! Design draws that way, so they are left out (WGPU_VALIDATION_INDIRECT_CALL=1 still asks for them).
+fn graphics_flags() -> eframe::wgpu::InstanceFlags {
+    let mut flags = eframe::wgpu::InstanceFlags::from_build_config();
+    flags.remove(eframe::wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    flags.with_env()
+}
+
+/// The graphics tried alone first on Windows, Linux and the BSDs: Vulkan. wgpu lists it before
+/// Direct3D 12 and OpenGL and takes the first real chip it finds, so wherever a chip offers Vulkan
+/// the choice is the same one as before, without setting up (and listing the chips of) the others.
+/// macOS has only Metal. None when WGPU_BACKEND chooses them by hand.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn native_graphics() -> Option<eframe::wgpu::Backends> {
+    use eframe::wgpu::Backends;
+    if cfg!(target_os = "macos") || Backends::from_env().is_some() {
+        None
+    } else {
+        Some(Backends::VULKAN)
+    }
+}
+
+/// Computers ask the graphics chip only for what its driver says it can give. egui's own request
+/// asks for the desktop defaults (3D textures of 2048 px, among others), and some Linux drivers
+/// (virtual machines, older or small chips) allow less — 512 — so the app couldn't start
+/// («LimitsExceeded … max_texture_dimension_3d»). YA! Design only draws 2D pictures, so it asks for
+/// the basic limits at the screen's own resolution, or, if even those are too much for the driver,
+/// for exactly what the driver offers.
+/// `native`: only those graphics, on a real graphics chip that can show the window (else
+/// `run_native` fails and the window opens again with every kind, as egui chooses).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn desktop_graphics(cfg: &mut eframe::WgpuConfiguration, native: Option<eframe::wgpu::Backends>) {
+    use eframe::egui_wgpu::WgpuSetup;
+    use eframe::wgpu;
+    if let WgpuSetup::CreateNew(new) = &mut cfg.wgpu_setup {
+        new.instance_descriptor.flags = graphics_flags();
+        if let Some(backends) = native {
+            new.instance_descriptor.backends = backends;
+            // The same order as egui's own choice: the dedicated chip first (or the built-in
+            // one, when asked to save power); never a software one.
+            let low_power = new.power_preference == wgpu::PowerPreference::LowPower;
+            let rank = move |t: wgpu::DeviceType| match t {
+                wgpu::DeviceType::DiscreteGpu => Some(if low_power { 1 } else { 0 }),
+                wgpu::DeviceType::IntegratedGpu => Some(if low_power { 0 } else { 1 }),
+                _ => None,
+            };
+            new.native_adapter_selector = Some(std::sync::Arc::new(move |adapters: &[wgpu::Adapter], surface: Option<&wgpu::Surface<'_>>| {
+                adapters
+                    .iter()
+                    .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
+                    .filter_map(|a| rank(a.get_info().device_type).map(|r| (r, a)))
+                    .min_by_key(|(r, _)| *r)
+                    .map(|(_, a)| a.clone())
+                    .ok_or_else(|| "sin tarjeta gráfica propia del sistema".to_string())
+            }));
+        }
+        new.device_descriptor = std::sync::Arc::new(|adapter: &wgpu::Adapter| {
+            startup_mark("tarjeta gráfica elegida");
+            let offered = adapter.limits();
+            // OpenGL drivers get the WebGL 2 level, which every one of them gives.
+            let base = if adapter.get_info().backend == wgpu::Backend::Gl { wgpu::Limits::downlevel_webgl2_defaults() } else { wgpu::Limits::downlevel_defaults() };
+            let wanted = base.using_resolution(offered.clone());
+            let required_limits = if wanted.check_limits(&offered) { wanted } else { offered };
+            wgpu::DeviceDescriptor { label: Some("YA! Design"), required_limits, ..Default::default() }
+        });
+    }
 }
 
 /// Android: the activity's entry point (the `mobile` package builds it into the APK).
 #[cfg(target_os = "android")]
 pub fn run_android(app: winit::platform::android::activity::AndroidApp) -> eframe::Result<()> {
+    warm_up();
     let mut options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     mobile_graphics(&mut options.wgpu_options);
     eframe::run_native(brand::NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, None, vec![])))))
@@ -269,12 +416,14 @@ pub fn run_android(app: winit::platform::android::activity::AndroidApp) -> efram
 fn mobile_graphics(cfg: &mut eframe::WgpuConfiguration) {
     use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
     use eframe::wgpu;
-    cfg.wgpu_setup = WgpuSetup::CreateNew(WgpuSetupCreateNew {
+    let mut new = WgpuSetupCreateNew {
         device_descriptor: std::sync::Arc::new(|adapter: &wgpu::Adapter| wgpu::DeviceDescriptor {
             label: Some("YA! Design"),
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         }),
         ..WgpuSetupCreateNew::without_display_handle()
-    });
+    };
+    new.instance_descriptor.flags = graphics_flags();
+    cfg.wgpu_setup = WgpuSetup::CreateNew(new);
 }

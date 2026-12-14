@@ -56,8 +56,10 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         // export:<extension>: «Exportar» open on that format (app.rs).
         Ok(t) if t.starts_with("export:") => return,
         Ok(t) if t.starts_with("tool:") || t.starts_with("palette:") || matches!(t, "guides" | "seltext" | "widths" | "startform" | "docsetup" | "textframe" | "canvassize" | "imagesize" | "pages" | "tracecurves" | "traceresult" | "traceapply" | "traceplace" | "textpath" | "tabruler" | "fillgizmo" | "gradmove" | "arrowedit" | "strokepanel" | "dashes" | "effects" | "repeat" | "repeatgrid" | "scrollstrips" | "graphkinds" | "graphedit" | "graphtype" | "graphexpand" | "chartkinds" | "chartdata" | "chartsel" | "chartpart" | "chartexpand" | "graphline" | "graphmove" | "tablemode" | "tabledialog" | "tablestyles" | "overflow" | "cornerlines" | "linepatterns" | "fxwarp" | "stylecolor" | "threads" | "gradplus" | "stepper" | "packkinds" | "pack3d" | "stitchsample" | "stitchsim" | "stitchdesign" | "stitchkinds" | "chartframe" | "graphframe" | "arrowmade" | "arrowmenu" | "arrowmenupic" | "objmenu" | "objmenupic" | "cornereditor" | "cornercustom" | "outlinefit") || t.starts_with("pack3d:") || t.starts_with("graphshow:") => return,
-        // Math mode reading a picture: app.rs puts the picture and what is read beside it.
-        Ok("mathread" | "mathgraph") => return,
+        // Math mode reading a picture, and its Fórmula tool: mathui.rs does the steps.
+        Ok(t) if t.starts_with("math") => return,
+        // Pixel's pictures with layers send their own events (src/picture.rs).
+        Ok(t) if t.starts_with("pic") => return,
         // The tab ruler (topbar.rs types in the first text frame): =tabdrag takes the first tab
         // and drags it to the right, still held for the picture; =tabhover rests on the left
         // indent's triangle. YADESIGN_DEBUG_CURSOR=1 prints the pointer the ruler asks for.
@@ -106,7 +108,7 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         }
         // Mezclar, the Lienzo's orientation and objects dragged onto another Lienzo send their own
         // events (src/blends.rs, src/pagemove.rs).
-        Ok(t) if t.starts_with("mezclar") || t.starts_with("orient") || t.starts_with("pagedrag") || t.starts_with("corte") => return,
+        Ok(t) if t.starts_with("mezclar") || t.starts_with("orient") || t.starts_with("pagedrag") || t.starts_with("corte") || t.starts_with("generador") || t.starts_with("trazotexto") => return,
         // The Pen and the node operations send their own events (src/pennodes.rs).
         Ok(t) if t.starts_with("pluma:") => return,
         Ok("pixelview") => {
@@ -1336,7 +1338,7 @@ fn trace_checks(r: &mut Vec<String>) {
     let (ce, cs) = (exact.as_ref().map(coverage).unwrap_or(0.0), stacked.as_ref().map(coverage).unwrap_or(0.0));
     if std::env::var_os("YADESIGN_DEBUG").is_some() {
         if let Some(pm) = stacked.as_ref().and_then(|t| crate::trace::render(t, 1.0)) {
-            let _ = pm.save_png("research/checks/trace/stacked-test.png");
+            let _ = pm.save_png(std::env::temp_dir().join("yadesign-stacked-test.png"));
             let bad: Vec<(u32, u32, u8)> = (0..pm.height()).flat_map(|y| (0..pm.width()).map(move |x| (x, y))).filter_map(|(x, y)| pm.pixel(x, y).filter(|p| p.alpha() < 250).map(|p| (x, y, p.alpha()))).take(40).collect();
             eprintln!("partial pixels: {bad:?}");
         }
@@ -2649,7 +2651,7 @@ fn cut_fit_checks(r: &mut Vec<String>) {
     let ft = FIT_TOL / 10.0;
     let ring = Node::new(1, "Círculo", Kind::Shape(ShapeData { geom: Geom::Ellipse { w: 200.0, h: 200.0 }, fill: Paint::Solid(Rgba::BLACK), stroke: StrokeStyle::default(), xf: Xf::translate(100.0, 100.0), frame: false }));
     let ring_o = crate::booleans::node_outline(&ring).unwrap_or_default();
-    let left_of = |n: &Node, nib: &BezPath| crate::cuttools::erase_vector(n, &merge_areas(&[(nib.clone(), false)], ft)).flatten().and_then(|m| crate::booleans::node_outline(&m)).unwrap_or_default();
+    let left_of = |n: &Node, nib: &BezPath| crate::cuttools::erase_vector(n, nib, &merge_areas(&[(nib.clone(), false)], ft)).flatten().and_then(|m| crate::booleans::node_outline(&m)).unwrap_or_default();
     let nib = crate::cuttools::eraser_outline(&[Point::new(80.0, 190.0), Point::new(320.0, 215.0)], 16.0, false, 1.0).unwrap_or_default();
     let exact_ring = run_polygons(BoolOp::Subtract, &[flatten_tol(&ring_o, 1e-3), merge_areas(&[(nib.clone(), false)], 1e-3)]).into_iter().next().unwrap_or_default();
     let before = run(BoolOp::Subtract, &[flatten(&ring_o), flatten(&nib)]).into_iter().next().map(|p| node_count(&p)).unwrap_or(0);
@@ -2679,6 +2681,416 @@ fn cut_fit_checks(r: &mut Vec<String>) {
     ok &= pieces == 2 && !quads && on_curve <= 0.1 && lost.abs() <= 0.3 && line_nodes <= 8;
     report.push(format!("borrador línea en S {pieces} piezas, {line_nodes} nodos (tenía {}) a {on_curve:.3} pt, longitud perdida de más {lost:.3} pt", node_count(&s_curve)));
     check(&format!("cuchilla, borrador y geometría: curvas cúbicas de pocos nodos, a menos de 0,1 pt ({})", report.join("; ")), ok, r);
+}
+
+/// Geometría, the Cuchilla and the Borrador keep the curves: every node of what they leave is an
+/// original node or a place where two outlines cross (nothing else), and it lies on the exact
+/// result (within 0.01 pt): a rectangle minus a circle, two overlapping circles added, a star cut
+/// by a straight and by a freehand knife, a circle erased across, an S curve erased in the middle
+/// and a word's overlapping letters united.
+fn exact_cut_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
+    use crate::booleans::{flatten, flatten_tol, merge_areas, run, run_polygons, BoolOp, FIT_TOL};
+    use crate::curvefit::{node_count, stray};
+    use kurbo::{BezPath, PathEl, Rect, Shape as _};
+    fn nodes_of(p: &BezPath) -> Vec<Point> {
+        p.elements().iter().filter_map(|e| match e {
+            PathEl::MoveTo(q) | PathEl::LineTo(q) | PathEl::QuadTo(_, q) | PathEl::CurveTo(_, _, q) => Some(*q),
+            PathEl::ClosePath => None,
+        }).collect()
+    }
+    // Each outline of the inputs on its own (a crossing is between two of them).
+    fn outlines_of(p: &BezPath) -> Vec<BezPath> {
+        let mut out: Vec<BezPath> = vec![];
+        for el in p.elements() {
+            if matches!(el, PathEl::MoveTo(_)) || out.is_empty() {
+                out.push(BezPath::new());
+            }
+            if let Some(o) = out.last_mut() {
+                o.push(*el);
+            }
+        }
+        out
+    }
+    fn polyline(p: &BezPath) -> Vec<(Point, Point)> {
+        let mut segs = vec![];
+        let (mut start, mut last) = (Point::ZERO, Point::ZERO);
+        kurbo::flatten(p.elements().iter().copied(), 1e-3, |el| match el {
+            PathEl::MoveTo(q) => {
+                start = q;
+                last = q;
+            }
+            PathEl::LineTo(q) => {
+                segs.push((last, q));
+                last = q;
+            }
+            PathEl::ClosePath => segs.push((last, start)),
+            _ => {}
+        });
+        segs
+    }
+    let near = |q: Point, segs: &[(Point, Point)]| {
+        segs.iter().any(|(a, b)| {
+            let d = *b - *a;
+            let l2 = d.hypot2();
+            let t = if l2 > 0.0 { ((q - *a).dot(d) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            (*a + d * t).distance(q) < 0.01
+        })
+    };
+    // The result's nodes that are neither an original node nor a crossing of two outlines.
+    let excess = |res: &BezPath, inputs: &[&BezPath]| -> usize {
+        let originals: Vec<Point> = inputs.iter().flat_map(|p| nodes_of(p)).collect();
+        let lines: Vec<Vec<(Point, Point)>> = inputs.iter().flat_map(|p| outlines_of(p)).map(|o| polyline(&o)).collect();
+        nodes_of(res).into_iter().filter(|q| !originals.iter().any(|o| o.distance(*q) < 1e-6) && lines.iter().filter(|l| near(*q, l)).count() < 2).count()
+    };
+    let err = |res: &BezPath, exact: &BezPath| stray(res, exact, 0.002).max(stray(exact, res, 0.002));
+    let exact = |op: BoolOp, items: &[&BezPath]| run_polygons(op, &items.iter().map(|p| flatten_tol(p, 1e-3)).collect::<Vec<_>>()).into_iter().next().unwrap_or_default();
+    let before = |op: BoolOp, items: &[&BezPath]| crate::booleans::run_fit_contours(op, &items.iter().map(|p| flatten_tol(p, FIT_TOL / 10.0)).collect::<Vec<_>>(), FIT_TOL / 10.0).into_iter().next().map(|p| node_count(&p)).unwrap_or(0);
+    let placed = |g: &Geom, x: f64, y: f64| {
+        let mut b = g.to_bez();
+        b.apply_affine(Affine::translate((x, y)));
+        b
+    };
+    let mut ok = true;
+    let mut report: Vec<String> = vec![];
+    let judge = |name: &str, res: &BezPath, exact: &BezPath, inputs: &[&BezPath], was: usize, ideal: Option<usize>| -> (bool, String) {
+        let (nodes, extra, e) = (node_count(res), excess(res, inputs), err(res, exact));
+        let quads = res.elements().iter().any(|e| matches!(e, PathEl::QuadTo(..)));
+        let fine = !res.elements().is_empty() && extra == 0 && e <= 0.01 && !quads && ideal.is_none_or(|i| nodes <= i);
+        (fine, format!("{name}: {nodes} nodos{} (antes {was}), {extra} de más, a {e:.4} pt{}", ideal.map(|i| format!(" de {i} necesarios")).unwrap_or_default(), if fine { "" } else { " ✗" }))
+    };
+    let mut put = |(fine, line): (bool, String)| {
+        ok &= fine;
+        report.push(line);
+    };
+    // A square minus a circle over its top right corner: 3 corners, 2 crossings, 2 of the
+    // circle's nodes.
+    let square = placed(&Geom::Rect { w: 220.0, h: 220.0, r: 0.0, rc: None, ck: None }, 120.0, 120.0);
+    let circle = placed(&Geom::Ellipse { w: 120.0, h: 120.0 }, 260.0, 80.0);
+    // Each node once (an outline's last node is its first).
+    let unique = |p: &BezPath| {
+        let mut v: Vec<Point> = vec![];
+        for q in nodes_of(p) {
+            if !v.iter().any(|o| o.distance(q) < 1e-6) {
+                v.push(q);
+            }
+        }
+        v
+    };
+    let circle_nodes_in = unique(&circle).iter().filter(|p| p.x > 120.0 && p.x < 340.0 && p.y > 120.0 && p.y < 340.0).count();
+    let res = crate::booleans::run_fit(BoolOp::Subtract, &[square.clone(), circle.clone()]).into_iter().next().unwrap_or_default();
+    put(judge("rectángulo menos círculo", &res, &exact(BoolOp::Subtract, &[&square, &circle]), &[&square, &circle], before(BoolOp::Subtract, &[&square, &circle]), Some(3 + 2 + circle_nodes_in)));
+    // Two circles added: each one's nodes outside the other and the 2 crossings.
+    let (c1, c2) = (placed(&Geom::Ellipse { w: 160.0, h: 160.0 }, 100.0, 400.0), placed(&Geom::Ellipse { w: 160.0, h: 160.0 }, 210.0, 430.0));
+    let outside = |p: &BezPath, c: Point| unique(p).iter().filter(|q| q.distance(c) > 80.0 + 1e-6).count();
+    let ideal = outside(&c1, Point::new(290.0, 510.0)) + outside(&c2, Point::new(180.0, 480.0)) + 2;
+    let res = crate::booleans::run_fit(BoolOp::Add, &[c1.clone(), c2.clone()]).into_iter().next().unwrap_or_default();
+    put(judge("dos círculos unidos", &res, &exact(BoolOp::Add, &[&c1, &c2]), &[&c1, &c2], before(BoolOp::Add, &[&c1, &c2]), Some(ideal)));
+    // A star cut by the straight knife, and by a freehand one.
+    let nd = crate::sample::NewDoc { title: "Cortar".into(), kind: DocKind::Vector, w: 595.0, h: 842.0, pages: 1, facing: false, margins: 36.0, columns: 1, gutter: 12.0, bleed: 0.0, dpi: 300.0, unit: Unit::Mm, color: ColorMode::Rgb, profile: None, transparent: false };
+    let mut tab = DocTab::new(crate::sample::new_document(&nd), None);
+    let star_id = tab.doc.new_id();
+    let star = Geom::Polygon { w: 260.0, h: 250.0, sides: 5, star: true, inner: 0.5, round: 0.0, twist: 0.0 };
+    tab.insert(0, Node::new(star_id, "Estrella", Kind::Shape(ShapeData { geom: star, fill: Paint::Solid(Rgba::BLACK), stroke: StrokeStyle::default(), xf: Xf::translate(100.0, 100.0), frame: false })));
+    let star_o = tab.doc.get(star_id).and_then(crate::booleans::node_outline).unwrap_or_default();
+    tab.sel = vec![star_id];
+    let (a, b) = (Point::new(60.0, 190.0), Point::new(420.0, 250.0));
+    let cuts = crate::cutting::knife_cuts(&tab, 0, a, b);
+    let pieces: Vec<BezPath> = cuts.first().map(|c| c.1.iter().filter_map(crate::booleans::node_outline).collect()).unwrap_or_default();
+    let line = {
+        let d = (b - a) / (b - a).hypot();
+        let mut l = BezPath::new();
+        l.move_to(a - d * 2000.0);
+        l.line_to(b + d * 2000.0);
+        l
+    };
+    let crossings: usize = {
+        let s = polyline(&star_o);
+        s.iter().filter(|(p, q)| ((*p - a).cross(b - a) > 0.0) != ((*q - a).cross(b - a) > 0.0)).count()
+    };
+    let sides: Vec<BezPath> = [1.0, -1.0]
+        .iter()
+        .map(|s: &f64| {
+            let d = (b - a) / (b - a).hypot();
+            let left = kurbo::Vec2::new(d.y, -d.x) * *s;
+            let (p0, p1) = (a - d * 2000.0, b + d * 2000.0);
+            let mut h = BezPath::new();
+            h.move_to(p0);
+            h.line_to(p1);
+            h.line_to(p1 + left * 2000.0);
+            h.line_to(p0 + left * 2000.0);
+            h.close_path();
+            h
+        })
+        .collect();
+    let total: usize = pieces.iter().map(node_count).sum();
+    put((pieces.len() == 2 && total <= 10 + 2 * crossings, format!("estrella cortada en recto: {} piezas, {total} nodos para 10 esquinas y {crossings} cruces", pieces.len())));
+    for (k, p) in pieces.iter().enumerate() {
+        put(judge(&format!("trozo recto {}", k + 1), p, &exact(BoolOp::Intersect, &[&star_o, &sides[k]]), &[&star_o, &line], before(BoolOp::Intersect, &[&star_o, &sides[k]]), None));
+    }
+    // Freehand: a wavy line across it (as drawn: points every few points).
+    let wave: Vec<Point> = (0..=120).map(|i| {
+        let t = i as f64 / 120.0;
+        Point::new(40.0 + 400.0 * t, 230.0 + 40.0 * (t * std::f64::consts::TAU * 1.5).sin())
+    }).collect();
+    let free = crate::cuttools::free_cuts(&tab, 0, &wave).unwrap_or_default();
+    let fpieces: Vec<BezPath> = free.first().map(|c| c.1.iter().filter_map(crate::booleans::node_outline).collect()).unwrap_or_default();
+    let smooth = crate::tools::fit_freehand(&wave, (1.2 / tab.zoom).max(0.2)).to_bez();
+    let halves = crate::cuttools::split_rect(Rect::new(-500.0, -500.0, 1100.0, 1300.0), &smooth).unwrap_or_default();
+    put((fpieces.len() == 2, format!("estrella cortada a mano alzada: {} piezas (la línea, {} nodos)", fpieces.len(), node_count(&smooth))));
+    for (k, p) in fpieces.iter().enumerate() {
+        let op = if k == 0 { BoolOp::Intersect } else { BoolOp::Subtract };
+        put(judge(&format!("trozo a mano alzada {}", k + 1), p, &exact(op, &[&star_o, &halves[0]]), &[&star_o, &smooth], before(op, &[&star_o, &halves[0]]), None));
+    }
+    // The eraser across a circle: its nodes outside the band, 4 crossings and the band's sides.
+    let ft = FIT_TOL / 10.0;
+    let ring = Node::new(1, "Círculo", Kind::Shape(ShapeData { geom: Geom::Ellipse { w: 200.0, h: 200.0 }, fill: Paint::Solid(Rgba::BLACK), stroke: StrokeStyle::default(), xf: Xf::translate(100.0, 100.0), frame: false }));
+    let ring_o = crate::booleans::node_outline(&ring).unwrap_or_default();
+    let nib = crate::cuttools::eraser_outline(&[Point::new(80.0, 190.0), Point::new(320.0, 215.0)], 16.0, false, 1.0).unwrap_or_default();
+    let left = crate::cuttools::erase_vector(&ring, &nib, &merge_areas(&[(nib.clone(), false)], ft)).flatten().and_then(|m| crate::booleans::node_outline(&m)).unwrap_or_default();
+    let exact_ring = run_polygons(BoolOp::Subtract, &[flatten_tol(&ring_o, 1e-3), merge_areas(&[(nib.clone(), false)], 1e-3)]).into_iter().next().unwrap_or_default();
+    let was = run(BoolOp::Subtract, &[flatten(&ring_o), flatten(&nib)]).into_iter().next().map(|p| node_count(&p)).unwrap_or(0);
+    put(judge("círculo borrado de lado a lado", &left, &exact_ring, &[&ring_o, &nib], was, Some(4 + 4 + 2)));
+    // An S curve erased in the middle (over its middle node): two pieces of its own curves, the
+    // ends and the two cuts as nodes.
+    let mut s_curve = BezPath::from_svg("M0 80 C40 -10 120 -10 150 50 S260 120 300 20").unwrap_or_default();
+    s_curve.apply_affine(Affine::translate((40.0, 150.0)));
+    let line_n = Node::new(2, "Línea", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(&s_curve)), fill: Paint::None, stroke: StrokeStyle::solid(Rgba::BLACK, 2.0), xf: Xf::default(), frame: false }));
+    let nib = crate::cuttools::eraser_outline(&[Point::new(190.0, 120.0), Point::new(190.0, 280.0)], 16.0, false, 1.0).unwrap_or_default();
+    let left = crate::cuttools::erase_vector(&line_n, &nib, &merge_areas(&[(nib.clone(), false)], ft)).flatten().and_then(|m| crate::booleans::node_outline(&m)).unwrap_or_default();
+    let on_curve = stray(&left, &s_curve, 1e-4);
+    let parts = left.elements().iter().filter(|e| matches!(e, PathEl::MoveTo(_))).count();
+    let ends_ok = nodes_of(&left).iter().all(|q| nodes_of(&s_curve).iter().any(|o| o.distance(*q) < 1e-6) || nib.contains(*q) || near(*q, &polyline(&nib)));
+    let fine = parts == 2 && node_count(&left) == 4 && on_curve < 1e-3 && ends_ok;
+    put((fine, format!("S borrada en medio: {parts} piezas, {} nodos de 4, sobre la curva a {on_curve:.5} pt{}", node_count(&left), if fine { "" } else { " ✗" })));
+    // A word's letters drawn over each other (tight spacing), united.
+    let mut tab = DocTab::new(crate::sample::new_document(&nd), None);
+    let cf = CharFmt { family: crate::text::DEFAULT_FAMILY.into(), style: "Bold".into(), size: 80.0, tracking: -160.0, color: Rgba::BLACK, ..CharFmt::default() };
+    let (mut n, _) = crate::sample::text_node(&mut tab.doc, "Mezcla", 60.0, 100.0, 500.0, 110.0, vec![Para::new("Mezcla", "[Párrafo básico]", cf, ParaFmt::default())], 1);
+    if let Kind::Text(t) = &mut n.kind {
+        t.kind = TextKind::Artistic;
+    }
+    let tid = tab.insert(0, n);
+    tab.relayout(fonts);
+    let mut glyphs: Vec<BezPath> = vec![];
+    if let Some(Kind::Text(t)) = tab.doc.get(tid).map(|n| &n.kind) {
+        if let Some(fl) = tab.layouts.get(&t.story).and_then(|l| l.frame(tid)) {
+            for g in &fl.glyphs {
+                if let Some(p) = g.font.glyph_path(g.gid) {
+                    let mut b = crate::strokes::skia_to_bez(&p);
+                    b.apply_affine(crate::text::glyph_affine(t.xf.a(), g));
+                    glyphs.push(b);
+                }
+            }
+        }
+    }
+    let refs: Vec<&BezPath> = glyphs.iter().collect();
+    let res = crate::booleans::run_fit(BoolOp::Add, &glyphs).into_iter().next().unwrap_or_default();
+    let own: usize = glyphs.iter().map(node_count).sum();
+    put((glyphs.len() == 6, format!("letras de «Mezcla» ({} con {own} nodos)", glyphs.len())));
+    put(judge("letras unidas", &res, &exact(BoolOp::Add, &refs), &refs, before(BoolOp::Add, &refs), None));
+    check(&format!("geometría, cuchilla y borrador conservan las curvas: nodos solo en los originales y en los cruces ({})", report.join("; ")), ok, r);
+}
+
+/// Motifs along a line bend with it: copies one after another stay inside the band the motif
+/// covers along a half circle (placed whole, their corners would stick out of it), and at a
+/// corner they meet on its mitre (its outer side covered, no wedge left empty), on the Lienzo and
+/// in the PDF.
+fn motif_bend_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
+    use kurbo::{BezPath, PathEl, Shape as _};
+    // A plain bar 2 × 1 as the motif, end to end along the line, 20 pt high.
+    let bar = MotifShape { path: VPath::from_bez(&kurbo::Rect::new(0.0, 0.0, 2.0, 1.0).to_path(0.01)), fill: Paint::Solid(Rgba::BLACK), stroke: None };
+    let m = Motif { name: "Barra".into(), shapes: vec![bar], w: 2.0, h: 1.0, mode: MotifMode::Repeat, size: 4.0, spacing: 0.0, rotate: true, tint: false, ..Motif::default() };
+    let st = StrokeStyle { paint: Paint::Solid(Rgba::BLACK), width: 5.0, motif: Some(m), ..StrokeStyle::default() };
+    let points = |pieces: &[crate::motifbend::MotifPiece]| -> Vec<Point> {
+        let mut v = vec![];
+        for p in pieces {
+            if let crate::motifbend::MotifPiece::Bent(b, ..) = p {
+                v.extend(b.elements().iter().filter_map(|e| match e {
+                    PathEl::MoveTo(q) | PathEl::LineTo(q) => Some(*q),
+                    _ => None,
+                }));
+            }
+        }
+        v
+    };
+    // Along a half circle of radius 60: every point within 10 pt of it.
+    let arc = kurbo::Arc::new((200.0, 200.0), (60.0, 60.0), std::f64::consts::PI, std::f64::consts::PI, 0.0).to_path(0.01);
+    let on_arc = crate::motifbend::motif_pieces(&arc, &st, st.motif.as_ref().unwrap_or(&Motif::default()), 0.01);
+    let pts = points(&on_arc);
+    let stray = pts.iter().map(|p| ((p.distance(Point::new(200.0, 200.0)) - 60.0).abs() - 10.0).max(0.0)).fold(0.0, f64::max);
+    // (The line is followed within its flattening, a quarter of a point here; placed whole, the
+    // bars would stick out 3.4 pt.)
+    let bent = on_arc.iter().all(|p| matches!(p, crate::motifbend::MotifPiece::Bent(..))) && on_arc.len() >= 4 && stray < 0.3;
+    // Along an L: the outer square at its corner is covered.
+    let mut l = BezPath::new();
+    l.move_to((100.0, 400.0));
+    l.line_to((300.0, 400.0));
+    l.line_to((300.0, 600.0));
+    let on_l = crate::motifbend::motif_pieces(&l, &st, st.motif.as_ref().unwrap_or(&Motif::default()), 0.01);
+    let covered = |q: Point| on_l.iter().any(|p| matches!(p, crate::motifbend::MotifPiece::Bent(b, ..) if b.contains(q)));
+    let samples: Vec<Point> = (1..10).flat_map(|i| (1..10).map(move |j| Point::new(300.37 + i as f64 * 0.98, 400.0 - j as f64 * 0.98))).collect();
+    let mitred = samples.iter().all(|q| covered(*q));
+    // Drawn: the corner's outer side dark on the page, and written to the PDF.
+    let nd = crate::sample::NewDoc { title: "Motivos".into(), kind: DocKind::Vector, w: 595.0, h: 842.0, pages: 1, facing: false, margins: 36.0, columns: 1, gutter: 12.0, bleed: 0.0, dpi: 300.0, unit: Unit::Mm, color: ColorMode::Rgb, profile: None, transparent: false };
+    let mut tab = DocTab::new(crate::sample::new_document(&nd), None);
+    let id = tab.doc.new_id();
+    tab.insert(0, Node::new(id, "L", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(&l)), fill: Paint::None, stroke: st.clone(), xf: Xf::default(), frame: false })));
+    tab.relayout(fonts);
+    let ctx = crate::render::Ctx { doc: &tab.doc, fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(1)), grid: None, stitches: false };
+    let pm = crate::render::render_page_image(&ctx, &tab.doc.pages[0], 1.0, false);
+    let dark = pm.as_ref().and_then(|p| p.pixel(307, 396)).is_some_and(|p| p.red() < 60 && p.alpha() > 200);
+    let pdf = crate::pdfwrite::vector_pdf(&tab, fonts, &[0], None, None).len() > 500;
+    // In SVG: each bent piece a path of its own (the line itself left out).
+    let svg = crate::export::svg_page(&tab, 0).matches("<path").count() >= on_l.len();
+    check(&format!("los motivos se doblan a lo largo del trazado: dentro de su banda en la curva (se salen {stray:.3} pt), a inglete en la esquina {mitred}, dibujados {dark}, en PDF {pdf}, en SVG {svg}"), bent && mitred && dark && pdf && svg, r);
+}
+
+/// Objetos en trazado: the chosen objects and their copies laid along a path (each copy the
+/// objects taken from the first place to its own, the places on the path, turned with it and
+/// evenly spaced); by spacing; live when the objects change and when the path moves; the whole
+/// moved without a jump; picked; undone; saved and opened; turned into plain objects.
+fn onpath_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
+    use crate::onpath::OnPath;
+    use kurbo::{BezPath, PathEl};
+    let nd = crate::sample::NewDoc { title: "Trazado".into(), kind: DocKind::Vector, w: 700.0, h: 700.0, pages: 1, facing: false, margins: 36.0, columns: 1, gutter: 12.0, bleed: 0.0, dpi: 300.0, unit: Unit::Mm, color: ColorMode::Rgb, profile: None, transparent: false };
+    let mut tab = DocTab::new(crate::sample::new_document(&nd), None);
+    let curve = BezPath::from_svg("M50 300 C150 150 350 150 450 300 L550 400").unwrap_or_default();
+    let pid = tab.doc.new_id();
+    tab.insert(0, Node::new(pid, "Trazado", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(&curve)), fill: Paint::None, stroke: StrokeStyle::solid(Rgba::BLACK, 1.0), xf: Xf::default(), frame: false })));
+    let add = |tab: &mut DocTab, geom: Geom, at: (f64, f64), c: u32| {
+        let id = tab.doc.new_id();
+        tab.insert(0, Node::new(id, "Pieza", Kind::Shape(ShapeData { geom, fill: Paint::Solid(Rgba::hex(c)), stroke: StrokeStyle::default(), xf: Xf::translate(at.0, at.1), frame: false })))
+    };
+    let sq = add(&mut tab, Geom::Rect { w: 20.0, h: 10.0, r: 0.0, rc: None, ck: None }, (100.0, 500.0), 0xFF3B30);
+    let dot = add(&mut tab, Geom::Ellipse { w: 8.0, h: 8.0 }, (125.0, 501.0), 0x0A84FF);
+    tab.relayout(fonts);
+    tab.snapshot("Objetos en trazado");
+    let g = crate::onpath::make(&mut tab, &[sq, dot], pid, &OnPath { count: 5, ..OnPath::default() }).unwrap_or(0);
+    tab.touch();
+    tab.relayout(fonts);
+    let spec = |t: &DocTab| t.doc.get(g).and_then(|n| n.on_path.as_deref().cloned()).unwrap_or_default();
+    let outline = |t: &DocTab, id: u64| t.doc.get(id).and_then(crate::booleans::node_outline).unwrap_or_default();
+    let pts = |b: &BezPath| -> Vec<Point> { b.elements().iter().flat_map(|e| match e { PathEl::MoveTo(p) | PathEl::LineTo(p) => vec![*p], PathEl::QuadTo(a, p) => vec![*a, *p], PathEl::CurveTo(a, b, p) => vec![*a, *b, *p], _ => vec![] }).collect() };
+    // Each copy: its object taken from the first place to its own (to a millionth of a point).
+    let laid = |t: &DocTab| -> (bool, Vec<kurbo::Affine>) {
+        let s = spec(t);
+        let Some(path) = t.doc.get(s.path).cloned() else { return (false, vec![]) };
+        let places = crate::onpath::slots(&s, &path);
+        let Some(first) = places.first().copied() else { return (false, places) };
+        let mut ok = s.made.len() == (places.len() - 1) * s.items.len();
+        for (k, at) in places.iter().enumerate().skip(1) {
+            for (j, item) in s.items.iter().enumerate() {
+                let Some(copy) = s.made.get((k - 1) * s.items.len() + j) else { return (false, places) };
+                let want: Vec<Point> = pts(&outline(t, *item)).into_iter().map(|p| *at * first.inverse() * p).collect();
+                let got = pts(&outline(t, *copy));
+                ok &= want.len() == got.len() && want.iter().zip(&got).all(|(a, b)| a.distance(*b) < 1e-6);
+            }
+        }
+        (ok, places)
+    };
+    let (copies_ok, places) = laid(&tab);
+    let s0 = spec(&tab);
+    let kids = tab.doc.get(g).map(|n| n.children.len()).unwrap_or(0);
+    // The places: on the path, turned with it, evenly spaced along it from end to end.
+    let track = crate::strokes::Track::of(&curve, 0.001).into_iter().next();
+    let len = track.as_ref().map(|t| t.len()).unwrap_or(0.0);
+    let near_path = |p: Point| track.as_ref().is_some_and(|t| t.pts.windows(2).any(|w| {
+        let d = w[1] - w[0];
+        let u = ((p - w[0]).dot(d) / d.hypot2().max(1e-12)).clamp(0.0, 1.0);
+        (w[0] + d * u).distance(p) < 0.05
+    }));
+    let on_path = places.len() == 5 && places.iter().all(|a| near_path(Point::new(a.as_coeffs()[4], a.as_coeffs()[5])));
+    let ends = places.first().zip(places.last()).is_some_and(|(a, b)| Point::new(a.as_coeffs()[4], a.as_coeffs()[5]).distance(Point::new(50.0, 300.0)) < 0.05 && Point::new(b.as_coeffs()[4], b.as_coeffs()[5]).distance(Point::new(550.0, 400.0)) < 0.05);
+    let turned = places.last().is_some_and(|a| (a.as_coeffs()[1].atan2(a.as_coeffs()[0]) - 45f64.to_radians()).abs() < 1e-3);
+    let made_ok = kids == 11 && s0.made.len() == 8 && copies_ok && on_path && ends && turned;
+    // By spacing: 60 pt apart, as many as fit.
+    if let Some(n) = tab.doc.get_mut(g) {
+        if let Some(s) = n.on_path.as_deref_mut() {
+            s.by_count = false;
+            s.spacing = 60.0;
+        }
+    }
+    tab.touch();
+    tab.relayout(fonts);
+    let (spaced_ok, places) = laid(&tab);
+    let spaced = spaced_ok && places.len() == (len / 60.0).floor() as usize + 1;
+    // Live: the square turned blue, every copy of it too; the path moved, they all go with it.
+    if let Some(Node { kind: Kind::Shape(s), .. }) = tab.doc.get_mut(sq) {
+        s.fill = Paint::Solid(Rgba::hex(0x34C759));
+    }
+    tab.touch();
+    tab.relayout(fonts);
+    let green = spec(&tab).made.iter().step_by(2).all(|c| matches!(tab.doc.get(*c).map(|n| &n.kind), Some(Kind::Shape(s)) if s.fill == Paint::Solid(Rgba::hex(0x34C759))));
+    if let Some(n) = tab.doc.get_mut(pid) {
+        n.transform_by(kurbo::Affine::translate((0.0, 40.0)));
+    }
+    tab.touch();
+    tab.relayout(fonts);
+    let (follow_ok, places) = laid(&tab);
+    let follows = follow_ok && places.first().is_some_and(|a| Point::new(a.as_coeffs()[4], a.as_coeffs()[5]).distance(Point::new(50.0, 340.0)) < 0.05);
+    // The whole group moved: everything moves as much, nothing jumps.
+    let before: Vec<Point> = spec(&tab).items.iter().chain(spec(&tab).made.iter()).flat_map(|id| pts(&outline(&tab, *id))).collect();
+    if let Some(n) = tab.doc.get_mut(g) {
+        n.transform_by(kurbo::Affine::translate((30.0, -20.0)));
+    }
+    tab.touch();
+    tab.relayout(fonts);
+    let after: Vec<Point> = spec(&tab).items.iter().chain(spec(&tab).made.iter()).flat_map(|id| pts(&outline(&tab, *id))).collect();
+    let moved = before.len() == after.len() && before.iter().zip(&after).all(|(a, b)| (*b - *a - kurbo::Vec2::new(30.0, -20.0)).hypot() < 1e-6);
+    // The whole group made twice as big: the objects and their copies too, still along the path.
+    let edge = |t: &DocTab| {
+        let p = pts(&outline(t, sq));
+        if p.len() > 1 { p[0].distance(p[1]) } else { 0.0 }
+    };
+    let edge0 = edge(&tab);
+    if let Some(n) = tab.doc.get_mut(g) {
+        let c = n.page_bounds().map(|b| b.center()).unwrap_or_default().to_vec2();
+        n.transform_by(kurbo::Affine::translate(c) * kurbo::Affine::scale(2.0) * kurbo::Affine::translate(-c));
+    }
+    tab.touch();
+    tab.relayout(fonts);
+    let sized = edge0 > 1.0 && (edge(&tab) - 2.0 * edge0).abs() < 1e-6 && laid(&tab).0;
+    // Picked: a copy picks the whole, an object and the path themselves.
+    let s1 = spec(&tab);
+    let centre = |id: u64| tab.doc.get(id).and_then(|n| n.page_bounds()).map(|b| b.center()).unwrap_or_default();
+    let page = &tab.doc.pages[0];
+    let picked = s1.made.get(4).is_some_and(|c| crate::tools::hit_test(page, centre(*c), 0.5, false) == Some(g)) && crate::tools::hit_test(page, centre(sq), 0.5, false) == Some(sq);
+    // Saved and opened; undone; turned into plain objects.
+    // (As the document file is written and read, then laid out again: the copies where they were.)
+    let reopened = crate::fileio::document_bytes(&tab.doc).ok().and_then(|b| crate::fileio::document_from_bytes(&b).ok()).map(|d| {
+        let mut t2 = DocTab::new(d, None);
+        t2.touch();
+        t2.relayout(fonts);
+        t2
+    });
+    let saved = reopened.as_ref().is_some_and(|t2| t2.doc.get(g).is_some_and(|n| n.on_path.as_deref() == Some(&s1) && n.children.len() == tab.doc.get(g).map(|m| m.children.len()).unwrap_or(0)) && laid(t2).0 && s1.made.iter().all(|c| {
+        let (a, b) = (pts(&outline(&tab, *c)), pts(&outline(t2, *c)));
+        a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| p.distance(*q) < 1e-6)
+    }));
+    let undone = tab.undo() && tab.doc.get(g).is_none() && tab.doc.get(sq).is_some() && tab.doc.get(pid).is_some();
+    let pdf_before = crate::pdfwrite::vector_pdf(&tab, fonts, &[0], None, None).len();
+    let redone = tab.redo() && tab.doc.get(g).is_some_and(|n| n.on_path.is_some());
+    // Exported: the path, the objects and every copy in SVG, and the copies in the PDF.
+    let s2 = spec(&tab);
+    let svg_paths = crate::export::svg_page(&tab, 0).matches("<path").count();
+    let exported = svg_paths > s2.items.len() + s2.made.len() && crate::pdfwrite::vector_pdf(&tab, fonts, &[0], None, None).len() > pdf_before;
+    // The other options: 4 upright, 10 pt off the path, from 20 % to 80 % of it, the other way
+    // round (the first at 80 %, the last at 20 %).
+    if let Some(s) = tab.doc.get_mut(g).and_then(|n| n.on_path.as_deref_mut()) {
+        (s.by_count, s.count, s.turn, s.offset, s.start, s.end, s.reverse) = (true, 4, false, 10.0, 20.0, 80.0, true);
+    }
+    tab.touch();
+    tab.relayout(fonts);
+    let (options_laid, places) = laid(&tab);
+    let track = crate::strokes::Track::of(&outline(&tab, spec(&tab).path), 0.001).into_iter().next();
+    let off = |k: usize, frac: f64| track.as_ref().zip(places.get(k)).is_some_and(|(t, a)| (t.point(t.len() * frac).0.distance(Point::new(a.as_coeffs()[4], a.as_coeffs()[5])) - 10.0).abs() < 0.05);
+    let upright = places.iter().all(|a| a.as_coeffs()[1].abs() < 1e-9 && (a.as_coeffs()[0] - 1.0).abs() < 1e-9) && tab.doc.get(sq).and_then(|n| n.xf()).is_some_and(|a| a.as_coeffs()[1].abs() < 1e-6);
+    let options = options_laid && places.len() == 4 && upright && off(0, 0.8) && off(3, 0.2);
+    crate::onpath::convert(&mut tab.doc, g);
+    tab.touch();
+    tab.relayout(fonts);
+    let plain = tab.doc.get(g).is_some_and(|n| n.on_path.is_none() && n.children.len() > 3);
+    check(&format!("objetos en trazado: {} hijos, copias en su sitio {copies_ok}, sobre el trazado {on_path}, de punta a punta {ends}, girados {turned}; por espaciado {spaced}; vivos (color {green}, trazado movido {follows}, grupo movido {moved}, al doble {sized}); elegidos {picked}; guardados {saved}; deshechos {undone} y rehechos {redone}; exportados {exported} ({svg_paths} trazados en SVG); verticales, desplazados, del 20 al 80 % e invertidos {options}; convertidos {plain}", kids), made_ok && spaced && green && follows && moved && sized && picked && saved && undone && redone && exported && options && plain, r);
 }
 
 /// An artistic text with a contour (Silueta): it stays text, and its contour goes round its
@@ -2743,6 +3155,14 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (name, ok) in crate::guides::self_checks() {
         check(&name, ok, r);
     }
+    // Generador de formas: regions, joining and taking away, lines and gaps.
+    for (name, ok) in crate::shapebuilder::self_checks() {
+        check(&name, ok, r);
+    }
+    // The letters' own strokes: laid out, drawn, in PDF and SVG, saved and read back.
+    for (name, ok) in crate::textstroke::self_checks(fonts) {
+        check(&name, ok, r);
+    }
     // Font families written and read back; snapping turned on and off by blocks.
     for (name, ok) in crate::fontmode::self_checks().into_iter().chain(crate::snapping::self_checks()) {
         check(&name, ok, r);
@@ -2757,8 +3177,15 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     }
     table_and_shape_checks(r);
     blend_and_page_checks(fonts, r);
+    // Pixel: pictures with layers, their sizes, and Pixel's own commands (src/picture.rs).
+    for (name, ok) in crate::picture::self_checks(fonts) {
+        check(&name, ok, r);
+    }
     outline_fit_checks(r);
     cut_fit_checks(r);
+    exact_cut_checks(fonts, r);
+    motif_bend_checks(fonts, r);
+    onpath_checks(fonts, r);
     text_contour_checks(fonts, r);
     // A rectangle turned 30°: its box turns with it, and scaling along its own sides changes its
     // size (not its turn or its outline).

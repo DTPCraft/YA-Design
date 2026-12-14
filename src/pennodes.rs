@@ -135,7 +135,8 @@ pub fn is_end(path: &VPath, s: usize, i: usize) -> bool {
     path.subs.get(s).is_some_and(|sp| !sp.closed && i < sp.nodes.len() && (i == 0 || i + 1 == sp.nodes.len()))
 }
 
-fn reverse(sub: &mut SubPath) {
+/// A part run the other way round (its nodes as they are, each one's handles swapped).
+pub(crate) fn reverse(sub: &mut SubPath) {
     sub.nodes.reverse();
     for nd in &mut sub.nodes {
         std::mem::swap(&mut nd.cin, &mut nd.cout);
@@ -502,6 +503,647 @@ impl App {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Node editing on the Lienzo: a box drawn from inside a filled path chooses its nodes (the path
+// stays where it is), the arrow keys move the chosen nodes, a stretch between two nodes is dragged
+// (a straight one moves parallel with its nodes, a curved one bends under the pointer), and the
+// chosen nodes' own box (⌥ double click on them) scales and turns them about its centre point.
+
+/// How far (screen points) the chosen nodes' box sits out from them: its handles leave the nodes
+/// free, and nodes in a row still have a box.
+const BOX_PAD: f64 = 10.0;
+
+/// The chosen nodes' transform box: it acts on nodes `keys` while they are the ones chosen; they
+/// turn (and, with ⌥, scale) about `pivot`, its centre point (page units, on page `page`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeBox {
+    pub keys: Vec<NodeKey>,
+    pub page: usize,
+    pub pivot: Point,
+}
+
+/// What of the chosen nodes' box a drag holds: a handle (nw, n, ne, e, se, s, sw, w) scales the
+/// nodes, beside a corner they turn, and the centre point moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxPart {
+    Scale(usize),
+    Rotate,
+    Pivot,
+}
+
+/// Where a press with the Node tool lands, past the nodes and their handles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum NodePress {
+    /// A stretch between two nodes of a path being edited: (object, part, its first node, where
+    /// along it from 0 to 1).
+    Segment(u64, usize, usize, f64),
+    /// Inside a path being edited (its fill: `on`) or off everything: a box chooses nodes.
+    Marquee { on: bool },
+    /// Another object: it's picked, as before.
+    Other,
+}
+
+/// The nodes of a path being edited as node editing shows them (a path's own; another shape's,
+/// those of its outline — but rectangles, polygons and stars keep handles of their own), and how
+/// the object places them.
+pub(crate) fn path_of(n: &Node) -> Option<(std::borrow::Cow<'_, VPath>, Affine)> {
+    let Kind::Shape(s) = &n.kind else { return None };
+    if crate::tools::has_shape_handles(&s.geom) {
+        return None;
+    }
+    let p = match &s.geom {
+        Geom::Path(p) => std::borrow::Cow::Borrowed(p),
+        g => std::borrow::Cow::Owned(VPath::from_bez(&g.to_bez())),
+    };
+    Some((p, s.xf.a()))
+}
+
+/// Object `n` with nodes `p` (a shape that wasn't a path becomes one).
+fn with_path(n: &Node, p: VPath) -> Node {
+    let mut m = n.clone();
+    if let Kind::Shape(s) = &mut m.kind {
+        s.geom = Geom::Path(p);
+    }
+    m
+}
+
+/// Puts nodes `which` ((part, node)) of `p` through `m` (the path's own units), handles and all.
+pub fn transform_nodes(p: &mut VPath, which: &[(usize, usize)], m: Affine) {
+    for (s, i) in which {
+        if let Some(nd) = p.subs.get_mut(*s).and_then(|sp| sp.nodes.get_mut(*i)) {
+            for q in [&mut nd.p, &mut nd.cin, &mut nd.cout] {
+                let r = m * Point::new(q[0], q[1]);
+                *q = [r.x, r.y];
+            }
+        }
+    }
+}
+
+/// The nodes of object `id` among `keys` ((part, node)).
+fn keys_of(keys: &[NodeKey], id: u64) -> Vec<(usize, usize)> {
+    keys.iter().filter(|k| k.0 == id).map(|k| (k.1, k.2)).collect()
+}
+
+/// The objects nodes `keys` belong to, each as it is with its nodes as a path (what a drag of
+/// them starts from).
+fn originals(tab: &DocTab, keys: &[NodeKey]) -> Vec<(u64, Node)> {
+    let mut out: Vec<(u64, Node)> = vec![];
+    for (id, ..) in keys {
+        if out.iter().any(|(o, _)| o == id) {
+            continue;
+        }
+        if let Some(n) = tab.doc.get(*id) {
+            if let Some((p, _)) = path_of(n) {
+                let m = with_path(n, p.into_owned());
+                out.push((*id, m));
+            }
+        }
+    }
+    out
+}
+
+/// Nodes `keys` of the objects `orig` (as they were) put through `m` on the page, each in its own
+/// object's units, handles and all.
+pub(crate) fn transform_keys(t: &mut DocTab, orig: &[(u64, Node)], keys: &[NodeKey], m: Affine) {
+    for (id, n) in orig {
+        let mut c = n.clone();
+        if let Kind::Shape(s) = &mut c.kind {
+            let xf = s.xf.a();
+            if let Geom::Path(p) = &mut s.geom {
+                transform_nodes(p, &keys_of(keys, *id), xf.inverse() * m * xf);
+            }
+        }
+        crate::tools::replace_node(&mut t.doc, *id, c);
+    }
+}
+
+/// Nodes `keys` moved `d` on the page, handles and all (each in its own object's units).
+pub(crate) fn nudge_keys(t: &mut DocTab, keys: &[NodeKey], d: kurbo::Vec2) {
+    let orig = originals(t, keys);
+    transform_keys(t, &orig, keys, Affine::translate(d));
+}
+
+/// The box round nodes `keys` on page `page` (their anchors, page units).
+pub(crate) fn node_bounds(tab: &DocTab, keys: &[NodeKey], page: usize) -> Option<kurbo::Rect> {
+    let mut r: Option<kurbo::Rect> = None;
+    let mut seen: Vec<u64> = vec![];
+    for (id, ..) in keys {
+        if seen.contains(id) || tab.page_of(*id) != Some(page) {
+            continue;
+        }
+        seen.push(*id);
+        let Some((p, xf)) = tab.doc.get(*id).and_then(path_of) else { continue };
+        for (s, i) in keys_of(keys, *id) {
+            let Some(nd) = p.subs.get(s).and_then(|sp| sp.nodes.get(i)) else { continue };
+            let q = xf * Point::new(nd.p[0], nd.p[1]);
+            r = Some(r.map_or(kurbo::Rect::from_points(q, q), |r| r.union_pt(q)));
+        }
+    }
+    r
+}
+
+/// The nodes of the paths being edited inside `r` (page units).
+pub(crate) fn nodes_in_box(tab: &DocTab, r: kurbo::Rect) -> Vec<NodeKey> {
+    let mut found = vec![];
+    for id in &tab.sel {
+        let Some((p, xf)) = tab.doc.get(*id).and_then(path_of) else { continue };
+        for (si, sub) in p.subs.iter().enumerate() {
+            for (ni, nd) in sub.nodes.iter().enumerate() {
+                if r.contains(xf * Point::new(nd.p[0], nd.p[1])) {
+                    found.push((*id, si, ni));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The stretch between two nodes of a path being edited under `pos` (screen): (object, part, its
+/// first node, where along it); within 5 points of it, or anywhere on its line when that is wider.
+pub(crate) fn segment_at(tab: &DocTab, rect: Rect, pos: Pos2) -> Option<(u64, usize, usize, f64)> {
+    let at = Point::new(pos.x as f64, pos.y as f64);
+    let mut best: Option<((u64, usize, usize, f64), f64)> = None;
+    for id in &tab.sel {
+        let Some(n) = tab.doc.get(*id) else { continue };
+        let (Some((p, xf)), Some(page)) = (path_of(n), tab.page_of(*id)) else { continue };
+        let a = crate::canvas::xf_to_screen(tab, rect, page) * xf;
+        let line = match &n.kind {
+            Kind::Shape(s) if s.stroke.visible() => (if s.stroke.lines.is_empty() { s.stroke.width } else { 2.0 * s.stroke.band_width() }) * a.determinant().abs().sqrt() / 2.0,
+            _ => 0.0,
+        };
+        let reach = (line + 2.0).max(5.0);
+        let q = |v: [f64; 2]| a * Point::new(v[0], v[1]);
+        for (si, sub) in p.subs.iter().enumerate() {
+            let count = sub.nodes.len();
+            let segs = if sub.closed { count } else { count.saturating_sub(1) };
+            for k in 0..segs {
+                let (n0, n1) = (sub.nodes[k], sub.nodes[(k + 1) % count]);
+                let near = CubicBez::new(q(n0.p), q(n0.cout), q(n1.cin), q(n1.p)).nearest(at, 1e-3);
+                let d = near.distance_sq.sqrt();
+                if d <= reach && best.is_none_or(|b| d < b.1) {
+                    best = Some(((*id, si, k, near.t), d));
+                }
+            }
+        }
+    }
+    best.map(|b| b.0)
+}
+
+/// Where a press with the Node tool at `pt` (page `page`; `pos` on the screen) lands, past the
+/// nodes and their handles: on a stretch between two nodes; inside a path being edited (its fill)
+/// or off everything, where a box chooses nodes; or on another object.
+pub(crate) fn node_press(tab: &DocTab, rect: Rect, page: usize, pt: Point, pos: Pos2) -> NodePress {
+    if let Some((id, s, k, t)) = segment_at(tab, rect, pos) {
+        return NodePress::Segment(id, s, k, t);
+    }
+    let tol = 4.0 / tab.zoom;
+    let hit = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, pt, tol, true));
+    let editing = tab.sel.iter().any(|id| matches!(tab.doc.get(*id).map(|n| &n.kind), Some(Kind::Shape(_))));
+    let on = hit.is_some_and(|id| tab.sel.contains(&id) && tab.doc.get(id).and_then(path_of).is_some());
+    if (hit.is_none() || on) && editing && tab.sel_page() == Some(page) {
+        NodePress::Marquee { on }
+    } else {
+        NodePress::Other
+    }
+}
+
+/// How much of a stretch's bend goes to its end's handle rather than its start's, held at `t`:
+/// near the start its handle alone, near the end the end's alone, shared smoothly between.
+fn bend_weight(t: f64) -> f64 {
+    if t <= 1.0 / 6.0 {
+        0.0
+    } else if t <= 0.5 {
+        ((6.0 * t - 1.0) / 2.0).powi(3) / 2.0
+    } else if t <= 5.0 / 6.0 {
+        (1.0 - ((6.0 * (1.0 - t) - 1.0) / 2.0).powi(3)) / 2.0 + 0.5
+    } else {
+        1.0
+    }
+}
+
+/// After the handle on one side of `nd` moved (`out`: its outgoing one), a smooth node's other
+/// handle turns to stay in line — as long as it was, a symmetric node's as long as the moved one —
+/// where a stretch goes out on that side (`other_side`).
+fn follow(nd: &mut PNode, out: bool, other_side: bool) {
+    if !nd.smooth || nd.connector || !other_side {
+        return;
+    }
+    let (mine, other) = if out { (nd.cout, nd.cin) } else { (nd.cin, nd.cout) };
+    let v = (mine[0] - nd.p[0], mine[1] - nd.p[1]);
+    let len = v.0.hypot(v.1);
+    let olen = if nd.sym { len } else { (other[0] - nd.p[0]).hypot(other[1] - nd.p[1]) };
+    if len < 1e-9 || olen < 1e-9 {
+        return;
+    }
+    let o = [nd.p[0] - v.0 / len * olen, nd.p[1] - v.1 / len * olen];
+    if out {
+        nd.cin = o;
+    } else {
+        nd.cout = o;
+    }
+}
+
+/// Drags the stretch from node `k` of part `s` of `p`, held at `t` along it, by `d` (the path's
+/// own units). A straight one moves with its two nodes, parallel to itself; a curved one bends:
+/// its handles move so the point held follows `d` exactly (the nodes stay). A smooth node at
+/// either end keeps its other handle in line, a connector its handle along the line it meets.
+pub fn drag_segment(p: &mut VPath, s: usize, k: usize, t: f64, d: kurbo::Vec2) {
+    let Some(sub) = p.subs.get_mut(s) else { return };
+    let n = sub.nodes.len();
+    if n < 2 || k >= n || (!sub.closed && k + 1 >= n) {
+        return;
+    }
+    let j = (k + 1) % n;
+    let (a, b) = (sub.nodes[k], sub.nodes[j]);
+    if a.cout == a.p && b.cin == b.p {
+        for i in [k, j] {
+            let nd = &mut sub.nodes[i];
+            for q in [&mut nd.p, &mut nd.cin, &mut nd.cout] {
+                q[0] += d.x;
+                q[1] += d.y;
+            }
+        }
+        return;
+    }
+    // The point at t moves by c0·o0 + c1·o1 when the handles move by o0 and o1.
+    let t = t.clamp(0.04, 0.96);
+    let (c0, c1) = (3.0 * (1.0 - t) * (1.0 - t) * t, 3.0 * (1.0 - t) * t * t);
+    let w = bend_weight(t);
+    // A connector's handle keeps its direction (the line's): only its length changes.
+    let along = |nd: &PNode, h: [f64; 2]| {
+        let v = kurbo::Vec2::new(h[0] - nd.p[0], h[1] - nd.p[1]);
+        (nd.connector && v.hypot() > 1e-9).then(|| v.normalize())
+    };
+    let (o0, o1) = match (along(&a, a.cout), along(&b, b.cin)) {
+        (None, None) => (d * ((1.0 - w) / c0), d * (w / c1)),
+        (Some(u), None) => {
+            let o0 = u * ((1.0 - w) * d.dot(u) / c0);
+            (o0, (d - o0 * c0) / c1)
+        }
+        (None, Some(v)) => {
+            let o1 = v * (w * d.dot(v) / c1);
+            ((d - o1 * c1) / c0, o1)
+        }
+        (Some(u), Some(v)) => {
+            // c0·o0 + c1·o1 = d with each along its line, or as near as two lines in one
+            // direction allow.
+            let det = u.cross(v);
+            if det.abs() > 1e-6 {
+                (u * (d.cross(v) / det / c0), v * (u.cross(d) / det / c1))
+            } else {
+                (u * ((1.0 - w) * d.dot(u) / c0), v * (w * d.dot(v) / c1))
+            }
+        }
+    };
+    let closed = sub.closed;
+    let cout = &mut sub.nodes[k].cout;
+    cout[0] += o0.x;
+    cout[1] += o0.y;
+    let cin = &mut sub.nodes[j].cin;
+    cin[0] += o1.x;
+    cin[1] += o1.y;
+    follow(&mut sub.nodes[k], true, closed || k > 0);
+    follow(&mut sub.nodes[j], false, closed || j + 1 < n);
+}
+
+/// The scaling that takes handle `handle` (nw, n, ne, e, se, s, sw, w) of box `b` to `p`: the
+/// opposite side or corner stays (or `fixed`, the centre point, with ⌥); a corner with ⇧ (`keep`)
+/// keeps the proportions. With its factors across and down.
+pub fn box_scale(b: kurbo::Rect, handle: usize, p: Point, fixed: Option<Point>, keep: bool) -> (Affine, f64, f64) {
+    let c = b.center();
+    let hs = [Point::new(b.x0, b.y0), Point::new(c.x, b.y0), Point::new(b.x1, b.y0), Point::new(b.x1, c.y), Point::new(b.x1, b.y1), Point::new(c.x, b.y1), Point::new(b.x0, b.y1), Point::new(b.x0, c.y)];
+    let h = hs[handle % 8];
+    let f = fixed.unwrap_or(hs[(handle % 8 + 4) % 8]);
+    let (across, down) = (!matches!(handle % 8, 1 | 5), !matches!(handle % 8, 3 | 7));
+    let factor = |on: bool, to: f64, from: f64, at: f64| if on && (from - at).abs() > 1e-9 { (to - at) / (from - at) } else { 1.0 };
+    let (mut sx, mut sy) = (factor(across, p.x, h.x, f.x), factor(down, p.y, h.y, f.y));
+    if keep && across && down {
+        let s = sx.abs().max(sy.abs());
+        sx = s.copysign(sx);
+        sy = s.copysign(sy);
+    }
+    (Affine::translate(f.to_vec2()) * Affine::scale_non_uniform(sx, sy) * Affine::translate(-f.to_vec2()), sx, sy)
+}
+
+/// The turn about `pivot` from where a drag began (`start`) to `p`, in steps of 15° with ⇧, and
+/// its angle (degrees).
+pub fn box_turn(pivot: Point, start: Point, p: Point, steps: bool) -> (Affine, f64) {
+    use std::f64::consts::PI;
+    let mut a = (p.y - pivot.y).atan2(p.x - pivot.x) - (start.y - pivot.y).atan2(start.x - pivot.x);
+    a = (a + PI).rem_euclid(2.0 * PI) - PI;
+    if steps {
+        a = (a / (PI / 12.0)).round() * (PI / 12.0);
+    }
+    (Affine::translate(pivot.to_vec2()) * Affine::rotate(a) * Affine::translate(-pivot.to_vec2()), a.to_degrees())
+}
+
+/// What of the chosen nodes' box (its corners and centre point on the screen) is under `pos`.
+fn box_zone(corners: &[Pos2; 4], pivot: Pos2, pos: Pos2) -> Option<BoxPart> {
+    if pivot.distance(pos) <= 7.0 {
+        return Some(BoxPart::Pivot);
+    }
+    match crate::tools::handle_zone(corners, pos)? {
+        crate::tools::HandleZone::Scale(i) => Some(BoxPart::Scale(i)),
+        crate::tools::HandleZone::Rotate(_) => Some(BoxPart::Rotate),
+        crate::tools::HandleZone::Skew(_) => None,
+    }
+}
+
+impl App {
+    /// The chosen nodes' box while it is on: its page, the box round the nodes (page units) and
+    /// its centre point. Only with the Node tool and while the nodes it was made for (two or
+    /// more) are still the ones chosen.
+    pub(crate) fn node_box_now(&self) -> Option<(usize, kurbo::Rect, Point)> {
+        let nb = self.node_box.as_ref()?;
+        if self.tool() != crate::tools::Tool::Node {
+            return None;
+        }
+        let chosen = self.chosen_keys();
+        if chosen.len() < 2 || chosen.len() != nb.keys.len() || !chosen.iter().all(|k| nb.keys.contains(k)) {
+            return None;
+        }
+        let b = node_bounds(self.tab()?, &chosen, nb.page)?;
+        Some((nb.page, b, nb.pivot))
+    }
+
+    /// The chosen nodes' box on the screen while it is on: its corners (a little out from the
+    /// nodes), its centre point, its page and the box (page units, as far out).
+    fn node_box_screen(&self, rect: Rect) -> Option<([Pos2; 4], Pos2, usize, kurbo::Rect)> {
+        let (page, b, pivot) = self.node_box_now()?;
+        let tab = self.tab()?;
+        let pad = BOX_PAD / tab.zoom.max(1e-9);
+        let bb = b.inflate(pad, pad);
+        let corners = crate::tools::box_corners(crate::canvas::xf_to_screen(tab, rect, page), bb);
+        Some((corners, crate::canvas::page_to_screen(tab, rect, page, pivot), page, bb))
+    }
+
+    /// Whether `pos` (screen) is on one of the chosen nodes.
+    fn on_chosen_node(&self, pos: Pos2) -> bool {
+        let rect = self.canvas_rect;
+        let Some(tab) = self.tab() else { return false };
+        self.chosen_keys().iter().any(|(id, s, i)| {
+            let (Some(n), Some(page)) = (tab.doc.get(*id), tab.page_of(*id)) else { return false };
+            let Some((p, xf)) = path_of(n) else { return false };
+            p.subs.get(*s).and_then(|sp| sp.nodes.get(*i)).is_some_and(|nd| crate::canvas::page_to_screen(tab, rect, page, xf * Point::new(nd.p[0], nd.p[1])).distance(pos) <= 7.0)
+        })
+    }
+
+    /// Whether `pos` (screen) is on a node or a handle of a path being edited.
+    fn on_node_or_handle(&self, pos: Pos2) -> bool {
+        let rect = self.canvas_rect;
+        let Some(tab) = self.tab() else { return false };
+        tab.sel.iter().any(|id| {
+            let (Some(n), Some(page)) = (tab.doc.get(*id), tab.page_of(*id)) else { return false };
+            let Some((p, xf)) = path_of(n) else { return false };
+            let a = crate::canvas::xf_to_screen(tab, rect, page) * xf;
+            p.subs.iter().flat_map(|s| s.nodes.iter()).any(|nd| [nd.p, nd.cin, nd.cout].iter().any(|q| crate::canvas::pt(a * Point::new(q[0], q[1])).distance(pos) <= 7.0))
+        })
+    }
+
+    /// A press with the Node tool on the chosen nodes' box: its centre point or a handle starts
+    /// their drag (true). A press anywhere else but on the chosen nodes ends the box.
+    pub(crate) fn press_node_box(&mut self, pos: Pos2) -> bool {
+        let Some((corners, pivot, page, bb)) = self.node_box_screen(self.canvas_rect) else {
+            self.node_box = None;
+            return false;
+        };
+        if let Some(part) = box_zone(&corners, pivot, pos) {
+            let start = self.to_page(page, pos);
+            let keys = self.chosen_keys();
+            let Some(tab) = self.tab() else { return false };
+            let orig = originals(tab, &keys);
+            self.drag = crate::tools::Drag::NodeBox { page, part, b: bb, start, orig, moved: false };
+            return true;
+        }
+        if !self.on_chosen_node(pos) {
+            self.node_box = None;
+        }
+        false
+    }
+
+    /// A press with the Node tool on stretch `k` (from that node) of part `s` of `id`, at `t`
+    /// along it: its two nodes are chosen (added to those chosen, with ⇧) and a drag reshapes it.
+    pub(crate) fn press_segment(&mut self, id: u64, s: usize, k: usize, t: f64, pos: Pos2, mods: egui::Modifiers) {
+        let Some(tab) = self.tab() else { return };
+        let Some((n, page)) = tab.doc.get(id).zip(tab.page_of(id)) else { return };
+        let Some((p, _)) = path_of(n) else { return };
+        let count = p.subs.get(s).map_or(0, |sp| sp.nodes.len());
+        if count < 2 {
+            return;
+        }
+        let orig = with_path(n, p.into_owned());
+        let start = self.to_page(page, pos);
+        let ends = [(id, s, k), (id, s, (k + 1) % count)];
+        let chosen = self.chosen_keys();
+        if mods.shift {
+            for key in ends {
+                if !self.chosen_keys().contains(&key) {
+                    if let Some(m) = self.node_sel {
+                        self.node_more.push(m);
+                    }
+                    self.node_sel = Some(key);
+                }
+            }
+        } else if !ends.iter().all(|e| chosen.contains(e)) {
+            self.node_sel = Some(ends[0]);
+            self.node_more = vec![ends[1]];
+        }
+        self.drag = crate::tools::Drag::NodeSeg { node: id, sub: s, k, t, start, orig, moved: false };
+    }
+
+    /// A double click with the Node tool, true when taken here: with ⌥ on the chosen nodes (two or
+    /// more), their box with its handles and centre point; on that centre point, back to the
+    /// middle of the box; off the nodes and their handles (on a stretch), nothing — only a double
+    /// click on a node changes its type.
+    pub(crate) fn node_double_click(&mut self, pos: Pos2) -> bool {
+        let rect = self.canvas_rect;
+        if let Some((_, pivot, ..)) = self.node_box_screen(rect) {
+            if pivot.distance(pos) <= 7.0 {
+                if let (Some((_, b, _)), Some(nb)) = (self.node_box_now(), self.node_box.as_mut()) {
+                    nb.pivot = b.center();
+                }
+                return true;
+            }
+        }
+        let keys: Vec<NodeKey> = self.chosen_keys();
+        if self.mods_now.alt && keys.len() >= 2 {
+            let Some(tab) = self.tab() else { return true };
+            let page = tab.page_of(keys[0].0).unwrap_or(0);
+            if let Some(b) = node_bounds(tab, &keys, page) {
+                let pad = BOX_PAD / tab.zoom.max(1e-9);
+                let corners = crate::tools::box_corners(crate::canvas::xf_to_screen(tab, rect, page), b.inflate(pad, pad));
+                if self.on_chosen_node(pos) || crate::tools::in_quad(&corners, pos) {
+                    self.node_box = Some(NodeBox { keys, page, pivot: b.center() });
+                    return true;
+                }
+            }
+        }
+        !self.on_node_or_handle(pos)
+    }
+
+    /// The arrow keys with the Node tool and nodes chosen: those nodes move `dx`, `dy` on the page
+    /// (handles and all), as objects do. True when there were nodes to move.
+    pub(crate) fn nudge_nodes(&mut self, dx: f64, dy: f64) -> bool {
+        if self.tool() != crate::tools::Tool::Node {
+            return false;
+        }
+        let Some(tab) = self.tab() else { return false };
+        let keys: Vec<NodeKey> = self.chosen_keys().into_iter().filter(|k| tab.sel.contains(&k.0)).collect();
+        if keys.is_empty() {
+            return false;
+        }
+        let d = kurbo::Vec2::new(dx, dy);
+        self.edit("Mover nodos", |t| nudge_keys(t, &keys, d));
+        if let Some(nb) = &mut self.node_box {
+            nb.pivot += d;
+        }
+        true
+    }
+
+    /// Drags of node editing on the Lienzo (a stretch, the chosen nodes' box): true when it was
+    /// one of them.
+    pub(crate) fn node_drag_to(&mut self, pos: Pos2, mods: egui::Modifiers) -> bool {
+        use crate::tools::Drag;
+        if !matches!(self.drag, Drag::NodeSeg { .. } | Drag::NodeBox { .. }) {
+            return false;
+        }
+        let mut drag = std::mem::replace(&mut self.drag, Drag::None);
+        let ai = self.active;
+        match &mut drag {
+            Drag::NodeSeg { node, sub, k, t, start, orig, moved } => {
+                if let Some(page) = self.docs[ai].page_of(*node) {
+                    let p = self.to_page(page, pos);
+                    if *moved || p != *start {
+                        let mut n = orig.clone();
+                        if let Kind::Shape(s) = &mut n.kind {
+                            let inv = s.xf.a().inverse();
+                            let d = inv * p - inv * *start;
+                            if let Geom::Path(path) = &mut s.geom {
+                                drag_segment(path, *sub, *k, *t, d);
+                            }
+                        }
+                        let tab = &mut self.docs[ai];
+                        if !*moved {
+                            tab.snapshot("Editar tramo");
+                            *moved = true;
+                        }
+                        crate::tools::replace_node(&mut tab.doc, *node, n);
+                        tab.touch();
+                    }
+                }
+            }
+            Drag::NodeBox { page, part, b, start, orig, moved } => {
+                let p = self.to_page(*page, pos);
+                if *part == BoxPart::Pivot {
+                    let q = self.snapped(*page, p, &[], mods);
+                    if let Some(nb) = &mut self.node_box {
+                        nb.pivot = q;
+                    }
+                } else if *moved || p != *start {
+                    let pivot = self.node_box.as_ref().map_or(b.center(), |nb| nb.pivot);
+                    let keys = self.node_box.as_ref().map(|nb| nb.keys.clone()).unwrap_or_default();
+                    let (m, label, turn) = match *part {
+                        BoxPart::Scale(h) => (box_scale(*b, h, p, mods.alt.then_some(pivot), mods.shift).0, "Escalar nodos", None),
+                        _ => {
+                            let (m, deg) = box_turn(pivot, *start, p, mods.shift);
+                            (m, "Rotar nodos", Some(deg))
+                        }
+                    };
+                    let tab = &mut self.docs[ai];
+                    if !*moved {
+                        tab.snapshot(label);
+                        *moved = true;
+                    }
+                    transform_keys(tab, orig, &keys, m);
+                    tab.touch();
+                    self.hint = match turn {
+                        Some(deg) => format!("Rotación {deg:.1}°"),
+                        None => {
+                            let k = tab.doc.unit.pts(tab.doc.dpi);
+                            let r = node_bounds(tab, &keys, *page).unwrap_or_default();
+                            format!("An {:.1}  Al {:.1} {}", r.width() / k, r.height() / k, tab.doc.unit.short())
+                        }
+                    };
+                }
+            }
+            _ => {}
+        }
+        if matches!(self.drag, Drag::None) {
+            self.drag = drag;
+        }
+        true
+    }
+
+    /// The end of a drag of node editing (a stretch, the chosen nodes' box): true when it was one.
+    pub(crate) fn node_release(&mut self) -> bool {
+        use crate::tools::Drag;
+        if !matches!(self.drag, Drag::NodeSeg { .. } | Drag::NodeBox { .. }) {
+            return false;
+        }
+        let drag = std::mem::replace(&mut self.drag, Drag::None);
+        self.hint.clear();
+        self.snap_lines.clear();
+        self.snap_node = None;
+        self.snap_kind = None;
+        if matches!(drag, Drag::NodeSeg { moved: true, .. } | Drag::NodeBox { moved: true, .. }) {
+            if let Some(t) = self.tab_mut() {
+                t.touch();
+            }
+        }
+        true
+    }
+
+    /// The chosen nodes' box (⌥ double click on them): a dashed outline a little out from them, a
+    /// handle at each corner and side to scale them, a round one beside each corner to turn them,
+    /// and the centre point they turn about; the pointer shows what each does.
+    pub(crate) fn paint_node_box(&self, ui: &egui::Ui, painter: &egui::Painter, view: Rect) {
+        let Some((corners, pivot, ..)) = self.node_box_screen(view) else { return };
+        let (sel_c, _, _) = crate::app::overlay_colors(&self.pal);
+        for i in 0..4 {
+            painter.extend(egui::Shape::dashed_line(&[corners[i], corners[(i + 1) % 4]], Stroke::new(1.0, sel_c), 4.0, 3.0));
+        }
+        let hs = crate::tools::quad_handles(&corners);
+        let mid = crate::tools::quad_center(&corners);
+        let out = |i: usize| {
+            let d = hs[i] - mid;
+            if d.length() > 1e-3 {
+                d.normalized()
+            } else {
+                Vec2::new(0.0, -1.0)
+            }
+        };
+        for i in [0, 2, 4, 6] {
+            let at = hs[i] + out(i) * crate::tools::ZONE_OUT;
+            painter.circle_filled(at, 4.0, Color32::WHITE);
+            painter.circle_stroke(at, 4.0, Stroke::new(1.4, sel_c));
+        }
+        for h in hs {
+            painter.rect_filled(Rect::from_center_size(h, Vec2::splat(7.0)), egui::CornerRadius::same(2), sel_c);
+        }
+        painter.circle_stroke(pivot, 5.0, Stroke::new(1.5, sel_c));
+        painter.circle_filled(pivot, 1.6, sel_c);
+        for d in [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)] {
+            painter.line_segment([pivot - d * 9.5, pivot - d * 5.0], Stroke::new(1.2, sel_c));
+            painter.line_segment([pivot + d * 5.0, pivot + d * 9.5], Stroke::new(1.2, sel_c));
+        }
+        let hover = ui.ctx().input(|i| i.pointer.hover_pos()).filter(|p| view.contains(*p));
+        let zone = match &self.drag {
+            crate::tools::Drag::NodeBox { part, .. } => Some(*part),
+            crate::tools::Drag::None => hover.and_then(|p| box_zone(&corners, pivot, p)),
+            _ => None,
+        };
+        match (zone, hover) {
+            (Some(BoxPart::Scale(i)), Some(_)) => ui.ctx().set_cursor_icon(crate::tools::resize_cursor(out(i))),
+            (Some(BoxPart::Rotate), Some(p)) => {
+                let i = [0usize, 2, 4, 6].into_iter().min_by(|a, b| hs[*a].distance(p).total_cmp(&hs[*b].distance(p))).unwrap_or(0);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+                crate::canvas::rotate_glyph(painter, p, out(i), sel_c);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The checks of --selftest for the Pen's node types, its closing drag, «Unir nodos» and
 /// deleting a node: (what, passed).
 pub fn checks() -> Vec<(String, bool)> {
@@ -627,6 +1269,277 @@ pub fn checks() -> Vec<(String, bool)> {
         let line = corner.subs[0].nodes.iter().all(|n| n.cin == n.p && n.cout == n.p);
         out.push((format!("nodos: borrar un nodo reajusta el tramo a la curva (dividida y borrada {e1:.5} pt; media circunferencia de radio 100: {e2:.2} pt, sin reajuste {naive:.0} pt)"), e1 < 0.01 && e2 < 2.5 && naive > 20.0 && upright && smooth && line));
     }
+    out.extend(editing_checks());
+    out
+}
+
+/// A document of one 400 × 300 Lienzo for the checks.
+fn check_tab() -> DocTab {
+    let nd = crate::sample::NewDoc {
+        title: "Nodos".into(),
+        kind: DocKind::Vector,
+        w: 400.0,
+        h: 300.0,
+        pages: 1,
+        facing: false,
+        margins: 0.0,
+        columns: 1,
+        gutter: 0.0,
+        bleed: 0.0,
+        dpi: 300.0,
+        unit: Unit::Pt,
+        color: ColorMode::Rgb,
+        profile: None,
+        transparent: false,
+    };
+    DocTab::new(crate::sample::new_document(&nd), None)
+}
+
+/// A path put on the checks' Lienzo.
+fn add_shape(tab: &mut DocTab, name: &str, p: VPath, fill: Paint, stroke: StrokeStyle, xf: Xf) -> u64 {
+    let id = tab.doc.new_id();
+    tab.insert(0, Node::new(id, name, Kind::Shape(ShapeData { geom: Geom::Path(p), fill, stroke, xf, frame: false })));
+    id
+}
+
+/// An object's nodes as node editing shows them, placed on the page.
+fn placed(tab: &DocTab, id: u64) -> Option<VPath> {
+    let (p, xf) = path_of(tab.doc.get(id)?)?;
+    Some(VPath { subs: parts_into(&p, xf, Affine::IDENTITY) })
+}
+
+/// The checks' filled shape: six nodes (four symmetric, two corners), closed.
+fn blob() -> VPath {
+    let s = |p: [f64; 2], cin: [f64; 2], cout: [f64; 2]| PNode { p, cin, cout, smooth: true, sym: true, connector: false };
+    let nodes = vec![
+        s([90.0, 150.0], [90.0, 190.0], [90.0, 110.0]),
+        s([150.0, 70.0], [110.0, 70.0], [190.0, 70.0]),
+        PNode::corner(260.0, 80.0),
+        s([320.0, 150.0], [320.0, 110.0], [320.0, 190.0]),
+        s([250.0, 230.0], [290.0, 230.0], [210.0, 230.0]),
+        PNode::corner(150.0, 220.0),
+    ];
+    VPath { subs: vec![SubPath { nodes, closed: true }] }
+}
+
+/// The checks' open line: a straight stretch, a curve, a straight stretch.
+fn tramo_path() -> VPath {
+    let nd = |p: [f64; 2], cin: [f64; 2], cout: [f64; 2]| PNode { p, cin, cout, smooth: false, sym: false, connector: false };
+    let nodes = vec![PNode::corner(60.0, 220.0), nd([140.0, 120.0], [140.0, 120.0], [180.0, 60.0]), nd([260.0, 120.0], [220.0, 60.0], [260.0, 120.0]), PNode::corner(340.0, 220.0)];
+    VPath { subs: vec![SubPath { nodes, closed: false }] }
+}
+
+/// The checks' arrowhead drawn as a shape: five nodes (cusps, a symmetric and a smooth one),
+/// curves, its tip on the right.
+fn arrow_shape() -> VPath {
+    let nd = |p: [f64; 2], cin: [f64; 2], cout: [f64; 2], smooth: bool, sym: bool| PNode { p, cin, cout, smooth, sym, connector: false };
+    let nodes = vec![
+        nd([320.0, 150.0], [270.0, 168.0], [270.0, 132.0], false, false),
+        nd([170.0, 80.0], [215.0, 100.0], [170.0, 80.0], false, false),
+        nd([205.0, 150.0], [195.0, 120.0], [215.0, 180.0], true, true),
+        nd([170.0, 220.0], [170.0, 220.0], [215.0, 200.0], false, false),
+        nd([262.0, 178.0], [240.0, 188.0], [295.0, 163.0], true, false),
+    ];
+    VPath { subs: vec![SubPath { nodes, closed: true }] }
+}
+
+/// How far path `b` is from `a` scaled and moved onto it by their boxes, node for node (each part
+/// either way round), handles too; infinite when their parts, nodes or kinds of node differ.
+fn scaled_gap(a: &VPath, b: &VPath) -> f64 {
+    let (ba, bb) = (kurbo::Shape::bounding_box(&a.to_bez()), kurbo::Shape::bounding_box(&b.to_bez()));
+    if a.subs.len() != b.subs.len() || ba.width() <= 1e-12 {
+        return f64::INFINITY;
+    }
+    let s = bb.width() / ba.width();
+    let map = |q: [f64; 2]| [(q[0] - ba.x0) * s + bb.x0, (q[1] - ba.y0) * s + bb.y0];
+    let mut worst = 0.0f64;
+    for (sa, sb) in a.subs.iter().zip(&b.subs) {
+        if sa.nodes.len() != sb.nodes.len() || sa.closed != sb.closed {
+            return f64::INFINITY;
+        }
+        let gap = |x: &SubPath| {
+            x.nodes.iter().zip(&sb.nodes).fold(0.0f64, |w, (p, q)| {
+                if p.smooth != q.smooth || p.sym != q.sym || p.connector != q.connector {
+                    return f64::INFINITY;
+                }
+                [(p.p, q.p), (p.cin, q.cin), (p.cout, q.cout)].iter().fold(w, |w, (u, v)| {
+                    let m = map(*u);
+                    w.max((m[0] - v[0]).hypot(m[1] - v[1]))
+                })
+            })
+        };
+        let mut back = sa.clone();
+        reverse(&mut back);
+        worst = worst.max(gap(sa).min(gap(&back)));
+    }
+    worst
+}
+
+/// The checks of node editing on the Lienzo: a box from inside a filled path, the arrow keys, the
+/// chosen nodes' box, a stretch dragged, the Nodos buttons' names, an arrowhead from objects.
+fn editing_checks() -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = vec![];
+    let fill = Paint::Solid(Rgba::hex(0xA9D2F5));
+    let line = StrokeStyle::solid(Rgba::hex(0x1C3D6E), 2.0);
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9;
+    let turned = Xf::from(Affine::translate((200.0, 150.0)) * Affine::rotate(0.3) * Affine::scale_non_uniform(1.2, 0.9) * Affine::translate((-200.0, -150.0)));
+    // 1. A filled path being edited: a press inside it starts a box (on it), its edge is a
+    // stretch, off everything a box too (off it); the box chooses the nodes it covers.
+    {
+        let mut tab = check_tab();
+        let id = add_shape(&mut tab, "Forma", blob(), fill.clone(), line.clone(), Xf::default());
+        tab.sel = vec![id];
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0));
+        let press = |p: Point| node_press(&tab, rect, 0, p, crate::canvas::page_to_screen(&tab, rect, 0, p));
+        let inside = press(Point::new(210.0, 160.0)) == NodePress::Marquee { on: true };
+        let mid = CubicBez::new(Point::new(260.0, 80.0), Point::new(260.0, 80.0), Point::new(320.0, 110.0), Point::new(320.0, 150.0)).eval(0.5);
+        let edge = matches!(press(mid), NodePress::Segment(i, 0, 2, t) if i == id && (t - 0.5).abs() < 0.01);
+        let off = press(Point::new(20.0, 20.0)) == NodePress::Marquee { on: false };
+        let found = nodes_in_box(&tab, kurbo::Rect::from_points(Point::new(210.0, 160.0), Point::new(340.0, 60.0)));
+        let kept = placed(&tab, id) == Some(blob());
+        out.push(("nodos: en un objeto con relleno, arrastrar desde dentro traza un recuadro que elige los nodos que cubre (no toma ni mueve el objeto); su borde es un tramo".into(), inside && edge && off && found == vec![(id, 0, 2), (id, 0, 3)] && kept));
+    }
+    // 2. The arrow keys: the chosen nodes of a turned and stretched path move as far on the page,
+    // handles and all; the others and the object's placing stay. A shape's node too (it becomes
+    // a path).
+    {
+        let mut tab = check_tab();
+        let id = add_shape(&mut tab, "Forma", blob(), fill.clone(), line.clone(), turned);
+        let e = tab.doc.new_id();
+        tab.insert(0, Node::new(e, "Elipse", Kind::Shape(ShapeData { geom: Geom::Ellipse { w: 100.0, h: 60.0 }, fill: fill.clone(), stroke: line.clone(), xf: Xf::translate(20.0, 30.0), frame: false })));
+        tab.sel = vec![id, e];
+        let (before, ell) = (placed(&tab, id), placed(&tab, e));
+        let d = kurbo::Vec2::new(3.0, 20.0);
+        nudge_keys(&mut tab, &[(id, 0, 2), (id, 0, 3), (e, 0, 0)], d);
+        let (after, ell2) = (placed(&tab, id), placed(&tab, e));
+        let mut ok = matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Shape(s)) if s.xf == turned);
+        if let (Some(b), Some(a), Some(eb), Some(ea)) = (before, after, ell, ell2) {
+            for (i, (nb, na)) in b.subs[0].nodes.iter().zip(&a.subs[0].nodes).enumerate() {
+                let m = if i == 2 || i == 3 { d } else { kurbo::Vec2::ZERO };
+                ok &= [(nb.p, na.p), (nb.cin, na.cin), (nb.cout, na.cout)].iter().all(|(u, v)| (u[0] + m.x - v[0]).abs() < 1e-9 && (u[1] + m.y - v[1]).abs() < 1e-9);
+            }
+            ok &= near([eb.subs[0].nodes[0].p[0] + d.x, eb.subs[0].nodes[0].p[1] + d.y], ea.subs[0].nodes[0].p) && near(eb.subs[0].nodes[1].p, ea.subs[0].nodes[1].p);
+            ok &= matches!(tab.doc.get(e).map(|n| &n.kind), Some(Kind::Shape(s)) if matches!(s.geom, Geom::Path(_)));
+        } else {
+            ok = false;
+        }
+        out.push(("nodos: las flechas mueven los nodos elegidos (con sus manejadores) lo mismo que a un objeto; el objeto no se mueve".into(), ok));
+    }
+    // 3. The chosen nodes' box: a corner handle scales from the opposite corner (⇧ in proportion,
+    // ⌥ from the centre point), beside a corner they turn about the centre point (⇧ by 15°); on a
+    // turned path only the chosen nodes change, handles and all.
+    {
+        let b = kurbo::Rect::new(0.0, 0.0, 100.0, 50.0);
+        let pn = |p: Point| [p.x, p.y];
+        let (m, sx, sy) = box_scale(b, 4, Point::new(150.0, 100.0), None, false);
+        let corner = near(pn(m * Point::new(100.0, 50.0)), [150.0, 100.0]) && near(pn(m * Point::ZERO), [0.0, 0.0]) && (sx - 1.5).abs() < 1e-12 && (sy - 2.0).abs() < 1e-12;
+        let (_, kx, ky) = box_scale(b, 4, Point::new(150.0, 60.0), None, true);
+        let keep = (kx - 1.5).abs() < 1e-12 && (ky - 1.5).abs() < 1e-12;
+        let (m2, ..) = box_scale(b, 3, Point::new(150.0, 25.0), Some(Point::new(50.0, 25.0)), false);
+        let from_pivot = near(pn(m2 * Point::new(0.0, 10.0)), [-50.0, 10.0]) && near(pn(m2 * Point::new(50.0, 25.0)), [50.0, 25.0]);
+        let (r, deg) = box_turn(Point::ZERO, Point::new(10.0, 0.0), Point::new(0.0, 10.0), false);
+        let turn = (deg - 90.0).abs() < 1e-9 && near(pn(r * Point::new(5.0, 0.0)), [0.0, 5.0]);
+        let steps = (box_turn(Point::ZERO, Point::new(10.0, 0.0), Point::new(10.0, 3.0), true).1 - 15.0).abs() < 1e-9;
+        let mut tab = check_tab();
+        let id = add_shape(&mut tab, "Forma", blob(), fill.clone(), line.clone(), turned);
+        tab.sel = vec![id];
+        let keys = [(id, 0, 1), (id, 0, 2)];
+        let before = placed(&tab, id);
+        let orig = originals(&tab, &keys);
+        let pivot = Point::new(200.0, 100.0);
+        let (q, _) = box_turn(pivot, pivot + kurbo::Vec2::new(10.0, 0.0), pivot + kurbo::Vec2::new(0.0, 10.0), false);
+        transform_keys(&mut tab, &orig, &keys, q);
+        let after = placed(&tab, id);
+        let mut doc_ok = before.is_some() && after.is_some();
+        if let (Some(b), Some(a)) = (before, after) {
+            for (i, (nb, na)) in b.subs[0].nodes.iter().zip(&a.subs[0].nodes).enumerate() {
+                let to = |u: [f64; 2]| if i == 1 || i == 2 { pn(q * Point::new(u[0], u[1])) } else { u };
+                doc_ok &= [(nb.p, na.p), (nb.cin, na.cin), (nb.cout, na.cout)].iter().all(|(u, v)| (to(*u)[0] - v[0]).abs() < 1e-9 && (to(*u)[1] - v[1]).abs() < 1e-9);
+            }
+        }
+        out.push(("nodos: la caja de los nodos elegidos (⌥ doble clic) los escala (⇧ en proporción, ⌥ desde el centro) y los gira alrededor de su centro (⇧ de 15° en 15°), con sus manejadores".into(), corner && keep && from_pivot && turn && steps && doc_ok));
+    }
+    // 4. A stretch dragged: a straight one moves parallel with its two nodes; a curved one bends
+    // so the point held follows the pointer exactly, its nodes still; a smooth node keeps its
+    // handles in line, a connector its handle along the line.
+    {
+        let q = |v: [f64; 2]| Point::new(v[0], v[1]);
+        let cb = |p: &VPath, k: usize| {
+            let n = &p.subs[0].nodes;
+            CubicBez::new(q(n[k].p), q(n[k].cout), q(n[k + 1].cin), q(n[k + 1].p))
+        };
+        let mut a = VPath { subs: vec![SubPath { nodes: vec![PNode::corner(0.0, 0.0), PNode::corner(100.0, 0.0), PNode { p: [200.0, 50.0], cin: [150.0, 80.0], cout: [200.0, 50.0], smooth: false, sym: false, connector: false }], closed: false }] };
+        let third = a.subs[0].nodes[2];
+        drag_segment(&mut a, 0, 0, 0.5, kurbo::Vec2::new(10.0, 30.0));
+        let s = &a.subs[0].nodes;
+        let straight = s[0].p == [10.0, 30.0] && s[1].p == [110.0, 30.0] && s[1].cout == s[1].p && s[2] == third;
+        let curve = |n1: PNode| VPath { subs: vec![SubPath { nodes: vec![PNode { p: [0.0, 0.0], cin: [0.0, 0.0], cout: [30.0, -60.0], smooth: false, sym: false, connector: false }, n1, PNode { p: [400.0, 0.0], cin: [370.0, 60.0], cout: [400.0, 0.0], smooth: false, sym: false, connector: false }], closed: false }] };
+        let mut worst = 0.0f64;
+        let mut ok = straight;
+        for (n1, t, d) in [
+            (PNode { p: [200.0, 0.0], cin: [170.0, -60.0], cout: [200.0, 0.0], smooth: false, sym: false, connector: false }, 0.3, kurbo::Vec2::new(5.0, -40.0)),
+            (PNode { p: [200.0, 0.0], cin: [170.0, -60.0], cout: [230.0, 60.0], smooth: true, sym: true, connector: false }, 0.6, kurbo::Vec2::new(0.0, 20.0)),
+            (PNode { p: [200.0, 0.0], cin: [150.0, 0.0], cout: [200.0, 0.0], smooth: true, sym: false, connector: true }, 0.5, kurbo::Vec2::new(0.0, -30.0)),
+        ] {
+            let mut c = curve(n1);
+            let target = cb(&c, 0).eval(t) + d;
+            drag_segment(&mut c, 0, 0, t, d);
+            worst = worst.max((cb(&c, 0).eval(t) - target).hypot());
+            let m = c.subs[0].nodes[1];
+            ok &= c.subs[0].nodes[0].p == [0.0, 0.0] && m.p == [200.0, 0.0] && c.subs[0].nodes[2] == curve(n1).subs[0].nodes[2];
+            let (vi, vo) = ((m.cin[0] - m.p[0], m.cin[1] - m.p[1]), (m.cout[0] - m.p[0], m.cout[1] - m.p[1]));
+            if n1.smooth && !n1.connector {
+                ok &= (vi.0 * vo.1 - vi.1 * vo.0).abs() < 1e-9 && vi.0 * vo.0 + vi.1 * vo.1 < 0.0 && (vi.0.hypot(vi.1) - vo.0.hypot(vo.1)).abs() < 1e-9;
+            }
+            if n1.connector {
+                ok &= m.cin[1].abs() < 1e-9 && m.cin[0] < 200.0 && m.cout == m.p;
+            }
+        }
+        out.push((format!("nodos: arrastrar un tramo (recto: se mueve paralelo con sus dos nodos; curvo: se dobla y pasa bajo el puntero, desvío {worst:.1e} pt) no mueve el objeto"), ok && worst < 1e-9));
+    }
+    // 5. The Nodos buttons' names (their help says what they do).
+    {
+        use crate::palettes::NodeOp;
+        let named = |o: NodeOp, name: &str, says: &str| NodeOp::ALL.iter().any(|x| x.0 == o && x.1 == name && x.2.contains(says));
+        let ok = named(NodeOp::Join, "Unir", "Une los dos extremos") && named(NodeOp::Break, "Separar", "Abre el trayecto") && named(NodeOp::Close, "Cerrar", "tramo recto");
+        out.push(("nodos: los botones se llaman «Unir», «Separar» y «Cerrar» y su ayuda dice lo que hacen".into(), ok));
+    }
+    // 6. An arrowhead from objects keeps their own nodes: the same nodes and kinds, the shape only
+    // scaled and placed (a turned, stretched shape); a ring's hole stays a hole; lines without
+    // fill make an arrowhead drawn as a line.
+    {
+        let mut tab = check_tab();
+        let id = add_shape(&mut tab, "Punta", arrow_shape(), Paint::Solid(Rgba::hex(0xE8590C)), StrokeStyle::default(), turned);
+        tab.sel = vec![id];
+        let m = crate::arrowedit::selection_marker(&tab, "Punta 1");
+        let page = placed(&tab, id);
+        let gap = match (&m, &page) {
+            (Ok(m), Some(p)) => scaled_gap(p, &m.path),
+            _ => f64::INFINITY,
+        };
+        let same = m.as_ref().is_ok_and(|m| m.path.subs.iter().map(|s| s.nodes.len()).sum::<usize>() == 5 && !m.outline);
+        // A ring: two circles one way round in one path (filled even-odd, a hole in the middle).
+        let circle = |r: f64| VPath::from_bez(&kurbo::Shape::to_path(&kurbo::Circle::new((200.0, 150.0), r), 0.1)).subs;
+        let mut ring = VPath { subs: circle(80.0) };
+        ring.subs.extend(circle(40.0));
+        let count = ring.subs.iter().map(|s| s.nodes.len()).sum::<usize>();
+        let rid = add_shape(&mut tab, "Anillo", ring, fill.clone(), StrokeStyle::default(), Xf::default());
+        tab.sel = vec![rid];
+        let rm = crate::arrowedit::selection_marker(&tab, "Punta 2");
+        let hole = rm.as_ref().is_ok_and(|m| {
+            let b = m.path.to_bez();
+            let bb = kurbo::Shape::bounding_box(&b);
+            let c = bb.center();
+            m.path.subs.iter().map(|s| s.nodes.len()).sum::<usize>() == count && kurbo::Shape::winding(&b, c) == 0 && kurbo::Shape::winding(&b, c + kurbo::Vec2::new(bb.width() * 0.375, 0.0)) != 0
+        });
+        // An open line without fill: drawn as a line, with its three nodes.
+        let v = VPath { subs: vec![SubPath { nodes: vec![PNode::corner(0.0, 0.0), PNode::corner(40.0, 20.0), PNode::corner(0.0, 40.0)], closed: false }] };
+        let lid = add_shape(&mut tab, "Línea", v, Paint::None, StrokeStyle::solid(Rgba::BLACK, 3.0), Xf::default());
+        tab.sel = vec![lid];
+        let lm = crate::arrowedit::selection_marker(&tab, "Punta 3");
+        let lined = lm.as_ref().is_ok_and(|m| m.outline && m.path.subs.len() == 1 && m.path.subs[0].nodes.len() == 3);
+        out.push((format!("puntas: crear una punta de flecha con la selección conserva los nodos del objeto (5 → {}, los mismos tipos; forma solo escalada, desvío {gap:.1e}); el hueco de un anillo sigue hueco; una línea sin relleno da una punta de línea", m.as_ref().map(|m| m.path.subs.iter().map(|s| s.nodes.len()).sum::<usize>()).unwrap_or(0)), same && gap < 1e-9 && hole && lined));
+    }
     out
 }
 
@@ -640,7 +1553,16 @@ pub fn checks() -> Vec<(String, bool)> {
 /// - `pluma:nodes`: a path in node editing with a node chosen (the «Nodos» section); whatever of
 ///   it runs past the options bar is printed.
 /// - `pluma:join`: two open paths whose ends lie on each other, both in node editing, a box
-///   drawn round those ends, then «Unir nodos».
+///   drawn round those ends, then «Unir».
+/// - `pluma:recuadro`: a filled shape in node editing: a box dragged from inside it chooses two
+///   nodes, a click inside lets them go, the box again, then one with ⇧ held for the picture.
+/// - `pluma:flechas`: two nodes of a turned shape chosen, → three times and ⇧↓ twice.
+/// - `pluma:caja`: three nodes chosen, ⌥ double click on one (their box), its centre point
+///   dragged, its right handle dragged out, a turn of 30° from beside a corner, the pointer then
+///   beside another corner. `pluma:cajafin`: the box, Esc, the box again, a click inside.
+/// - `pluma:tramo`: a line's straight stretch dragged down, then its curve dragged up.
+/// - `pluma:punta`: an arrowhead made from a shape of five nodes, on a line's end, its editor open.
+/// Each prints what it found (PLUMA_…).
 fn test() -> String {
     std::env::var("YADESIGN_TEST").ok().filter(|t| t.starts_with("pluma:")).unwrap_or_default()
 }
@@ -663,6 +1585,9 @@ type M2 = (egui::Modifiers, egui::Modifiers);
 impl App {
     /// The checks' pointer and keys, frame by frame (a sixtieth of a second each).
     pub(crate) fn pen_test_input(&mut self, raw: &mut egui::RawInput) {
+        if self.node_test_input(raw) {
+            return;
+        }
         let test = test();
         if !matches!(test.as_str(), "pluma:keys" | "pluma:close" | "pluma:closedrag" | "pluma:join") {
             return;
@@ -738,6 +1663,9 @@ impl App {
 
     /// The checks' documents, tools and reports.
     pub(crate) fn pen_test_step(&mut self) {
+        if self.node_test_step() {
+            return;
+        }
         let test = test();
         if test.is_empty() {
             return;
@@ -862,5 +1790,316 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+/// The node editing checks run in the window (YADESIGN_TEST=pluma:recuadro, …; see test()).
+const NODE_TESTS: [&str; 6] = ["pluma:recuadro", "pluma:flechas", "pluma:caja", "pluma:cajafin", "pluma:tramo", "pluma:punta"];
+
+/// What the node editing checks keep between frames: the nodes before a step (page units), where
+/// along a stretch it was held, and the two points of a drag planned on the chosen nodes' box
+/// (with the frame it begins).
+static KEEP: std::sync::Mutex<Option<VPath>> = std::sync::Mutex::new(None);
+static HELD: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
+static PLAN: std::sync::Mutex<Option<(u64, Pos2, Pos2)>> = std::sync::Mutex::new(None);
+
+/// The turned shapes' placing in the window checks.
+fn turned_xf() -> Xf {
+    Xf::from(Affine::translate((200.0, 150.0)) * Affine::rotate(0.26) * Affine::scale(0.9) * Affine::translate((-200.0, -150.0)))
+}
+
+impl App {
+    /// The pointer and keys of the node editing checks, frame by frame (a sixtieth of a second
+    /// each). True when the test is one of them.
+    fn node_test_input(&mut self, raw: &mut egui::RawInput) -> bool {
+        use egui::Modifiers as M;
+        let test = test();
+        if !NODE_TESTS.contains(&test.as_str()) {
+            return false;
+        }
+        raw.time = Some(self.frame_no as f64 / 60.0);
+        let Some(tab) = self.tab() else { return true };
+        let rect = self.canvas_rect;
+        let at = |p: (f64, f64)| crate::canvas::page_to_screen(tab, rect, 0, Point::new(p.0, p.1));
+        let f = self.frame_no;
+        let mut ev: Vec<egui::Event> = vec![];
+        let mut mods = M::NONE;
+        let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: M::NONE };
+        // A drag from `a` to `b` from frame f0, keys `k` held; let go at f0 + 12 unless `hold`.
+        let drag = |f0: u64, a: Pos2, b: Pos2, k: M, hold: bool, ev: &mut Vec<egui::Event>, mods: &mut M| {
+            if f >= f0 && (hold || f <= f0 + 12) {
+                *mods = k;
+            }
+            if f == f0 {
+                ev.push(egui::Event::PointerMoved(a));
+            } else if f == f0 + 1 {
+                ev.push(button(a, true));
+            } else if f > f0 + 1 && f <= f0 + 11 {
+                ev.push(egui::Event::PointerMoved(a + (b - a) * ((f - f0 - 1) as f32 / 10.0)));
+            } else if f == f0 + 12 {
+                ev.push(egui::Event::PointerMoved(b));
+                if !hold {
+                    ev.push(button(b, false));
+                }
+            }
+        };
+        // A click at `a` from frame f0, keys `k` held (`double`: another one three frames later).
+        let click = |f0: u64, a: Pos2, k: M, double: bool, ev: &mut Vec<egui::Event>, mods: &mut M| {
+            if f >= f0 && f <= f0 + 6 {
+                *mods = k;
+            }
+            if f == f0 {
+                ev.push(egui::Event::PointerMoved(a));
+            } else if f == f0 + 1 || (double && f == f0 + 4) {
+                ev.push(button(a, true));
+            } else if f == f0 + 2 || (double && f == f0 + 5) {
+                ev.push(button(a, false));
+            }
+        };
+        let key = |f0: u64, k: egui::Key, m: M, ev: &mut Vec<egui::Event>, mods: &mut M| {
+            if f == f0 || f == f0 + 1 {
+                *mods = m;
+                ev.push(egui::Event::Key { key: k, physical_key: None, pressed: f == f0, repeat: false, modifiers: m });
+            }
+        };
+        // The chosen nodes' box on the screen now: its handles, centre point and middle.
+        let bx = self.node_box_screen(rect).map(|(c, pivot, ..)| (crate::tools::quad_handles(&c), pivot, crate::tools::quad_center(&c)));
+        // A drag's two points taken from the box when it begins (frame f0), kept to its end.
+        let planned = |f0: u64, make: Option<(Pos2, Pos2)>| -> Option<(Pos2, Pos2)> {
+            let mut keep = PLAN.lock().ok()?;
+            if f == f0 {
+                *keep = make.map(|(a, b)| (f0, a, b));
+            }
+            let k = *keep;
+            k.filter(|k| k.0 == f0 && f >= f0 && f <= f0 + 12).map(|k| (k.1, k.2))
+        };
+        match test.as_str() {
+            "pluma:recuadro" => {
+                drag(40, at((210.0, 160.0)), at((340.0, 60.0)), M::NONE, false, &mut ev, &mut mods);
+                click(90, at((205.0, 140.0)), M::NONE, false, &mut ev, &mut mods);
+                drag(120, at((210.0, 160.0)), at((340.0, 60.0)), M::NONE, false, &mut ev, &mut mods);
+                drag(200, at((185.0, 175.0)), at((80.0, 245.0)), M::SHIFT, true, &mut ev, &mut mods);
+            }
+            "pluma:flechas" => {
+                for f0 in [40, 43, 46] {
+                    key(f0, egui::Key::ArrowRight, M::NONE, &mut ev, &mut mods);
+                }
+                for f0 in [52, 55] {
+                    key(f0, egui::Key::ArrowDown, M::SHIFT, &mut ev, &mut mods);
+                }
+            }
+            "pluma:caja" | "pluma:cajafin" => {
+                let n2 = at((260.0, 80.0));
+                click(40, n2, M::ALT, true, &mut ev, &mut mods);
+                if test == "pluma:caja" {
+                    // The centre point dragged; the right side's handle dragged out 40 points;
+                    // from beside the top right corner, a turn of 30°.
+                    let pivot_to = at((230.0, 170.0));
+                    let turn = |(hs, p, mid): ([Pos2; 8], Pos2, Pos2)| {
+                        let a = hs[2] + (hs[2] - mid).normalized() * crate::tools::ZONE_OUT;
+                        let (r, (s, c)) = (a - p, 30f32.to_radians().sin_cos());
+                        (a, p + Vec2::new(r.x * c - r.y * s, r.x * s + r.y * c))
+                    };
+                    let steps = [(70, bx.map(|(_, p, _)| (p, pivot_to))), (100, bx.map(|(hs, ..)| (hs[3], hs[3] + Vec2::new(40.0, 0.0)))), (130, bx.map(turn))];
+                    for (f0, make) in steps {
+                        if let Some((a, b)) = planned(f0, make) {
+                            drag(f0, a, b, M::NONE, false, &mut ev, &mut mods);
+                        }
+                    }
+                    // Then resting beside the top left corner (the turning pointer).
+                    if f >= 200 && f % 4 == 0 {
+                        if let Some((hs, _, mid)) = bx {
+                            ev.push(egui::Event::PointerMoved(hs[0] + (hs[0] - mid).normalized() * 18.0));
+                        }
+                    }
+                } else {
+                    key(70, egui::Key::Escape, M::NONE, &mut ev, &mut mods);
+                    click(90, n2, M::ALT, true, &mut ev, &mut mods);
+                    click(120, at((205.0, 140.0)), M::NONE, false, &mut ev, &mut mods);
+                }
+            }
+            "pluma:tramo" => {
+                // The straight stretch's middle down 40; then the curve's middle (where it is
+                // after that) up 55.
+                drag(40, at((100.0, 170.0)), at((100.0, 210.0)), M::NONE, false, &mut ev, &mut mods);
+                drag(80, at((200.0, 95.0)), at((200.0, 40.0)), M::NONE, false, &mut ev, &mut mods);
+            }
+            _ => {}
+        }
+        for e in &mut ev {
+            if let egui::Event::PointerButton { modifiers, .. } = e {
+                *modifiers = mods;
+            }
+        }
+        raw.events.push(egui::Event::ModifiersChanged(mods));
+        raw.events.extend(ev);
+        true
+    }
+
+    /// The node editing checks' documents and reports (PLUMA_…). True when the test is one of
+    /// them.
+    fn node_test_step(&mut self) -> bool {
+        use crate::tools::Tool;
+        let test = test();
+        if !NODE_TESTS.contains(&test.as_str()) {
+            return false;
+        }
+        let f = self.frame_no;
+        let yes = |b: bool| if b { "sí" } else { "no" };
+        if f == 20 {
+            let mut tab = check_tab();
+            let fill = Paint::Solid(Rgba::hex(0xA9D2F5));
+            let line = StrokeStyle::solid(Rgba::hex(0x1C3D6E), 2.0);
+            let (id, chosen, tool): (u64, &[(usize, usize)], Tool) = match test.as_str() {
+                "pluma:tramo" => (add_shape(&mut tab, "Curva", tramo_path(), Paint::None, StrokeStyle::solid(Rgba::hex(0x1C3D6E), 3.0), Xf::default()), &[], Tool::Node),
+                "pluma:punta" => (add_shape(&mut tab, "Punta", arrow_shape(), Paint::Solid(Rgba::hex(0xE8590C)), StrokeStyle::default(), Xf::from(Affine::translate((-100.0, -50.0)) * Affine::scale(0.8))), &[], Tool::Move),
+                "pluma:flechas" => (add_shape(&mut tab, "Forma", blob(), fill, line, turned_xf()), &[(0, 2), (0, 3)], Tool::Node),
+                "pluma:caja" | "pluma:cajafin" => (add_shape(&mut tab, "Forma", blob(), fill, line, Xf::default()), &[(0, 1), (0, 2), (0, 3)], Tool::Node),
+                _ => (add_shape(&mut tab, "Forma", blob(), fill, line, Xf::default()), &[], Tool::Node),
+            };
+            tab.sel = vec![id];
+            self.set_persona(crate::app::Persona::Vector);
+            self.docs.push(tab);
+            self.active = self.docs.len() - 1;
+            self.set_tool(tool);
+            let keys: Vec<NodeKey> = chosen.iter().map(|(s, i)| (id, *s, *i)).collect();
+            self.node_sel = keys.last().copied();
+            self.node_more = keys[..keys.len().saturating_sub(1)].to_vec();
+            self.node_box = None;
+            return true;
+        }
+        let Some(tab) = self.tab() else { return true };
+        let Some(id) = tab.sel.first().copied() else { return true };
+        let now = placed(tab, id);
+        let xf = match tab.doc.get(id).map(|n| &n.kind) {
+            Some(Kind::Shape(s)) => Some(s.xf),
+            _ => None,
+        };
+        let zoom = tab.zoom;
+        let keep = |p: &Option<VPath>| {
+            if let Ok(mut k) = KEEP.lock() {
+                *k = p.clone();
+            }
+        };
+        let before = || KEEP.lock().ok().and_then(|k| k.clone());
+        let picked = || {
+            let mut v: Vec<usize> = self.chosen_keys().iter().filter(|k| k.0 == id).map(|k| k.2).collect();
+            v.sort();
+            v
+        };
+        // How far node `i` moved between two states (anchor, incoming and outgoing handle).
+        let moved = |b: &VPath, a: &VPath, i: usize| {
+            let (x, y) = (b.subs[0].nodes[i], a.subs[0].nodes[i]);
+            [(x.p, y.p), (x.cin, y.cin), (x.cout, y.cout)].map(|(u, v)| kurbo::Vec2::new(v[0] - u[0], v[1] - u[1]))
+        };
+        match (test.as_str(), f) {
+            ("pluma:recuadro", 80 | 110 | 150) => {
+                let what = match f {
+                    80 => "recuadro arrastrado desde dentro",
+                    110 => "clic dentro",
+                    _ => "otra vez el recuadro",
+                };
+                println!("PLUMA_RECUADRO: {what}: nodos elegidos {:?}, objeto en su sitio {}, sigue elegido {}, edición de nodos {}", picked(), yes(now == Some(blob()) && xf == Some(Xf::default())), yes(tab.sel == vec![id]), yes(self.tool() == Tool::Node));
+            }
+            ("pluma:flechas" | "pluma:tramo", 30) | ("pluma:caja", 95 | 125) | ("pluma:tramo", 75) => keep(&now),
+            ("pluma:flechas", 70) => {
+                if let (Some(b), Some(a)) = (before(), now) {
+                    let d = moved(&b, &a, 2)[0];
+                    let together = [2, 3].iter().all(|i| moved(&b, &a, *i).iter().all(|m| (*m - d).hypot() < 1e-6));
+                    let others = [0, 1, 4, 5].iter().all(|i| moved(&b, &a, *i).iter().all(|m| m.hypot() < 1e-9));
+                    println!("PLUMA_FLECHAS: → ×3 y ⇧↓ ×2: nodos {:?} movidos ({:.3}, {:.3}) con sus manejadores {}; los demás quietos {}; objeto en su sitio {}", picked(), d.x, d.y, yes(together), yes(others), yes(xf == Some(turned_xf())));
+                }
+            }
+            ("pluma:caja" | "pluma:cajafin", 60) | ("pluma:cajafin", 110) => {
+                let b = self.node_box_now();
+                println!("PLUMA_CAJA: ⌥ doble clic en un nodo elegido: caja {}, nodos {:?}, centro {}", yes(b.is_some()), picked(), b.map(|(_, _, c)| format!("({:.1}, {:.1})", c.x, c.y)).unwrap_or_default());
+            }
+            ("pluma:caja", 90) => {
+                let c = self.node_box_now().map(|(_, _, c)| c);
+                println!("PLUMA_CAJA: centro arrastrado a {}", c.map(|c| format!("({:.1}, {:.1})", c.x, c.y)).unwrap_or("—".into()));
+            }
+            ("pluma:caja", 120) => {
+                if let (Some(b), Some(a)) = (before(), now) {
+                    // The left side stays: each chosen node as many times as far from it.
+                    let xs: Vec<f64> = [1, 2, 3].iter().map(|i| b.subs[0].nodes[*i].p[0]).collect();
+                    let fx = xs.iter().copied().fold(f64::INFINITY, f64::min) - BOX_PAD / zoom;
+                    let w = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) + BOX_PAD / zoom - fx;
+                    let k: Vec<f64> = [1, 2, 3].iter().map(|i| (a.subs[0].nodes[*i].p[0] - fx) / (b.subs[0].nodes[*i].p[0] - fx)).collect();
+                    let flat = [1, 2, 3].iter().all(|i| (a.subs[0].nodes[*i].p[1] - b.subs[0].nodes[*i].p[1]).abs() < 1e-9);
+                    let others = [0, 4, 5].iter().all(|i| moved(&b, &a, *i).iter().all(|m| m.hypot() < 1e-9));
+                    println!("PLUMA_CAJA: asa derecha 40 puntos afuera: factores {:.4}, {:.4}, {:.4} (se esperaba {:.4}), alto igual {}, los demás quietos {}", k[0], k[1], k[2], (w + 40.0 / zoom) / w, yes(flat), yes(others));
+                }
+            }
+            ("pluma:caja", 160) => {
+                let c = self.node_box.as_ref().map(|nb| nb.pivot);
+                if let (Some(b), Some(a), Some(c)) = (before(), now, c) {
+                    let ang = |q: [f64; 2]| (q[1] - c.y).atan2(q[0] - c.x);
+                    let turns: Vec<String> = [1, 2, 3].iter().map(|i| format!("{:.1}°", ((ang(a.subs[0].nodes[*i].p) - ang(b.subs[0].nodes[*i].p)).to_degrees() + 540.0).rem_euclid(360.0) - 180.0)).collect();
+                    let far = [1, 2, 3].iter().all(|i| {
+                        let (x, y) = (b.subs[0].nodes[*i].p, a.subs[0].nodes[*i].p);
+                        ((x[0] - c.x).hypot(x[1] - c.y) - (y[0] - c.x).hypot(y[1] - c.y)).abs() < 1e-6
+                    });
+                    let others = [0, 4, 5].iter().all(|i| moved(&b, &a, *i).iter().all(|m| m.hypot() < 1e-9));
+                    println!("PLUMA_CAJA: giro desde junto a una esquina: los nodos giraron {} alrededor del centro ({:.1}, {:.1}), a la misma distancia {}, los demás quietos {}", turns.join(", "), c.x, c.y, yes(far), yes(others));
+                }
+            }
+            ("pluma:cajafin", 80 | 140) => {
+                let what = if f == 80 { "Esc" } else { "clic dentro, fuera de los nodos" };
+                println!("PLUMA_CAJA: {what}: caja {}, nodos elegidos {:?}, edición de nodos {}", yes(self.node_box_now().is_some()), picked(), yes(self.tool() == Tool::Node));
+            }
+            ("pluma:tramo", 70) => {
+                if let (Some(b), Some(a)) = (before(), now) {
+                    let (d0, d1) = (moved(&b, &a, 0)[0], moved(&b, &a, 1)[0]);
+                    let dir = |p: &VPath| kurbo::Vec2::new(p.subs[0].nodes[1].p[0] - p.subs[0].nodes[0].p[0], p.subs[0].nodes[1].p[1] - p.subs[0].nodes[0].p[1]);
+                    let parallel = (dir(&b) - dir(&a)).hypot() < 1e-9;
+                    let others = [2, 3].iter().all(|i| moved(&b, &a, *i).iter().all(|m| m.hypot() < 1e-9));
+                    println!("PLUMA_TRAMO: tramo recto arrastrado: sus nodos movidos ({:.2}, {:.2}) y ({:.2}, {:.2}), paralelo {}, los demás quietos {}, objeto en su sitio {}", d0.x, d0.y, d1.x, d1.y, yes(parallel), yes(others), yes(xf == Some(Xf::default())));
+                }
+            }
+            ("pluma:tramo", 85) => {
+                if let crate::tools::Drag::NodeSeg { t, .. } = &self.drag {
+                    if let Ok(mut h) = HELD.lock() {
+                        *h = Some(*t);
+                    }
+                }
+            }
+            ("pluma:tramo", 110) => {
+                let t = HELD.lock().ok().and_then(|h| *h);
+                if let (Some(b), Some(a), Some(t)) = (before(), now, t) {
+                    let q = |v: [f64; 2]| Point::new(v[0], v[1]);
+                    let n = &a.subs[0].nodes;
+                    let p = CubicBez::new(q(n[1].p), q(n[1].cout), q(n[2].cin), q(n[2].p)).eval(t);
+                    let anchors = (0..4).all(|i| moved(&b, &a, i)[0].hypot() < 1e-9);
+                    println!("PLUMA_TRAMO: curva arrastrada: el punto tomado (t {t:.2}) queda a {:.3} pt del puntero, los nodos quietos {}, objeto en su sitio {}", (p - Point::new(200.0, 40.0)).hypot(), yes(anchors), yes(xf == Some(Xf::default())));
+                }
+            }
+            ("pluma:punta", 40) => {
+                let Some(shape) = now else { return true };
+                self.arrow_from_selection(0.0);
+                let m = self.tab().and_then(|t| t.doc.library.arrows.last().cloned());
+                let count = |p: &VPath| p.subs.iter().map(|s| s.nodes.len()).sum::<usize>();
+                if let Some(m) = m {
+                    let gap = scaled_gap(&shape, &m.path);
+                    println!("PLUMA_PUNTA: «{}»: nodos {} → {}, mismos tipos de nodo {}, forma solo escalada y colocada (desvío {:.6} pt)", m.name, count(&shape), count(&m.path), yes(gap.is_finite()), gap);
+                } else {
+                    println!("PLUMA_PUNTA: sin punta");
+                }
+            }
+            ("pluma:punta", 45) => {
+                // A line with it at its end, and the editor open on that end.
+                let m = tab.doc.library.arrows.last().cloned();
+                let mut st = StrokeStyle::solid(Rgba::hex(0x1C3D6E), 4.0);
+                st.end_marker = m;
+                let path = VPath::from_bez(&kurbo::BezPath::from_svg("M30 278 C120 238 220 298 300 262").unwrap_or_default());
+                if let Some(t) = self.tab_mut() {
+                    let l = add_shape(t, "Línea", path, Paint::None, st, Xf::default());
+                    t.sel = vec![l];
+                    t.touch();
+                }
+                self.open_arrow_editor(1);
+            }
+            _ => {}
+        }
+        true
     }
 }

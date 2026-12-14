@@ -265,6 +265,9 @@ pub struct DocTab {
     pub ref_uv: kurbo::Point,
     /// An HDR document's view exposure in stops (colours brighter than white come in below 0).
     pub exposure: f32,
+    /// Pixel: the picture opened with a double click (its layers are edited; a click outside
+    /// it closes it) — src/picture.rs.
+    pub open_pic: Option<u64>,
 }
 
 impl DocTab {
@@ -299,6 +302,7 @@ impl DocTab {
             pivot: None,
             ref_uv: kurbo::Point::new(0.5, 0.5),
             exposure: 0.0,
+            open_pic: None,
         }
     }
     /// The selection's centre point on its page (the box's middle unless it was moved). It sits
@@ -327,6 +331,10 @@ impl DocTab {
     /// limits it was made with), or for several the box round them all on the page. Returns the
     /// box in its own units and the transform that puts those units on the page.
     pub fn sel_box(&self) -> Option<(kurbo::Affine, kurbo::Rect)> {
+        // An opened picture isn't moved, scaled or turned while its layers are edited.
+        if self.open_pic.is_some_and(|p| self.sel.contains(&p)) {
+            return None;
+        }
         let sel = self.selected();
         if sel.len() == 1 {
             if let Some((f, b)) = sel[0].own_box() {
@@ -559,8 +567,10 @@ impl DocTab {
                 self.layouts.insert(sid, l);
             }
         }
-        // Blends make their steps again from their ends as they are now (texts laid out).
+        // Blends make their steps again from their ends as they are now (texts laid out), and
+        // objects on a path their copies.
         crate::blends::rebuild_doc(&mut self.doc, &self.layouts);
+        crate::onpath::rebuild_doc(&mut self.doc, &self.layouts);
         self.layout_rev = self.rev;
     }
     pub fn title(&self) -> String {
@@ -595,6 +605,10 @@ impl DocTab {
     }
     pub fn active_pixel(&self) -> Option<u64> {
         let n = self.first_selected()?;
+        // An opened picture's own pixels, locked among its layers, are left as they are.
+        if self.open_pic == Some(n.id) && n.base_locked() {
+            return None;
+        }
         matches!(n.kind, Kind::Pixel(_)).then_some(n.id)
     }
     /// Where new objects go on page `page`: the chosen layer, else the first top-level layer.
@@ -630,6 +644,10 @@ impl DocTab {
     /// Adds a node to page `page` (above the selection when it shares the layer) and selects it.
     pub fn insert(&mut self, page: usize, node: Node) -> u64 {
         let id = node.id;
+        // An opened picture (Pixel) takes what is made in it as one of its layers.
+        if let Some(pic) = self.open_picture().filter(|p| self.page_of(*p) == Some(page)) {
+            return self.insert_in_picture(pic, node);
+        }
         let layer = self.target_layer(page);
         // Above the selected object if it is a direct child of the layer.
         let mut pos = None;
@@ -917,6 +935,8 @@ pub struct App {
     pub node_sel: Option<(u64, usize, usize)>,
     /// More nodes chosen with the node one (⇧ click, a box): they change and move together.
     pub node_more: Vec<(u64, usize, usize)>,
+    /// The chosen nodes' transform box (⌥ double click on them, src/pennodes.rs).
+    pub node_box: Option<crate::pennodes::NodeBox>,
     /// A rectangle's corners chosen (⇧ click on their handles): only they change.
     pub corner_sel: Vec<(u64, usize)>,
     pub crop: Option<(usize, kurbo::Rect)>,
@@ -963,8 +983,8 @@ pub struct App {
     pub code_draft: crate::codes::Code,
     /// Modo AI: the assistant's conversation and settings.
     pub ai: crate::aimode::AiState,
-    /// The knife's way (freehand or a straight line) and the eraser's nib.
-    pub knife_free: bool,
+    /// Generador de formas: its options and the regions last worked out.
+    pub builder: crate::shapebuilder::Builder,
     /// Families already asked of the system (YA! Font) in this session, and the document state
     /// last looked at for missing ones.
     pub fonts_asked: std::collections::HashSet<String>,
@@ -986,6 +1006,9 @@ pub struct App {
     pub contour_draft: crate::model::Contour,
     /// Mezclar's settings for the next blend.
     pub blend_draft: crate::blends::BlendSpec,
+    /// Objetos en trazado's settings for the next objects laid on a path.
+    pub onpath_draft: crate::onpath::OnPath,
+    /// The eraser's nib.
     pub eraser_size: f64,
     pub eraser_square: bool,
     pub eraser_hardness: f32,
@@ -1046,6 +1069,7 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, screenshot: Option<PathBuf>, open: Vec<PathBuf>) -> App {
+        crate::startup_mark("ventana y tarjeta gráfica listas");
         crate::theme::install_fonts(&cc.egui_ctx);
         egui_extras_install(&cc.egui_ctx);
         // egui paints red notes over widgets that share an id in debug builds (the build Craft
@@ -1137,6 +1161,7 @@ impl App {
             mods_now: egui::Modifiers::NONE,
             node_sel: None,
             node_more: vec![],
+            node_box: None,
             corner_sel: vec![],
             crop: None,
             threading: None,
@@ -1160,7 +1185,7 @@ impl App {
             mesh_bind: false,
             code_draft: crate::codes::Code::default(),
             ai: crate::aimode::AiState::default(),
-            knife_free: false,
+            builder: Default::default(),
             fonts_asked: std::collections::HashSet::new(),
             fonts_checked: (usize::MAX, u64::MAX),
             dim_draft: crate::dims::Dimension::default(),
@@ -1175,6 +1200,7 @@ impl App {
             measure_last: None,
             contour_draft: crate::model::Contour::default(),
             blend_draft: crate::blends::BlendSpec::default(),
+            onpath_draft: crate::onpath::OnPath::default(),
             eraser_size: 8.0,
             eraser_square: false,
             eraser_hardness: 1.0,
@@ -1230,20 +1256,7 @@ impl App {
         let scripted = std::env::var("YADESIGN_TEST").is_ok();
         if !opened {
             if let Some(s) = &studio {
-                let which = match s.as_str() {
-                    "foto" | "photo" | "pixel" => Persona::Pixel,
-                    "draw" | "vector" => Persona::Vector,
-                    "trace" | "vectorizar" => Persona::Trace,
-                    "graph" | "diagrama" | "diagramas" => Persona::Graph,
-                    "chart" | "grafico" | "gráfico" | "graficos" | "gráficos" => Persona::Chart,
-                    "tabla" | "table" | "tablas" | "tables" | "board" => Persona::Table,
-                    "pack" | "envase" | "envases" | "caja" | "cajas" => Persona::Pack,
-                    "stitch" | "bordado" | "bordados" => Persona::Stitch,
-                    "code" | "codigo" | "código" | "codigos" | "códigos" => Persona::Code,
-                    "math" | "formula" | "fórmula" | "formulas" | "fórmulas" => Persona::Math,
-                    "ai" | "ia" | "asistente" => Persona::Ai,
-                    _ => Persona::Layout,
-                };
+                let which = studio_persona(s);
                 app.open_sample(which);
                 if which == Persona::Pixel {
                     // The photo sample shows an adjustment layer and a selection too.
@@ -1267,6 +1280,7 @@ impl App {
                 app.dialog = Some(crate::dialogs::Dialog::new_document(app.persona));
             }
         }
+        crate::startup_mark("app preparada");
         app
     }
 
@@ -1276,7 +1290,7 @@ impl App {
         self.finish_pen();
         match which {
             Persona::Pixel | Persona::Trace => {
-                let doc = crate::fileio::doc_from_pixmap(crate::raster::landscape(1600, 1067, false), "Atardecer");
+                let doc = crate::sample::take_ahead(false).unwrap_or_else(crate::sample::photo_document);
                 self.docs.push(DocTab::new(doc, None));
                 self.active = self.docs.len() - 1;
             }
@@ -1355,7 +1369,8 @@ impl App {
                 self.active = self.docs.len() - 1;
             }
             Persona::Layout | Persona::Vector => {
-                self.docs.push(crate::app::DocTab::new(crate::sample::sample_document(), None));
+                let doc = crate::sample::take_ahead(true).unwrap_or_else(crate::sample::sample_document);
+                self.docs.push(crate::app::DocTab::new(doc, None));
                 self.active = self.docs.len() - 1;
                 if which == Persona::Vector {
                     let tab = &mut self.docs[self.active];
@@ -1557,6 +1572,24 @@ impl App {
 
 fn egui_extras_install(_ctx: &egui::Context) {}
 
+/// The mode `--studio <name>` opens its sample in.
+pub(crate) fn studio_persona(name: &str) -> Persona {
+    match name.to_lowercase().as_str() {
+        "foto" | "photo" | "pixel" => Persona::Pixel,
+        "draw" | "vector" => Persona::Vector,
+        "trace" | "vectorizar" => Persona::Trace,
+        "graph" | "diagrama" | "diagramas" => Persona::Graph,
+        "chart" | "grafico" | "gráfico" | "graficos" | "gráficos" => Persona::Chart,
+        "tabla" | "table" | "tablas" | "tables" | "board" => Persona::Table,
+        "pack" | "envase" | "envases" | "caja" | "cajas" => Persona::Pack,
+        "stitch" | "bordado" | "bordados" => Persona::Stitch,
+        "code" | "codigo" | "código" | "codigos" | "códigos" => Persona::Code,
+        "math" | "formula" | "fórmula" | "formulas" | "fórmulas" => Persona::Math,
+        "ai" | "ia" | "asistente" => Persona::Ai,
+        _ => Persona::Layout,
+    }
+}
+
 /// A file dropped by YADESIGN_DROP.
 #[derive(Debug)]
 struct TestDrop(PathBuf);
@@ -1622,6 +1655,12 @@ impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.frame_no += 1;
+        if matches!(self.frame_no, 1 | 2 | 10) {
+            crate::startup_mark(&format!("cuadro {} (empieza)", self.frame_no));
+        }
+        if ctx.cumulative_frame_nr() == 1 && ctx.current_pass_index() == 0 {
+            crate::startup_mark("ventana ya mostrada (segundo dibujo)");
+        }
         // A colour field clicked: the Color palette opens beside the options to edit it.
         self.mesh_sync(&ctx);
         if crate::colorui::take_open_request(&ctx) {
@@ -1680,9 +1719,15 @@ impl eframe::App for App {
         self.blend_test();
         // YADESIGN_TEST=corte… (src/cutting.rs).
         self.cut_test(&ctx);
+        // YADESIGN_TEST=generador… (src/shapebuilder.rs) and trazotexto… (src/textstroke.rs).
+        self.builder_test();
+        self.text_stroke_test();
         self.page_drag_test();
         self.pen_test_step();
         self.overflow_test_step(&ctx);
+        // Pixel: an opened picture closes when it's gone, on another Lienzo or in another mode
+        // (and YADESIGN_TEST=pic…, src/picture.rs).
+        self.picture_step(&ctx);
         self.guide_watch();
         self.guide_test_step(&ctx);
         self.font_family_window(&ctx);
@@ -1692,9 +1737,9 @@ impl eframe::App for App {
         self.trace_step(&ctx);
         // A picture of a formula or a graph read in the background (Math mode).
         self.math_read_poll(&ctx);
-        // YADESIGN_TEST=mathread / mathgraph: a picture read by the Math mode.
-        if self.frame_no == 20 && matches!(std::env::var("YADESIGN_TEST").as_deref(), Ok("mathread" | "mathgraph")) {
-            self.math_read_sample(std::env::var("YADESIGN_TEST").as_deref() == Ok("mathgraph"));
+        // YADESIGN_TEST=math…: the Math mode's screenshots (a picture read, the Fórmula tool).
+        if let Some(t) = std::env::var("YADESIGN_TEST").ok().filter(|t| t.starts_with("math")) {
+            self.math_test_step(&t);
         }
         // A file window's answer (it doesn't stop the app while it is open).
         self.poll_file_ask(&ctx, now);
@@ -2043,6 +2088,9 @@ impl eframe::App for App {
         if self.quit_requested && !crate::export::writing() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        if matches!(self.frame_no, 1 | 2) {
+            crate::startup_mark(&format!("cuadro {} (termina)", self.frame_no));
+        }
     }
 }
 
@@ -2060,6 +2108,8 @@ impl App {
         let tip_shown = tip_shown && (std::env::var_os("YADESIGN_HOVER_STILL").is_none() || (self.frame_no > 160 && ctx.input(|i| i.pointer.time_since_last_movement()) >= crate::theme::TIP_DELAY + 0.4));
         // In Trace, the picture waits for the trace being made.
         let tracing = self.persona == Persona::Trace && self.trace.busy() && now - started < 45.0;
+        // A picture being read by the Math mode: what it reads.
+        let tracing = tracing || (self.math_read.is_some() && now - started < 45.0);
         let ready = !tracing && if scripted { self.frame_no >= 260 && tip_shown } else { (self.frame_no >= 120 || (now - started >= 4.0 && self.frame_no >= 10)) && fonts_ready };
         if now - started > 60.0 {
             eprintln!("screenshot: no picture after 60 s");

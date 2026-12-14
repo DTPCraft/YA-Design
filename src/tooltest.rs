@@ -295,6 +295,10 @@ impl App {
             let want = if tool == Tool::Blend { 2 } else { 1 };
             self.docs[0].sel = rects.into_iter().take(want).collect();
         }
+        // Generador de formas works on the chosen shapes: both rectangles and the line.
+        if tool == Tool::ShapeBuilder {
+            self.docs[0].sel = self.docs[0].doc.pages[0].layers.iter().flat_map(|l| l.children.iter()).filter(|n| matches!(n.kind, Kind::Shape(_))).map(|n| n.id).collect();
+        }
     }
 
     /// The gesture that uses `tool` (page points turned into screen points now that the page is
@@ -358,6 +362,10 @@ impl App {
             Tool::Contour => drag(&mut plan, &mut f, r1 + kurbo::Vec2::new(20.0, 20.0), Point::new(R1.x1 + 40.0, r1.y)),
             // Mezclar: from the grey square to the blue one (both chosen).
             Tool::Blend => drag(&mut plan, &mut f, r1, r2),
+            // Objetos en trazado: the (chosen) grey square dragged onto the line.
+            Tool::OnPath => drag(&mut plan, &mut f, r1, Point::new(200.0, LINE[1].y)),
+            // Generador de formas: from the grey square to the blue one, joining them.
+            Tool::ShapeBuilder => drag(&mut plan, &mut f, r1, r2),
             // Medir: across the first square.
             Tool::Measure => drag(&mut plan, &mut f, Point::new(R1.x0 - 20.0, r1.y), Point::new(R1.x1 + 20.0, r1.y)),
             // Cotas: the square's top corners, then where the line goes.

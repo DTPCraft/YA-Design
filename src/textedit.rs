@@ -485,6 +485,12 @@ impl App {
     /// Applies a character format change to the text selection, the caret's paragraph, or whole
     /// selected frames; with no text at all it becomes the default for new text.
     pub fn format_text(&mut self, label: &str, f: &dyn Fn(&mut CharFmt)) {
+        self.format_text_with(label, f, false)
+    }
+
+    /// `format_text`; `live` makes changes one right after another (a slider being dragged) one
+    /// step to undo.
+    pub fn format_text_with(&mut self, label: &str, f: &dyn Fn(&mut CharFmt), live: bool) {
         let Some(tab) = self.tab() else {
             f(&mut self.text_fmt);
             return;
@@ -495,7 +501,7 @@ impl App {
             return;
         }
         let te = tab.text.clone();
-        self.edit(label, |tab| {
+        let apply = |tab: &mut crate::app::DocTab| {
             for (sid, paras) in targets {
                 let Some(s) = tab.doc.story_mut(sid) else { continue };
                 match &te {
@@ -518,7 +524,12 @@ impl App {
                     }
                 }
             }
-        });
+        };
+        if live {
+            self.live_edit(label, apply);
+        } else {
+            self.edit(label, apply);
+        }
         if let Some(tab) = self.tab_mut() {
             tab.typing_snap = false;
         }

@@ -106,6 +106,11 @@ impl App {
     pub fn action(&mut self, act: Action, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         use Action as A;
+        // Pixel: a new pixel or adjustment layer goes into the chosen picture (opened for it), so
+        // it changes that picture alone (src/picture.rs).
+        if matches!(act, A::NewPixelLayer | A::NewAdjustment(_)) {
+            self.open_chosen_picture();
+        }
         match act {
             A::About => self.dialog = Some(Dialog::About),
             A::Settings => self.dialog = Some(Dialog::Settings),
@@ -384,14 +389,19 @@ impl App {
                 }
             }),
             A::Numbering => self.dialog = Some(Dialog::Numbering { start: self.tab().map(|t| t.doc.start_number).unwrap_or(1) }),
-            A::ImageSize => {
-                if let Some(t) = self.tab() {
-                    self.dialog = Some(Dialog::image_size(t));
-                }
-            }
-            A::CanvasSize => {
-                if let Some(t) = self.tab() {
-                    self.dialog = Some(Dialog::canvas_size(t));
+            // The chosen picture's pixels and canvas (not the Lienzo's).
+            A::ImageSize | A::CanvasSize => {
+                let d = self.tab().and_then(|t| {
+                    let pic = t.chosen_picture()?;
+                    if act == A::ImageSize {
+                        Dialog::image_size(t, pic)
+                    } else {
+                        Dialog::canvas_size(t, pic)
+                    }
+                });
+                match d {
+                    Some(d) => self.dialog = Some(d),
+                    None => self.notify("Elige una imagen en el Lienzo.", now),
                 }
             }
             A::CropToObjects => {
@@ -611,6 +621,8 @@ impl App {
                     }
                 });
             }
+            // With a picture opened (Pixel): a pixel layer in it.
+            A::NewLayer | A::NewPixelLayer if self.tab().and_then(|t| t.open_picture()).is_some() => self.picture_new_layer(),
             A::NewLayer => self.edit("Nueva capa", |t| {
                 let page = t.page;
                 let id = t.doc.new_id();

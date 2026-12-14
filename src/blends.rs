@@ -628,7 +628,7 @@ fn path_steps(spec: &BlendSpec, pa: Vec<Part>, pb: Vec<Part>, n: usize) -> Vec<N
 
 /// Texts turned into the outlines of their letters (a copy of an end that has no outline of its
 /// own, such as a group with a picture, must not share a text's story).
-fn outline_texts(n: &mut Node, layouts: &HashMap<u64, StoryLayout>) {
+pub(crate) fn outline_texts(n: &mut Node, layouts: &HashMap<u64, StoryLayout>) {
     if matches!(n.kind, Kind::Text(_)) {
         let mut v = vec![];
         let shapes: Vec<Node> = if collect(n, layouts, 1.0, &mut v) { v.into_iter().map(|p| shape_node(&n.name, &p.path, p.fill, p.stroke, p.opacity)).collect() } else { vec![] };

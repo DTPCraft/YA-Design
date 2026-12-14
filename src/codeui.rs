@@ -387,6 +387,10 @@ impl App {
     /// A click with the Code or Fórmula tool: a code (or formula) there is chosen to edit;
     /// elsewhere the next one is placed.
     pub(crate) fn code_tool_press(&mut self, tool: Tool, page: usize, p: Point, tol: f64) -> bool {
+        // Fórmula: a formula clicked is edited, a graph's settings open, a picture is chosen.
+        if tool == Tool::Formula {
+            return self.math_click(page, p, tol);
+        }
         if let Some(id) = self.object_at(page, p, tol) {
             let is = |g: &Geom| match tool {
                 Tool::Code => matches!(g, Geom::Code(_)),

@@ -17,7 +17,8 @@ pub fn page_under(tab: &DocTab, page: usize, n: &Node) -> Option<usize> {
 }
 
 /// What leaves for another Lienzo with a node: itself (a member of a layer or of a plain group),
-/// or the whole blend it's an end of; nothing for what a frame, a text or a picture holds.
+/// or the whole blend (or objects on a path) it's part of; nothing for what a frame, a text or a
+/// picture holds.
 fn movable(tab: &DocTab, id: u64) -> Option<NodePath> {
     let mut p = tab.doc.find(id)?;
     loop {
@@ -26,7 +27,7 @@ fn movable(tab: &DocTab, id: u64) -> Option<NodePath> {
         }
         let parent = NodePath { master: p.master, page: p.page, idx: p.idx[..p.idx.len() - 1].to_vec() };
         let holder = tab.doc.node(&parent)?;
-        if holder.blend_spec.is_none() {
+        if holder.blend_spec.is_none() && holder.on_path.is_none() {
             return holder.is_group().then_some(p);
         }
         p = parent;

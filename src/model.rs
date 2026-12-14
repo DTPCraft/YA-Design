@@ -1705,6 +1705,33 @@ pub struct CharFmt {
     /// A hyperlink: where the text takes the reader (a web address or "mailto:"), live in PDFs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// A stroke round the letters (Trazado on text), with every option of the Trazado; none: no
+    /// stroke.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<Box<TextStroke>>,
+}
+
+/// A stroke round letters: the line itself (its colour or gradient, width, dashes, ends,
+/// corners, inside, centred or outside, more lines, patterns...) and its own opacity, blur and
+/// blend mode, as an object's stroke has them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextStroke {
+    pub style: StrokeStyle,
+    #[serde(default)]
+    pub mix: Mix,
+}
+
+impl TextStroke {
+    /// The stroke letters start from: none yet, a thin line with round corners when coloured (a
+    /// letter's sharp corners stay neat).
+    pub fn blank() -> StrokeStyle {
+        StrokeStyle { join: Join::Round, ..StrokeStyle::default() }
+    }
+    /// What a character format keeps of a stroke: nothing for the blank one with no opacity, blur
+    /// or blend mode of its own.
+    pub fn kept(style: StrokeStyle, mix: Mix) -> Option<Box<TextStroke>> {
+        (style != TextStroke::blank() || mix != Mix::default()).then(|| Box::new(TextStroke { style, mix }))
+    }
 }
 
 /// How an underline or a strike-through is drawn (underline and strikethrough
@@ -1754,6 +1781,7 @@ impl Default for CharFmt {
             under: LineOpts::default(),
             strike_opts: LineOpts::default(),
             link: None,
+            stroke: None,
         }
     }
 }
@@ -3122,7 +3150,8 @@ pub struct Node {
     #[serde(default = "opaque", skip_serializing_if = "is_opaque")]
     pub stroke_opacity: f32,
     pub kind: Kind,
-    /// Groups: their members. Shapes and pixels: content clipped to them (a picture in a frame).
+    /// Groups: their members. Shapes: content clipped to them (a picture in a frame). Pictures:
+    /// their layers, over their own pixels and cut to their canvas.
     pub children: Vec<Node>,
     pub effects: Effects,
     pub mask: Option<MaskData>,
@@ -3169,6 +3198,23 @@ pub struct Node {
     /// steps, made again whenever the ends or the settings change).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend_spec: Option<Box<crate::blends::BlendSpec>>,
+    /// A picture's own pixels as the bottom one of its layers (its children are the layers over
+    /// them, cut to its canvas; Pixel opens it with a double click): hidden or locked there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pic_base: Option<PicBase>,
+    /// Objetos en trazado: this group lays copies of its objects along its path (made again
+    /// whenever the path, the objects or the settings change).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_path: Option<Box<crate::onpath::OnPath>>,
+}
+
+/// A picture's own pixels among its layers: hidden (its layers still show) or locked (brushes,
+/// filters and adjustments leave them as they are).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PicBase {
+    pub hidden: bool,
+    pub locked: bool,
 }
 
 /// How an advanced repeat lays out its copies.
@@ -3435,7 +3481,17 @@ impl Node {
             stitch: None,
             plot: None,
             blend_spec: None,
+            pic_base: None,
+            on_path: None,
         }
+    }
+    /// A picture's own pixels show under its layers (Pixel: a picture opened).
+    pub fn base_shown(&self) -> bool {
+        !self.pic_base.is_some_and(|b| b.hidden)
+    }
+    /// A picture's own pixels are locked among its layers.
+    pub fn base_locked(&self) -> bool {
+        self.pic_base.is_some_and(|b| b.locked)
     }
     /// The opacity and blend of one of its added fills and strokes.
     pub fn mix_of(&self, k: usize) -> Mix {
@@ -3702,6 +3758,10 @@ impl Node {
         if let Some(m) = &mut self.mask {
             m.xf.set(a * m.xf.a());
         }
+        // Objects on a path: where its objects were laid moves with them.
+        if let Some(s) = self.on_path.as_deref_mut() {
+            s.moved_by(a);
+        }
         for c in &mut self.children {
             c.transform_by(a);
         }
@@ -3732,6 +3792,15 @@ impl Node {
             s.from = map(s.from);
             s.to = map(s.to);
             for m in &mut s.made {
+                *m = map(*m);
+            }
+        }
+        // So do the path, the objects and the copies of objects on a path.
+        if let Some(s) = self.on_path.as_deref_mut() {
+            let new: Vec<u64> = self.children.iter().map(|c| c.id).collect();
+            let map = |id: u64| old.iter().position(|o| *o == id).and_then(|i| new.get(i).copied()).unwrap_or(id);
+            s.path = map(s.path);
+            for m in s.items.iter_mut().chain(s.made.iter_mut()) {
                 *m = map(*m);
             }
         }

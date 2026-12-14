@@ -41,14 +41,16 @@ pub fn read(pm: &tiny_skia::Pixmap, faces: &[FaceInfo], family: &str) -> Reading
     }
     let tm = templates(faces, family);
     match crate::plotread::read_graph(pm, &tm) {
-        Some((g, true)) => g,
+        Ok((g, true)) => g,
         // No numbers by its axes: perhaps a formula whose strokes looked like axes; the
         // formula wins when its signs were read without doubts.
-        Some((g, false)) => match read_formula(pm, &tm) {
+        Ok((g, false)) => match read_formula(pm, &tm, false) {
             f @ Reading::Formula { signs, unsure, .. } if signs >= 2 && unsure * 5 <= signs => f,
             _ => g,
         },
-        None => read_formula(pm, &tm),
+        // A graph's axes and scale, but no curve read.
+        Err(true) => Reading::Nothing("Parece una gráfica, pero no se pudieron seguir sus curvas: prueba con una imagen más nítida, recortada a la gráfica con sus ejes y sus números.".into()),
+        Err(false) => read_formula(pm, &tm, true),
     }
 }
 
@@ -193,12 +195,12 @@ pub(crate) const INK: f32 = 0.35;
 
 /// A tuning value: fixed in the program; the tests may try others (MATHOCR_<NAME>=value).
 #[cfg(test)]
-fn knob(name: &str, v: f32) -> f32 {
+pub(crate) fn knob(name: &str, v: f32) -> f32 {
     std::env::var(format!("MATHOCR_{name}")).ok().and_then(|s| s.parse().ok()).unwrap_or(v)
 }
 #[cfg(not(test))]
 #[inline]
-fn knob(_name: &str, v: f32) -> f32 {
+pub(crate) fn knob(_name: &str, v: f32) -> f32 {
     v
 }
 
@@ -694,17 +696,25 @@ fn holes(g: &Gray, b: Bx) -> u8 {
     n.min(3)
 }
 
-fn feat_distance(a: &Feat, b: &Feat) -> f32 {
-    // Eight sums side by side (the processor adds them at once).
-    let mut acc = [0.0f32; 8];
-    for (x, y) in a.img.chunks_exact(8).zip(b.img.chunks_exact(8)).chain(a.dir.chunks_exact(8).zip(b.dir.chunks_exact(8))) {
-        for k in 0..8 {
-            let t = x[k] - y[k];
-            acc[k] += t * t;
-        }
-    }
+/// (None once it is past `limit`: a template farther than the best one so far is left early.)
+fn feat_distance(a: &Feat, b: &Feat, limit: f32) -> Option<f32> {
     let da = a.aspect - b.aspect;
-    acc.iter().sum::<f32>() + 0.25 * da * da + 0.08 * (a.holes as f32 - b.holes as f32).abs()
+    let mut total = 0.25 * da * da + 0.08 * (a.holes as f32 - b.holes as f32).abs();
+    for (x, y) in a.img.chunks_exact(64).zip(b.img.chunks_exact(64)).chain(a.dir.chunks_exact(64).zip(b.dir.chunks_exact(64))) {
+        if total >= limit {
+            return None;
+        }
+        // Eight sums side by side (the processor adds them at once).
+        let mut acc = [0.0f32; 8];
+        for (x, y) in x.chunks_exact(8).zip(y.chunks_exact(8)) {
+            for k in 0..8 {
+                let t = x[k] - y[k];
+                acc[k] += t * t;
+            }
+        }
+        total += acc.iter().sum::<f32>();
+    }
+    (total < limit).then_some(total)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1042,6 +1052,33 @@ fn build_templates(db: &FontDb, family: &str, part: usize, parts: usize) -> (Vec
             }
         }
     }
+    // The classic look of typeset math (most formulas in pictures have it): its letters, signs,
+    // big operators and delimiters of each size.
+    for s in classic_signs().iter().filter(|_| knob("CLASSIC", 1.0) > 0.5) {
+        let Some(ci) = class_of(s.ch) else { continue };
+        if ci % parts != part || table[ci].kind == K::Minus {
+            continue;
+        }
+        for scale in [64.0f32, 20.0] {
+            let Some(mut cov) = raster(&s.path, scale, tiny_skia::FillRule::Winding) else { continue };
+            if let Some((f, parts)) = drawn_features(&cov) {
+                list.push(Tmpl { class: ci as u16, upright: !s.italic, parts, f });
+            }
+            if s.italic && s.ch == 'f' {
+                for keep in [0.8f32, 0.68] {
+                    let cut = 3 + ((cov.w - 6) as f32 * keep) as usize;
+                    for y in 0..cov.h {
+                        for x in cut..cov.w {
+                            cov.v[y * cov.w + x] = 0.0;
+                        }
+                    }
+                    if let Some((f, parts)) = drawn_features(&cov) {
+                        list.push(Tmpl { class: ci as u16, upright: false, parts, f });
+                    }
+                }
+            }
+        }
+    }
     // Delimiters as the Math mode draws them when they grow.
     let formula_path = |src: &str| -> Option<tiny_skia::Path> {
         let mut f = crate::mathobj::Formula::new(src, 20.0, db);
@@ -1070,6 +1107,80 @@ fn build_templates(db: &FontDb, family: &str, part: usize, parts: usize) -> (Vec
         }
     }
     (list, ext)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The classic look of typeset math
+
+/// Signs as most typeset formulas draw them (web pages, papers, textbooks: thin serifs, the
+/// curly math italic, the big operators and delimiters of each size): outlines taken from Latin
+/// Modern Math (GUST Font License: assets/mathocr/GUST-FONT-LICENSE.txt), only the signs the
+/// reader knows, packed. Used only to recognize signs, never to draw a formula.
+static CLASSIC_LOOK: &[u8] = include_bytes!("../assets/mathocr/latin-modern-math-signs.bin");
+
+/// A sign in the classic look: its class's character, italic or upright, its size (0 the text
+/// size; 1, 2… the larger ones of big operators, roots and delimiters) and its outline (em, y
+/// down).
+pub(crate) struct ClassicSign {
+    pub ch: char,
+    pub italic: bool,
+    pub size: u8,
+    pub path: tiny_skia::Path,
+}
+
+/// The signs in the classic look, unpacked once.
+pub(crate) fn classic_signs() -> &'static [ClassicSign] {
+    static SIGNS: std::sync::OnceLock<Vec<ClassicSign>> = std::sync::OnceLock::new();
+    SIGNS.get_or_init(|| unpack_signs(CLASSIC_LOOK).unwrap_or_default())
+}
+
+/// The packed outlines: zlib of a text line (what they are, where they come from) ended by 0,
+/// then the units per em (u16), the number of signs (u32) and each sign: its character (u32),
+/// italic (u8), size (u8), its number of steps (u16) and each step (u8: 0 move, 1 line, 2 quad,
+/// 3 cubic, 4 close) with its points (i16 pairs, font units, y up). Little-endian.
+fn unpack_signs(packed: &[u8]) -> Option<Vec<ClassicSign>> {
+    let data = miniz_oxide::inflate::decompress_to_vec_zlib(packed).ok()?;
+    let mut at = data.iter().position(|b| *b == 0)? + 1;
+    let mut take = |n: usize| -> Option<&[u8]> {
+        let s = data.get(at..at + n)?;
+        at += n;
+        Some(s)
+    };
+    let upem = u16::from_le_bytes(take(2)?.try_into().ok()?) as f32;
+    let count = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let ch = char::from_u32(u32::from_le_bytes(take(4)?.try_into().ok()?))?;
+        let italic = take(1)?[0] != 0;
+        let size = take(1)?[0];
+        let steps = u16::from_le_bytes(take(2)?.try_into().ok()?) as usize;
+        let mut pb = tiny_skia::PathBuilder::new();
+        for _ in 0..steps {
+            let tag = take(1)?[0];
+            let n = match tag {
+                0 | 1 => 1,
+                2 => 2,
+                3 => 3,
+                _ => 0,
+            };
+            let mut p = [0.0f32; 6];
+            for k in 0..n * 2 {
+                let v = i16::from_le_bytes(take(2)?.try_into().ok()?) as f32 / upem;
+                p[k] = if k % 2 == 1 { -v } else { v };
+            }
+            match tag {
+                0 => pb.move_to(p[0], p[1]),
+                1 => pb.line_to(p[0], p[1]),
+                2 => pb.quad_to(p[0], p[1], p[2], p[3]),
+                3 => pb.cubic_to(p[0], p[1], p[2], p[3], p[4], p[5]),
+                _ => pb.close(),
+            }
+        }
+        if let Some(path) = pb.finish() {
+            out.push(ClassicSign { ch, italic, size, path });
+        }
+    }
+    Some(out)
 }
 
 /// The templates from all the drawings: each sign's usual extents, and the math axis.
@@ -1105,8 +1216,7 @@ impl Templates {
             if (t.f.aspect - f.aspect).abs() > 1.3 || !keep(c) {
                 continue;
             }
-            let d = feat_distance(f, &t.f);
-            if d < best[c].0 {
+            if let Some(d) = feat_distance(f, &t.f, best[c].0) {
                 best[c] = (d, t.upright);
             }
         }
@@ -1285,7 +1395,9 @@ fn cut_pixels(ink: &Gray, label: &[u32], px: &[u32]) -> (Gray, Bx, Bx) {
 /// Signs that touch (italic letters as «mx» or «dx», «f(»): the piece cut where a straight or
 /// slanted cut crosses the least ink, its parts cut again (up to four); the parts when they read
 /// clearly better than the whole (`whole`: its distance), else None.
-fn split(ink: &Gray, label: &[u32], px: &[u32], tm: &Templates, em: f32, whole: f32, depth: u8) -> Option<Vec<Sign>> {
+/// (`budget`: how many more parts may be read while cutting, for the whole picture: a picture
+/// with many blobs, a photo's or a drawing's, would take minutes.)
+fn split(ink: &Gray, label: &[u32], px: &[u32], tm: &Templates, em: f32, whole: f32, depth: u8, budget: &std::cell::Cell<u32>) -> Option<Vec<Sign>> {
     let w = ink.w;
     let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
     for &p in px {
@@ -1294,7 +1406,8 @@ fn split(ink: &Gray, label: &[u32], px: &[u32], tm: &Templates, em: f32, whole: 
     }
     let (cw, ch) = (x1 - x0 + 1, y1 - y0 + 1);
     let (bw, bh) = (cw as f32, ch as f32);
-    if depth > 2 || bw < (if depth == 0 { 0.45 } else { 0.75 }) * em || bw < 0.6 * bh || px.len() < 16 {
+    // (Far larger than a few signs: a curve or a frame, not signs that touch.)
+    if depth > 2 || bw < (if depth == 0 { 0.45 } else { 0.75 }) * em || bw < 0.6 * bh || px.len() < 16 || bw > 10.0 * em || bh > 3.0 * em {
         return None;
     }
     let mut m = vec![false; cw * ch];
@@ -1386,6 +1499,10 @@ fn split(ink: &Gray, label: &[u32], px: &[u32], tm: &Templates, em: f32, whole: 
                 parts.clear();
                 break;
             }
+            if budget.get() == 0 {
+                return None;
+            }
+            budget.set(budget.get() - 1);
             let (g, inner, page) = cut_pixels(ink, label, &side);
             // Slivers are no signs (a bar, tall, may be thin: the | of «|x»).
             if page.w() < 0.12 * em && page.h() < 0.6 * em {
@@ -1403,7 +1520,7 @@ fn split(ink: &Gray, label: &[u32], px: &[u32], tm: &Templates, em: f32, whole: 
                 parts.clear();
                 break;
             };
-            match if dist > 0.18 { split(ink, label, &side, tm, em, dist, depth + 1) } else { None } {
+            match if dist > 0.18 { split(ink, label, &side, tm, em, dist, depth + 1, budget) } else { None } {
                 Some(more) => parts.extend(more),
                 None => parts.push(Sign { bx: page, class, dist, alts: c, upright, roof: None }),
             }
@@ -1649,6 +1766,8 @@ fn rescue_faint(ink: &mut Gray, comps: &mut Vec<Comp>, label: &mut [u32]) {
 
 /// The signs of a formula's picture (`small_type`: small type read larger).
 pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<Page> {
+    #[cfg(test)]
+    let t0 = std::time::Instant::now();
     let mut ink = ink.clone();
     let mask: Vec<bool> = ink.v.iter().map(|v| *v >= INK).collect();
     let (mut comps, mut label) = components(&mask, ink.w, ink.h);
@@ -1678,16 +1797,23 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
     }
     hs.sort_by(f32::total_cmp);
     let typical = hs[hs.len() / 2];
+    // (Nor a piece far larger than any sign both ways, or far taller: a frame, a drawing.)
+    let em = typical / 0.6;
     let keep: Vec<usize> = (0..comps.len())
         .filter(|&i| {
             let c = &comps[i];
-            c.px.len() >= 2 && c.bx.w().max(c.bx.h()) >= (typical * 0.1).max(1.5)
+            let huge = ((c.bx.w() > 6.0 * em && c.bx.h() > 6.0 * em) || c.bx.h() > 12.0 * em) && knob("HUGE", 1.0) > 0.5;
+            c.px.len() >= 2 && c.bx.w().max(c.bx.h()) >= (typical * 0.1).max(1.5) && !huge
         })
         .collect();
-    if keep.is_empty() || keep.len() > 1500 {
+    // (Far more pieces than any formula has: a page of text, a photo's grain, a drawing.)
+    if keep.is_empty() || keep.len() > knob("PIECES", 500.0) as usize {
         return None;
     }
     let em0 = typical / 0.6;
+
+    #[cfg(test)]
+    if std::env::var("MATHOCR_TIME").is_ok() { println!("T {} {:?}", "keep", t0.elapsed()); }
     let table = classes();
     let minus = class_of('−').unwrap_or(0);
     let root = class_of('√').unwrap_or(0);
@@ -1719,6 +1845,9 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
         roofs.push(roof);
     }
     let n = keep.len();
+
+    #[cfg(test)]
+    if std::env::var("MATHOCR_TIME").is_ok() { println!("T {} {:?}", "alone", t0.elapsed()); }
     // The letters' size from the pieces read clearly (the typical height misleads when tall
     // signs are many, or small ones: scripts, arrows over letters).
     let mut ems: Vec<f32> = (0..n)
@@ -1736,9 +1865,17 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
     let barish = |i: usize| is_bar(&comps[keep[i]]);
     let (_, faint) = components(&joined_ink(&ink, knob("JOIN", 0.18)), ink.w, ink.h);
     let stroke = |i: usize| faint[comps[keep[i]].px[0] as usize];
+    // A piece far larger than any sign (a curve, a frame, a long rule) is no sign's part.
+    let huge = |i: usize| comps[keep[i]].bx.w().max(comps[keep[i]].bx.h()) > 4.0 * em1;
     let mut pairs: Vec<Vec<usize>> = vec![vec![]; n];
     for i in 0..n {
+        if huge(i) {
+            continue;
+        }
         for j in i + 1..n {
+            if huge(j) {
+                continue;
+            }
             let (a, b) = (&comps[keep[i]].bx, &comps[keep[j]].bx);
             let ov = a.x_overlap(b);
             let narrow = a.w().min(b.w());
@@ -1765,6 +1902,9 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
         }
     }
     // Candidate groups of two and three pieces, judged as one sign.
+
+    #[cfg(test)]
+    if std::env::var("MATHOCR_TIME").is_ok() { println!("T {} {:?}", "pairs", t0.elapsed()); }
     let mut groups: Vec<(Vec<usize>, Vec<(usize, f32, bool)>)> = vec![];
     let mut tried: HashSet<Vec<usize>> = HashSet::new();
     for i in 0..n {
@@ -1772,7 +1912,8 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
             let mut g2 = vec![i, j];
             g2.sort();
             let mut sets = vec![g2];
-            for &k in pairs[i].iter().chain(pairs[j].iter()) {
+            // (Threes only among few neighbours: a crowd of pieces is no sign.)
+            for &k in pairs[i].iter().chain(pairs[j].iter()).filter(|_| pairs[i].len() + pairs[j].len() <= 24) {
                 if k != i && k != j {
                     let mut g3 = vec![i, j, k];
                     g3.sort();
@@ -1829,6 +1970,10 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
     }
     groups.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then(a.1[0].1.total_cmp(&b.1[0].1)));
     let mut taken = vec![false; n];
+    let budget = std::cell::Cell::new(knob("BUDGET", 3000.0) as u32);
+
+    #[cfg(test)]
+    if std::env::var("MATHOCR_TIME").is_ok() { println!("T {} {:?}", "groups", t0.elapsed()); }
     let mut signs = vec![];
     for (g, c) in groups {
         if g.iter().any(|&k| taken[k]) {
@@ -1867,7 +2012,7 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
         // Its thin joins worn away, or (small type, the paper between blurred) only its darker
         // ink kept.
         let cores: &[(usize, Option<f32>)] = if small_type { &[(2, None), (0, Some(0.6)), (1, Some(0.6)), (0, Some(0.75))] } else { &[(1, None), (0, Some(0.6))] };
-        let operator = (roofs[k].is_none() && !barish(k) && best.1 > 0.2 && comps[keep[k]].bx.h() > 1.3 * em1 && knob("PEEL", 1.0) > 0.5)
+        let operator = (roofs[k].is_none() && !barish(k) && best.1 > 0.2 && comps[keep[k]].bx.h() > 1.3 * em1 && !huge(k) && knob("PEEL", 1.0) > 0.5)
             .then(|| {
                 cores.iter().find_map(|&(r, level)| {
                     let mut parts = peel(&comps[keep[k]].px, ink.w, r, level.map(|l| (&ink, l)))?;
@@ -1910,7 +2055,7 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
         }
         // Signs that touch, cut apart.
         if roofs[k].is_none() && !barish(k) && best.1 > 0.18 {
-            if let Some(parts) = split(&ink, &label, &comps[keep[k]].px, tm, em1, best.1, 0) {
+            if let Some(parts) = split(&ink, &label, &comps[keep[k]].px, tm, em1, best.1, 0, &budget) {
                 signs.extend(parts);
                 continue;
             }
@@ -1918,6 +2063,9 @@ pub(crate) fn signs_of(ink: &Gray, tm: &Templates, small_type: bool) -> Option<P
         signs.push(Sign { bx: comps[keep[k]].bx, class: best.0, dist: best.1, upright: best.2, alts: c.clone(), roof: roofs[k] });
     }
     // A dot over a stem read on its own (the stem cut from the letter it touched: «in» of
+
+    #[cfg(test)]
+    if std::env::var("MATHOCR_TIME").is_ok() { println!("T {} {:?}", "chosen", t0.elapsed()); }
     // «sin»): an i, or a j when the stem was read as one with a hook.
     if let (Some(ci), Some(cj)) = (class_of('i'), class_of('j')) {
         let mut gone = vec![];
@@ -3009,36 +3157,220 @@ fn tex_item(cx: &Ctx, it: &Item, prev: Option<&Item>, next: Option<&Item>) -> St
 }
 
 /// Reads a picture as a formula.
-fn read_formula(pm: &tiny_skia::Pixmap, tm: &Templates) -> Reading {
-    let (ink, zoom) = prepared_ink(pm);
-    let nothing = || Reading::Nothing("No se encontró ninguna fórmula legible en la imagen.".into());
-    let Some(page) = signs_of(&ink, tm, zoom > 1.0) else { return nothing() };
-    if page.signs.is_empty() {
-        return nothing();
+/// (`both`: a photo is read both ways, see below; else only the first.)
+fn read_formula(pm: &tiny_skia::Pixmap, tm: &Templates, both: bool) -> Reading {
+    // A photo's: read with only its paper's grain taken out, and with its faint ink taken as
+    // paper too (letters blurred together come apart, thin strokes may break); the surer
+    // reading wins (fewer doubtful signs; scripts not stacked deep).
+    let (_, lum) = colours(pm);
+    let ink = ink_of(&lum);
+    let doubt = |r: &Reading| match r {
+        Reading::Formula { latex, signs, unsure, .. } => *unsure as f32 / (*signs).max(1) as f32 + if script_depth(latex) >= 3 { 0.15 } else { 0.0 },
+        _ => f32::INFINITY,
+    };
+    let mut best: Option<(f32, Reading)> = None;
+    for strong in [false, true].into_iter().take(if both { 2 } else { 1 }) {
+        let Some(ink) = degrained(&ink, strong) else {
+            if strong {
+                break;
+            }
+            return read_formula_ink(enlarged(ink.clone()), tm);
+        };
+        let r = read_formula_ink(enlarged(ink), tm);
+        let d = doubt(&r);
+        if best.as_ref().is_none_or(|b| d < b.0) {
+            best = Some((d, r));
+        }
     }
-    let unsure = page.signs.iter().filter(|s| s.dist > 0.45).count();
-    // A picture of something else (a photo, a drawing): most of its pieces look like no sign.
-    if page.signs.len() >= 3 && unsure * 10 > page.signs.len() * 7 {
-        return nothing();
+    best.map(|b| b.1).unwrap_or_else(|| Reading::Nothing("No se encontró nada escrito en la imagen.".into()))
+}
+
+/// Reads a formula's prepared ink (see `prepared_ink`).
+fn read_formula_ink((ink, zoom): (Gray, f32), tm: &Templates) -> Reading {
+    // (Tests: MATHOCR_INKPNG=file saves the ink read, black on white.)
+    #[cfg(test)]
+    if let Ok(path) = std::env::var("MATHOCR_INKPNG") {
+        if let Some(mut out) = tiny_skia::Pixmap::new(ink.w as u32, ink.h as u32) {
+            for (d, v) in out.data_mut().chunks_exact_mut(4).zip(&ink.v) {
+                let g = ((1.0 - v.clamp(0.0, 1.0)) * 255.0) as u8;
+                d.copy_from_slice(&[g, g, g, 255]);
+            }
+            let _ = out.save_png(path);
+        }
+    }
+    let nothing = || Reading::Nothing("No se pudo leer ninguna fórmula: la imagen es poco nítida o no parece una fórmula. Prueba con una imagen más grande, recortada a la fórmula.".into());
+    let Some(page) = signs_of(&ink, tm, zoom > 1.0) else {
+        let inked = ink.v.iter().any(|v| *v >= INK);
+        return Reading::Nothing(if inked { "No se encontró ninguna fórmula legible: la imagen tiene demasiados trazos sueltos (una página entera, el grano de una foto, un dibujo). Recórtala a la fórmula." } else { "No se encontró nada escrito en la imagen." }.into());
+    };
+    if page.signs.is_empty() {
+        return Reading::Nothing("No se encontró nada escrito en la imagen.".into());
     }
     let cx = Ctx { signs: &page.signs, tm };
-    let items = parse(&cx, (0..page.signs.len()).collect(), page.em);
-    let latex = tex_row(&cx, &items);
-    if latex.trim().is_empty() {
+    // A formula among lines of text (a page, a screenshot): the band most like a formula, its
+    // number at the right, as «(3)», left out.
+    let ids = if knob("BANDS", 1.0) > 0.5 { formula_band(&cx, page.em) } else { (0..page.signs.len()).collect() };
+    if ids.is_empty() {
+        return Reading::Nothing("La imagen parece solo texto: no se encontró ninguna fórmula en ella.".into());
+    }
+    let unsure = ids.iter().filter(|&&s| page.signs[s].dist > 0.45).count();
+    #[cfg(test)]
+    if std::env::var("MATHOCR_DEBUG").is_ok() {
+        let show = |s: &Sign| format!("{}@{:.0},{:.0}/{:.0}{}", classes()[s.class].ch, s.bx.x0, s.bx.y0, s.bx.h(), if s.dist > 0.45 { "?" } else { "" });
+        println!("fórmula: {} signos (em {:.1}), banda {}, dudosos {unsure}: {}", page.signs.len(), page.em, ids.len(), ids.iter().map(|&s| show(&page.signs[s])).collect::<Vec<_>>().join(" "));
+    }
+    // A picture of something else (a photo, a drawing): most of its pieces look like no sign.
+    if ids.len() >= 3 && unsure * 10 > ids.len() * 7 {
         return nothing();
     }
-    Reading::Formula { latex, em: (page.em / zoom) as f64, signs: page.signs.len(), unsure }
+    // Or many of its pieces are specks (dots, commas, marks), or doubtful, among many: a
+    // drawing's pieces or a photo's grain.
+    let specks = ids.iter().filter(|&&s| matches!(classes()[page.signs[s].class].kind, K::Punct | K::Prime | K::Accent)).count();
+    if ids.len() >= 12 && (unsure * 5 > ids.len() * 2 || specks * 10 > ids.len() * 3) && knob("JUNK", 1.0) > 0.5 {
+        return nothing();
+    }
+    let n = ids.len();
+    let items = parse(&cx, ids, page.em);
+    let latex = tex_row(&cx, &items);
+    // (Scripts four deep: pieces of a drawing taken for signs, not a formula.)
+    if latex.trim().is_empty() || (script_depth(&latex) >= 4 && knob("DEEP", 1.0) > 0.5) {
+        return nothing();
+    }
+    Reading::Formula { latex, em: (page.em / zoom) as f64, signs: n, unsure }
+}
+
+/// How deep scripts go in some LaTeX (x^2: 1; e^{x^2}: 2).
+fn script_depth(latex: &str) -> usize {
+    let cs: Vec<char> = latex.chars().collect();
+    // Each open brace: whether it holds a script.
+    let mut open: Vec<bool> = vec![];
+    let mut deepest = 0;
+    let mut i = 0;
+    while i < cs.len() {
+        let inside = open.iter().filter(|s| **s).count();
+        match cs[i] {
+            '\\' => i += 1,
+            '^' | '_' if cs.get(i + 1) == Some(&'{') => {
+                open.push(true);
+                deepest = deepest.max(inside + 1);
+                i += 1;
+            }
+            '^' | '_' => deepest = deepest.max(inside + 1),
+            '{' => open.push(false),
+            '}' => {
+                open.pop();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    deepest
+}
+
+/// The LaTeX of a short formula in some ink (a label by a graph's curve), when its signs read
+/// clearly.
+pub(crate) fn read_ink(ink: &Gray, tm: &Templates) -> Option<String> {
+    let mut g = ink.clone();
+    let mut small = false;
+    if let Some(t) = typical_height(&g) {
+        if t < 16.0 {
+            g = upscale_cubic(&g, if t < 9.0 { 3 } else { 2 });
+            small = true;
+        }
+    }
+    let page = signs_of(&g, tm, small)?;
+    let n = page.signs.len();
+    if n == 0 || page.signs.iter().filter(|s| s.dist > 0.45).count() * 4 > n {
+        return None;
+    }
+    let cx = Ctx { signs: &page.signs, tm };
+    let items = parse(&cx, (0..n).collect(), page.em);
+    let latex = tex_row(&cx, &items);
+    (!latex.trim().is_empty()).then_some(latex)
+}
+
+/// The signs of the formula in a picture: all of them, or, when the picture has several bands
+/// of signs one under another (lines of text and a formula set apart from them), those of the
+/// band most like a formula; without an equation's number at its right. Empty when every band is
+/// text.
+fn formula_band(cx: &Ctx, em: f32) -> Vec<usize> {
+    let signs = cx.signs;
+    // Bands: signs one under another with at least half a line of paper between them.
+    let mut order: Vec<usize> = (0..signs.len()).collect();
+    order.sort_by(|a, b| signs[*a].bx.y0.total_cmp(&signs[*b].bx.y0));
+    let mut bands: Vec<(f32, Vec<usize>)> = vec![];
+    for i in order {
+        let b = signs[i].bx;
+        match bands.last_mut() {
+            Some((end, list)) if b.y0 < *end + 0.5 * em => {
+                *end = end.max(b.y1);
+                list.push(i);
+            }
+            _ => bands.push((b.y1, vec![i])),
+        }
+    }
+    let kind = |s: usize| classes()[signs[s].class].kind;
+    // How much a band looks like a formula (relations, operators, fraction bars, big operators,
+    // roots, Greek letters, digits), and whether it is a line of text (nearly all letters).
+    let judge = |ids: &[usize]| -> (f32, bool) {
+        let n = ids.len() as f32;
+        let count = |f: &dyn Fn(usize) -> bool| ids.iter().filter(|&&s| f(s)).count() as f32;
+        let letters = count(&|s| matches!(kind(s), K::Lower | K::Upper));
+        let rel = count(&|s| kind(s) == K::Rel && classes()[signs[s].class].ch != ':');
+        let big = count(&|s| matches!(kind(s), K::Big | K::Root));
+        let bars = count(&|s| kind(s) == K::Minus && signs[s].bx.w() > 1.2 * em);
+        let ops = count(&|s| matches!(kind(s), K::Bin | K::Minus));
+        let greek = count(&|s| matches!(kind(s), K::Greek | K::GreekUp));
+        let digits = count(&|s| kind(s) == K::Digit);
+        // (A sign or two misread in a long line of text does not make it a formula.)
+        let text = n >= 6.0 && ((letters >= 0.75 * n && rel + big + bars == 0.0) || (n >= 10.0 && letters >= 0.65 * n && rel + big + bars + ops <= n / 15.0 && knob("PROSE", 1.0) > 0.5));
+        (3.0 * rel.min(3.0) + 2.0 * (big + bars).min(4.0) + ops.min(4.0) + greek.min(3.0) + 0.3 * digits.min(6.0) + 0.2 * n.min(30.0), text)
+    };
+    let mut ids: Vec<usize> = if bands.len() > 1 {
+        let judged: Vec<(f32, bool, Vec<usize>)> = bands.into_iter().map(|(_, b)| {
+            let (score, text) = judge(&b);
+            (score, text, b)
+        }).collect();
+        match judged.iter().filter(|j| !j.1).max_by(|a, b| a.0.total_cmp(&b.0)) {
+            Some(best) => best.2.clone(),
+            None => return vec![],
+        }
+    } else {
+        (0..signs.len()).collect()
+    };
+    // An equation's number at the right: «(3)» or «(2.1)», far from the formula.
+    ids.sort_by(|a, b| signs[*a].bx.x0.total_cmp(&signs[*b].bx.x0));
+    let ch = |s: usize| classes()[signs[s].class].ch;
+    if ids.len() >= 4 && ch(ids[ids.len() - 1]) == ')' {
+        if let Some(open) = (0..ids.len() - 1).rev().find(|&k| ch(ids[k]) == '(') {
+            let inner = &ids[open + 1..ids.len() - 1];
+            let number = !inner.is_empty() && inner.iter().all(|&s| kind(s) == K::Digit || ch(s) == '.');
+            let before = ids[..open].iter().map(|&s| signs[s].bx.x1).fold(f32::MIN, f32::max);
+            if number && open > 0 && signs[ids[open]].bx.x0 - before > 1.5 * em {
+                ids.truncate(open);
+            }
+        }
+    }
+    ids
 }
 
 /// A formula's ink, small type read larger (its pieces come apart better, its faint strokes
 /// kept): the ink and how many times larger it is.
 pub(crate) fn prepared_ink(pm: &tiny_skia::Pixmap) -> (Gray, f32) {
     let (_, lum) = colours(pm);
-    let mut ink = ink_of(&lum);
+    let ink = ink_of(&lum);
+    enlarged(degrained(&ink, false).unwrap_or(ink))
+}
+
+/// Ink of small type read larger (see `prepared_ink`).
+fn enlarged(mut ink: Gray) -> (Gray, f32) {
     let mut zoom = 1.0f32;
     if let Some(t) = typical_height(&ink) {
-        if t < knob("SMALL", 16.0) && ink.w * ink.h < 2_000_000 {
-            let k = if t < knob("K3", 9.0) { 3 } else { 2 };
+        // (Not beyond a million and a half pixels: a large picture with small type is a page or a
+        // drawing, slow to read larger.)
+        let k = if t < knob("K3", 9.0) { 3 } else { 2 };
+        let k = if ink.w * ink.h * k * k > 1_500_000 { 2 } else { k };
+        if t < knob("SMALL", 16.0) && ink.w * ink.h * k * k <= 1_500_000 {
             if knob("LIFT", 0.0) > 0.0 {
                 ink = lift_faint(&ink, knob("LIFT", 0.0), knob("FLOOR", 0.15));
             }
@@ -3047,6 +3379,33 @@ pub(crate) fn prepared_ink(pm: &tiny_skia::Pixmap) -> (Gray, f32) {
         }
     }
     (ink, zoom)
+}
+
+/// The paper's grain (a photo's, a scan's) taken out of the ink: what is no darker than most of
+/// the paper and its usual spread counts as paper (`strong`: the ink above that made lighter
+/// too, so only firm ink stays). None for a clean picture.
+fn degrained(ink: &Gray, strong: bool) -> Option<Gray> {
+    let mut s: Vec<f32> = ink.v.iter().step_by(5).copied().collect();
+    if s.len() < 100 || knob("DEGRAIN", 1.0) < 0.5 {
+        return None;
+    }
+    let mid = s.len() / 2;
+    let m = *s.select_nth_unstable_by(mid, f32::total_cmp).1;
+    let mut dev: Vec<f32> = s.iter().map(|v| (v - m).abs()).collect();
+    let d = *dev.select_nth_unstable_by(mid, f32::total_cmp).1;
+    let floor = m + knob("GRAINK", 5.0) * d;
+    if floor < 0.04 {
+        return None;
+    }
+    let mut ink = ink.clone();
+    for v in ink.v.iter_mut() {
+        if *v < floor {
+            *v = 0.0;
+        } else if strong {
+            *v = ((*v - floor) / (1.0 - floor).max(0.2)).min(1.0);
+        }
+    }
+    Some(ink)
 }
 
 /// The usual height of the ink's pieces (pixels), when it has some.
@@ -3496,6 +3855,112 @@ pub(crate) mod tests {
         println!("total {}/{}", total.0, total.1);
     }
 
+    /// Packs the outlines of the signs in the classic look (assets/mathocr/latin-modern-math-
+    /// signs.bin) from Latin Modern Math (LMM: the font file's path): the signs the reader knows,
+    /// letters upright and in math italic, and the larger sizes of big operators, roots and
+    /// delimiters (from the font's math table).
+    #[test]
+    #[ignore]
+    fn pack_classic_signs() {
+        struct Rec(Vec<u8>, u16);
+        impl Rec {
+            fn pt(&mut self, x: f32, y: f32) {
+                self.0.extend_from_slice(&(x.round().clamp(-32768.0, 32767.0) as i16).to_le_bytes());
+                self.0.extend_from_slice(&(y.round().clamp(-32768.0, 32767.0) as i16).to_le_bytes());
+            }
+        }
+        impl ttf_parser::OutlineBuilder for Rec {
+            fn move_to(&mut self, x: f32, y: f32) {
+                self.0.push(0);
+                self.pt(x, y);
+                self.1 += 1;
+            }
+            fn line_to(&mut self, x: f32, y: f32) {
+                self.0.push(1);
+                self.pt(x, y);
+                self.1 += 1;
+            }
+            fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+                self.0.push(2);
+                self.pt(x1, y1);
+                self.pt(x, y);
+                self.1 += 1;
+            }
+            fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+                self.0.push(3);
+                self.pt(x1, y1);
+                self.pt(x2, y2);
+                self.pt(x, y);
+                self.1 += 1;
+            }
+            fn close(&mut self) {
+                self.0.push(4);
+                self.1 += 1;
+            }
+        }
+        let bytes = std::fs::read(std::env::var("LMM").expect("LMM: la ruta de Latin Modern Math")).unwrap();
+        let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
+        let italic_of = |c: char| -> Option<char> {
+            match c {
+                'h' => Some('\u{210E}'),
+                'a'..='z' => char::from_u32(0x1D44E + (c as u32 - 'a' as u32)),
+                'A'..='Z' => char::from_u32(0x1D434 + (c as u32 - 'A' as u32)),
+                'ϵ' => Some('\u{1D716}'),
+                'ϕ' => Some('\u{1D719}'),
+                '∂' => Some('\u{1D715}'),
+                'α'..='ω' => char::from_u32(0x1D6FC + (c as u32 - 'α' as u32)),
+                _ => None,
+            }
+        };
+        let math = face.tables().math;
+        let (mut body, mut count) = (vec![], 0u32);
+        let mut put = |ch: char, italic: bool, size: u8, gid: ttf_parser::GlyphId| {
+            let mut r = Rec(vec![], 0);
+            if face.outline_glyph(gid, &mut r).is_some() {
+                body.extend_from_slice(&(ch as u32).to_le_bytes());
+                body.extend_from_slice(&[italic as u8, size]);
+                body.extend_from_slice(&r.1.to_le_bytes());
+                body.extend_from_slice(&r.0);
+                count += 1;
+            }
+        };
+        let mut chars: Vec<char> = classes().iter().map(|c| c.ch).filter(|c| *c != '−').collect();
+        chars.dedup();
+        for c in chars {
+            let kind = classes()[class_of(c).unwrap()].kind;
+            let up = face.glyph_index(c);
+            if let Some(g) = up {
+                put(c, false, 0, g);
+            }
+            if matches!(kind, K::Lower | K::Upper | K::Greek) || c == '∂' {
+                if let Some(g) = italic_of(c).and_then(|i| face.glyph_index(i)) {
+                    put(c, true, 0, g);
+                }
+            }
+            if matches!(kind, K::Big | K::Root | K::Open | K::Close | K::Fence) {
+                if let (Some(g), Some(v)) = (up, math.and_then(|m| m.variants)) {
+                    if let Some(cons) = v.vertical_constructions.get(g) {
+                        let mut size = 1u8;
+                        for var in cons.variants {
+                            if var.variant_glyph != g && size <= 4 {
+                                put(c, false, size, var.variant_glyph);
+                                size += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut data: Vec<u8> = "Contornos de signos de Latin Modern Math 1.959 (GUST Font License; ver GUST-FONT-LICENSE.txt), solo para reconocer signos al leer fórmulas en imágenes. No es la fuente original ni sirve como fuente.".as_bytes().to_vec();
+        data.push(0);
+        data.extend_from_slice(&face.units_per_em().to_le_bytes());
+        data.extend_from_slice(&count.to_le_bytes());
+        data.extend_from_slice(&body);
+        let packed = miniz_oxide::deflate::compress_to_vec_zlib(&data, 10);
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/mathocr/latin-modern-math-signs.bin"), &packed).unwrap();
+        println!("{count} signos, {} bytes", packed.len());
+    }
+
     /// The signs found in formulas (FORMULA: sources apart by «;;», each «@px» and «!» for
     /// noise at its end, «#family» to draw it in another family). DUMP=x0,y0,x1,y1 prints the
     /// ink of that part of the (enlarged) picture.
@@ -3617,5 +4082,494 @@ mod graph_tests {
             }
         }
         println!("gráficas: {good}/{}", all.len());
+    }
+}
+
+/// Reading realistic pictures made outside this program (REAL_DIR, /tmp/math3-real by default):
+/// formulas typeset by web pages (classic math fonts), word processors and other math fonts, and
+/// graphs drawn in the styles of spreadsheets, plotting tools and textbooks; each as it is, as a
+/// JPEG, smaller, and as a photo of a page (askew, uneven light, blur, noise, JPEG).
+#[cfg(test)]
+pub(crate) mod real_tests {
+    use super::samples::*;
+    use super::*;
+    use tiny_skia::Pixmap;
+
+    /// A small, steady random source.
+    pub(crate) struct R(pub u64);
+    impl R {
+        pub(crate) fn next(&mut self) -> f32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 40) as f32 / (1u64 << 24) as f32
+        }
+    }
+
+    pub(crate) fn real_dir() -> String {
+        std::env::var("REAL_DIR").unwrap_or_else(|_| "/tmp/math3-real".into())
+    }
+
+    pub(crate) fn pixmap_of(p: &crate::imgformats::Picture) -> Option<Pixmap> {
+        let mut pm = Pixmap::new(p.w, p.h)?;
+        for (d, s) in pm.data_mut().chunks_exact_mut(4).zip(p.rgba.chunks_exact(4)) {
+            let a = s[3] as u32;
+            for k in 0..3 {
+                d[k] = ((s[k] as u32 * a + 127) / 255) as u8;
+            }
+            d[3] = s[3];
+        }
+        Some(pm)
+    }
+
+    fn px(pm: &Pixmap, x: usize, y: usize) -> [u8; 3] {
+        let i = (y * pm.width() as usize + x) * 4;
+        let d = pm.data();
+        [d[i], d[i + 1], d[i + 2]]
+    }
+
+    /// Part of a picture (outside it: `bg`).
+    pub(crate) fn crop(pm: &Pixmap, x0: i64, y0: i64, w: u32, h: u32, bg: [u8; 3]) -> Option<Pixmap> {
+        let mut out = Pixmap::new(w.max(1), h.max(1))?;
+        let (pw, ph) = (pm.width() as i64, pm.height() as i64);
+        let src = pm.data().to_vec();
+        let data = out.data_mut();
+        for y in 0..h as i64 {
+            for x in 0..w as i64 {
+                let (sx, sy) = (x0 + x, y0 + y);
+                let o = ((y * w as i64 + x) * 4) as usize;
+                if sx >= 0 && sy >= 0 && sx < pw && sy < ph {
+                    let i = ((sy * pw + sx) * 4) as usize;
+                    data[o..o + 4].copy_from_slice(&src[i..i + 4]);
+                } else {
+                    data[o..o + 4].copy_from_slice(&[bg[0], bg[1], bg[2], 255]);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// The box of what differs from the ground colour in a part of the picture.
+    pub(crate) fn content_box(pm: &Pixmap, y0: usize, y1: usize, bg: [u8; 3]) -> Option<(usize, usize, usize, usize)> {
+        let (mut a, mut b, mut c, mut d) = (usize::MAX, usize::MAX, 0, 0);
+        for y in y0..y1.min(pm.height() as usize) {
+            for x in 0..pm.width() as usize {
+                let p = px(pm, x, y);
+                if (0..3).any(|k| (p[k] as i32 - bg[k] as i32).abs() > 48) {
+                    (a, b, c, d) = (a.min(x), b.min(y), c.max(x), d.max(y));
+                }
+            }
+        }
+        (a != usize::MAX).then_some((a, b, c + 1, d + 1))
+    }
+
+    pub(crate) fn hex(s: &str) -> [u8; 3] {
+        let s = s.trim_start_matches('#');
+        let v: Vec<u8> = if s.len() == 3 { s.chars().map(|c| (c.to_digit(16).unwrap_or(0) * 17) as u8).collect() } else { (0..3).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap_or(0)).collect() };
+        [v[0], v[1], v[2]]
+    }
+
+    /// A real JPEG of the picture, read back.
+    pub(crate) fn jpeg(pm: &Pixmap, q: u8) -> Pixmap {
+        let pic = crate::imgformats::Picture::from_pixmap(pm);
+        crate::imgformats::encode_jpeg(&pic, 72.0, q).ok().and_then(|b| crate::imgformats::decode(&b, "jpg").ok()).and_then(|p| pixmap_of(&p)).unwrap_or_else(|| pm.clone())
+    }
+
+    /// The picture `k` times its size (a box filter down, straight lines up).
+    pub(crate) fn resized(pm: &Pixmap, k: f32) -> Pixmap {
+        let (w, h) = (((pm.width() as f32 * k).round() as u32).max(2), ((pm.height() as f32 * k).round() as u32).max(2));
+        let mut out = Pixmap::new(w, h).unwrap();
+        let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+        if k < 1.0 {
+            // Averaged first, so nothing thin is skipped.
+            let r = (1.0 / k).round().max(1.0) as usize;
+            let (sw, sh) = (pm.width() as usize, pm.height() as usize);
+            let mut avg = Pixmap::new(sw as u32, sh as u32).unwrap();
+            {
+                let src = pm.data();
+                let dst = avg.data_mut();
+                for y in 0..sh {
+                    for x in 0..sw {
+                        let mut s = [0u32; 4];
+                        let mut n = 0;
+                        for yy in y.saturating_sub(r / 2)..(y + (r + 1) / 2).min(sh) {
+                            for xx in x.saturating_sub(r / 2)..(x + (r + 1) / 2).min(sw) {
+                                for c in 0..4 {
+                                    s[c] += src[(yy * sw + xx) * 4 + c] as u32;
+                                }
+                                n += 1;
+                            }
+                        }
+                        for c in 0..4 {
+                            dst[(y * sw + x) * 4 + c] = (s[c] / n.max(1)) as u8;
+                        }
+                    }
+                }
+            }
+            out.draw_pixmap(0, 0, avg.as_ref(), &paint, tiny_skia::Transform::from_scale(k, k), None);
+        } else {
+            out.draw_pixmap(0, 0, pm.as_ref(), &paint, tiny_skia::Transform::from_scale(k, k), None);
+        }
+        out
+    }
+
+    /// A photo of the page: a little askew, light uneven across it and a little warm, a soft
+    /// blur, grain, saved as a JPEG.
+    pub(crate) fn photo(pm: &Pixmap, seed: u64) -> Pixmap {
+        let mut rng = R(seed.max(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let corner = px(pm, 0, 0);
+        let deg = (rng.next() - 0.5) * 5.0;
+        let (w, h) = (pm.width() as f32, pm.height() as f32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let (nw, nh) = ((w * c.abs() + h * s.abs()).ceil() + 8.0, (w * s.abs() + h * c.abs()).ceil() + 8.0);
+        let mut out = Pixmap::new(nw as u32, nh as u32).unwrap();
+        out.fill(tiny_skia::Color::from_rgba8(corner[0], corner[1], corner[2], 255));
+        let tr = tiny_skia::Transform::from_translate(-w / 2.0, -h / 2.0).post_rotate(deg).post_translate(nw / 2.0, nh / 2.0);
+        out.draw_pixmap(0, 0, pm.as_ref(), &tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() }, tr, None);
+        let (ow, oh) = (out.width() as usize, out.height() as usize);
+        let src: Vec<u8> = out.data().to_vec();
+        let (gx, gy) = (rng.next() - 0.5, rng.next() - 0.5);
+        let dark = 0.12 + 0.18 * rng.next();
+        let data = out.data_mut();
+        for y in 0..oh {
+            for x in 0..ow {
+                let mut v = [0.0f32; 3];
+                for (dx, dy, k) in [(0i32, 0i32, 4.0f32), (1, 0, 2.0), (-1, 0, 2.0), (0, 1, 2.0), (0, -1, 2.0), (1, 1, 1.0), (-1, -1, 1.0), (1, -1, 1.0), (-1, 1, 1.0)] {
+                    let (xx, yy) = ((x as i32 + dx).clamp(0, ow as i32 - 1) as usize, (y as i32 + dy).clamp(0, oh as i32 - 1) as usize);
+                    for c in 0..3 {
+                        v[c] += src[(yy * ow + xx) * 4 + c] as f32 * k / 16.0;
+                    }
+                }
+                let (u, t) = (x as f32 / ow as f32 - 0.5, y as f32 / oh as f32 - 0.5);
+                let light = 1.0 - dark * (0.5 + gx * u * 2.0 + gy * t * 2.0).clamp(0.0, 1.0);
+                let warm = [1.0, 0.97, 0.9];
+                let noise = (rng.next() + rng.next() + rng.next() - 1.5) * 16.0;
+                for c in 0..3 {
+                    data[(y * ow + x) * 4 + c] = (v[c] * light * warm[c] + noise).clamp(0.0, 255.0) as u8;
+                }
+                data[(y * ow + x) * 4 + 3] = 255;
+            }
+        }
+        jpeg(&out, 70)
+    }
+
+    /// LaTeX as tokens, written one way: no spaces, \left and \right, spacing or sizes; braces
+    /// round one token gone; the same sign written two ways made one.
+    pub(crate) fn canon(s: &str) -> Vec<String> {
+        let cs: Vec<char> = s.chars().collect();
+        let mut toks: Vec<String> = vec![];
+        let mut i = 0;
+        while i < cs.len() {
+            let c = cs[i];
+            if c.is_whitespace() {
+                i += 1;
+                continue;
+            }
+            if c == '\\' && i + 1 < cs.len() {
+                if cs[i + 1].is_ascii_alphabetic() {
+                    let mut j = i + 1;
+                    while j < cs.len() && cs[j].is_ascii_alphabetic() {
+                        j += 1;
+                    }
+                    toks.push(cs[i..j].iter().collect());
+                    i = j;
+                } else {
+                    toks.push(cs[i..i + 2].iter().collect());
+                    i += 2;
+                }
+                continue;
+            }
+            toks.push(c.to_string());
+            i += 1;
+        }
+        let drop = ["\\left", "\\right", "\\big", "\\Big", "\\bigg", "\\Bigg", "\\,", "\\;", "\\!", "\\:", "\\ ", "\\quad", "\\qquad", "\\displaystyle", "\\textstyle", "\\limits", "\\nolimits", "\\mathrm", "\\mathit", "\\operatorname"];
+        let mut out: Vec<String> = vec![];
+        for t in toks {
+            if drop.contains(&t.as_str()) {
+                continue;
+            }
+            let t = match t.as_str() {
+                "\\dfrac" | "\\tfrac" => "\\frac",
+                "\\le" => "\\leq",
+                "\\ge" => "\\geq",
+                "\\ne" => "\\neq",
+                "\\rightarrow" => "\\to",
+                "\\lvert" | "\\rvert" | "\\vert" | "\\mid" => "|",
+                "\\lbrace" => "\\{",
+                "\\rbrace" => "\\}",
+                "\\ast" => "*",
+                "−" => "-",
+                "\\cdotp" => "\\cdot",
+                "\\prime" => "'",
+                "\\epsilon" => "\\varepsilon",
+                other => other,
+            }
+            .to_string();
+            out.push(t);
+        }
+        // Braces round a single token (scripts, {,}, a lone argument) left out.
+        loop {
+            let mut changed = false;
+            let mut i = 0;
+            while i + 2 < out.len() {
+                if out[i] == "{" && out[i + 2] == "}" && out[i + 1] != "{" && out[i + 1] != "}" {
+                    out.remove(i + 2);
+                    out.remove(i);
+                    changed = true;
+                } else {
+                    i += 1;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        out
+    }
+
+    /// How many token edits make `a` into `b`.
+    pub(crate) fn edits(a: &[String], b: &[String]) -> usize {
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        for i in 1..=a.len() {
+            let mut cur = vec![i; b.len() + 1];
+            for j in 1..=b.len() {
+                cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + if a[i - 1] == b[j - 1] { 0 } else { 1 });
+            }
+            prev = cur;
+        }
+        prev[b.len()]
+    }
+
+    /// The test pictures of formulas: (style, formula index, picture, truth).
+    pub(crate) fn formula_pictures() -> Vec<(String, usize, Pixmap, String, String)> {
+        let dir = real_dir();
+        let Ok(m) = std::fs::read_to_string(format!("{dir}/formulas/manifest.json")) else { return vec![] };
+        let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&m) else { return vec![] };
+        let truths: Vec<String> = std::fs::read_to_string(std::env::var("REAL_LIST").unwrap_or_else(|_| "/tmp/math3-gen/formulas.txt".into())).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).map(|l| l.to_string()).collect();
+        let keep_style = std::env::var("STYLES").unwrap_or_default();
+        let step: usize = std::env::var("STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+        let only: Option<usize> = std::env::var("ONLY").ok().and_then(|s| s.parse().ok());
+        let mut out = vec![];
+        for st in list {
+            let name = st["name"].as_str().unwrap_or("").to_string();
+            if !keep_style.is_empty() && !keep_style.split(',').any(|k| name.starts_with(k.trim())) {
+                continue;
+            }
+            let Ok(pic) = crate::imgformats::load(std::path::Path::new(st["png"].as_str().unwrap_or(""))) else { continue };
+            let Some(pm) = pixmap_of(&pic) else { continue };
+            let row = st["row"].as_u64().unwrap_or(100) as usize;
+            let bg = hex(st["bg"].as_str().unwrap_or("#fff"));
+            for (i, truth) in truths.iter().enumerate() {
+                if i % step != 0 || only.is_some_and(|o| o != i) {
+                    continue;
+                }
+                let Some((x0, y0, x1, y1)) = content_box(&pm, i * row, (i + 1) * row, bg) else { continue };
+                // A margin as a screenshot or a cut-out leaves it.
+                let m = 6 + (i * 37 % 41) as i64;
+                let Some(c) = crop(&pm, x0 as i64 - m, y0 as i64 - m, (x1 - x0) as u32 + 2 * m as u32, (y1 - y0) as u32 + 2 * m as u32, bg) else { continue };
+                out.push((name.clone(), i, c, truth.clone(), st["bg"].as_str().unwrap_or("#fff").to_string()));
+            }
+        }
+        out
+    }
+
+    /// A picture's own seed (the same whichever pictures are read with it).
+    pub(crate) fn seed_of(style: &str, idx: usize) -> u64 {
+        style.bytes().fold(idx as u64 + 1, |s, b| s.wrapping_mul(131).wrapping_add(b as u64)) % 1_000_003
+    }
+
+    /// The variants each picture is read in.
+    pub(crate) fn variants() -> Vec<&'static str> {
+        let all = ["clean", "jpeg", "small", "photo"];
+        let keep = std::env::var("VARIANTS").unwrap_or_default();
+        all.into_iter().filter(|v| keep.is_empty() || keep.split(',').any(|k| k.trim() == *v)).collect()
+    }
+
+    pub(crate) fn variant(pm: &Pixmap, v: &str, seed: u64) -> Pixmap {
+        match v {
+            "jpeg" => jpeg(pm, 45),
+            "small" => jpeg(&resized(pm, 0.6), 80),
+            "photo" => photo(pm, seed),
+            _ => pm.clone(),
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn real_formulas_report() {
+        let (faces, db) = system_fonts();
+        let family = crate::mathobj::default_family(&db);
+        let _ = templates(&faces, &family);
+        let pics = formula_pictures();
+        assert!(!pics.is_empty(), "no hay imágenes de prueba en {}", real_dir());
+        let vars = variants();
+        let jobs: Vec<(usize, &str)> = (0..pics.len()).flat_map(|i| vars.iter().map(move |v| (i, *v))).collect();
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(10);
+        let results: Vec<(usize, &str, String, u128)> = std::thread::scope(|s| {
+            let chunks: Vec<Vec<(usize, &str)>> = (0..threads).map(|t| jobs.iter().skip(t).step_by(threads).copied().collect()).collect();
+            let work: Vec<_> = chunks
+                .into_iter()
+                .map(|chunk| {
+                    let (faces, family, pics) = (&faces, &family, &pics);
+                    s.spawn(move || {
+                        chunk
+                            .into_iter()
+                            .map(|(i, v)| {
+                                let pm = variant(&pics[i].2, v, seed_of(&pics[i].0, pics[i].1) * 31 + v.len() as u64);
+                                if std::env::var("SAVE").is_ok() {
+                                    let _ = pm.save_png(format!("/tmp/math3-real/out-{}-{}-{v}.png", pics[i].0, pics[i].1));
+                                }
+                                let t = std::time::Instant::now();
+                                let got = match read(&pm, faces, family) {
+                                    Reading::Formula { latex, .. } => latex,
+                                    Reading::Graph { functions, .. } => format!("GRÁFICA {functions:?}"),
+                                    Reading::Nothing(why) => format!("NADA: {why}"),
+                                };
+                                (i, v, got, t.elapsed().as_millis())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            work.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        let mut by: std::collections::BTreeMap<(String, String), (usize, usize, f64)> = std::collections::BTreeMap::new();
+        let (mut ok, mut n, mut acc, mut ms) = (0usize, 0usize, 0.0f64, 0u128);
+        let mut wrong: Vec<String> = vec![];
+        for (i, v, got, dt) in &results {
+            let (style, idx, _, truth, _) = &pics[*i];
+            let (a, b) = (canon(got), canon(truth));
+            let exact = a == b;
+            let sym = 1.0 - (edits(&a, &b) as f64 / b.len().max(1) as f64).min(1.0);
+            let e = by.entry((style.clone(), v.to_string())).or_default();
+            e.0 += exact as usize;
+            e.1 += 1;
+            e.2 += sym;
+            ok += exact as usize;
+            n += 1;
+            acc += sym;
+            ms += dt;
+            if !exact {
+                wrong.push(format!("  ✗ {style} {v} #{idx}: {truth}  →  {got}"));
+            }
+        }
+        if std::env::var("QUIET").is_err() {
+            wrong.sort();
+            for w in &wrong {
+                println!("{w}");
+            }
+        }
+        for ((style, v), (k, m, s)) in &by {
+            println!("{style:<16} {v:<6} {k:>2}/{m:<3} exactas, signos {:.1} %", 100.0 * s / *m as f64);
+        }
+        println!("TOTAL fórmulas: {ok}/{n} exactas ({:.1} %), signos {:.1} %, {} ms de media", 100.0 * ok as f64 / n.max(1) as f64, 100.0 * acc / n.max(1) as f64, ms / n.max(1) as u128);
+    }
+
+    /// The test pictures of graphs: (style, case, picture, functions drawn, x, y).
+    pub(crate) fn graph_pictures() -> Vec<(String, usize, Pixmap, Vec<String>, [f64; 2], [f64; 2])> {
+        let dir = real_dir();
+        let Ok(m) = std::fs::read_to_string(format!("{dir}/graphs/manifest.json")) else { return vec![] };
+        let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&m) else { return vec![] };
+        let keep_style = std::env::var("STYLES").unwrap_or_default();
+        let only: Option<usize> = std::env::var("ONLY").ok().and_then(|s| s.parse().ok());
+        let mut out = vec![];
+        for st in list {
+            let name = st["name"].as_str().unwrap_or("").to_string();
+            if !keep_style.is_empty() && !keep_style.split(',').any(|k| name.starts_with(k.trim())) {
+                continue;
+            }
+            let Ok(pic) = crate::imgformats::load(std::path::Path::new(st["png"].as_str().unwrap_or(""))) else { continue };
+            let Some(pm) = pixmap_of(&pic) else { continue };
+            let g = |k: &str| st[k].as_f64().unwrap_or(0.0);
+            let (w, h, dpr, cols, gap) = (g("w"), g("h"), g("dpr"), g("cols") as usize, g("gap"));
+            for (i, c) in st["cases"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+                if only.is_some_and(|o| o != i) {
+                    continue;
+                }
+                let (x0, y0) = (((i % cols) as f64 * (w + gap)) * dpr, ((i / cols) as f64 * (h + gap)) * dpr);
+                let Some(cell) = crop(&pm, x0 as i64, y0 as i64, (w * dpr) as u32, (h * dpr) as u32, [255, 255, 255]) else { continue };
+                let fns: Vec<String> = c["fns"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                let r = |k: &str| [c[k][0].as_f64().unwrap_or(0.0), c[k][1].as_f64().unwrap_or(1.0)];
+                out.push((name.clone(), i, cell, fns, r("x"), r("y")));
+            }
+        }
+        out
+    }
+
+    #[test]
+    #[ignore]
+    fn real_graphs_report() {
+        let (faces, db) = system_fonts();
+        let family = crate::mathobj::default_family(&db);
+        let _ = templates(&faces, &family);
+        let pics = graph_pictures();
+        assert!(!pics.is_empty(), "no hay gráficas de prueba en {}", real_dir());
+        let vars: Vec<&str> = variants().into_iter().filter(|v| *v != "small").collect();
+        let jobs: Vec<(usize, &str)> = (0..pics.len()).flat_map(|i| vars.iter().map(move |v| (i, *v))).collect();
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(10);
+        let results: Vec<(usize, &str, Reading, u128)> = std::thread::scope(|s| {
+            let chunks: Vec<Vec<(usize, &str)>> = (0..threads).map(|t| jobs.iter().skip(t).step_by(threads).copied().collect()).collect();
+            let work: Vec<_> = chunks
+                .into_iter()
+                .map(|chunk| {
+                    let (faces, family, pics) = (&faces, &family, &pics);
+                    s.spawn(move || {
+                        chunk
+                            .into_iter()
+                            .map(|(i, v)| {
+                                let pm = variant(&pics[i].2, v, seed_of(&pics[i].0, pics[i].1) * 17 + v.len() as u64);
+                                if std::env::var("SAVE").is_ok() {
+                                    let _ = pm.save_png(format!("/tmp/math3-real/out-g-{}-{}-{v}.png", pics[i].0, pics[i].1));
+                                }
+                                let t = std::time::Instant::now();
+                                let r = read(&pm, faces, family);
+                                (i, v, r, t.elapsed().as_millis())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            work.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        let mut by: std::collections::BTreeMap<(String, String), (usize, usize, usize)> = std::collections::BTreeMap::new();
+        let (mut ok, mut n, mut views, mut ms) = (0usize, 0usize, 0usize, 0u128);
+        let mut lines: Vec<String> = vec![];
+        for (i, v, r, dt) in &results {
+            let (style, idx, _, fns, x, y) = &pics[*i];
+            let (good, view_ok, desc) = match r {
+                Reading::Graph { functions, x: rx, y: ry, .. } => {
+                    let mut good = functions.len() == fns.len();
+                    let mut gaps = vec![];
+                    for f in fns {
+                        let best = functions.iter().map(|(e, _)| gap(e, f, *x, *y)).fold(f64::INFINITY, f64::min);
+                        gaps.push(format!("{best:.3}"));
+                        good &= best < 0.03;
+                    }
+                    let view = (rx[0] - x[0]).abs().max((rx[1] - x[1]).abs()) / (x[1] - x[0]) + (ry[0] - y[0]).abs().max((ry[1] - y[1]).abs()) / (y[1] - y[0]);
+                    (good, view < 0.1, format!("{:?} vista x {rx:.2?} y {ry:.2?} huecos {gaps:?}", functions.iter().map(|f| f.0.clone()).collect::<Vec<_>>()))
+                }
+                Reading::Formula { latex, .. } => (false, false, format!("FÓRMULA {latex}")),
+                Reading::Nothing(why) => (false, false, format!("NADA: {why}")),
+            };
+            let e = by.entry((style.clone(), v.to_string())).or_default();
+            e.0 += good as usize;
+            e.1 += 1;
+            e.2 += view_ok as usize;
+            ok += good as usize;
+            views += view_ok as usize;
+            n += 1;
+            ms += dt;
+            lines.push(format!("  {} {style} {v} #{idx} {fns:?} → {desc} ({dt} ms)", if good { "✓" } else { "✗" }));
+        }
+        if std::env::var("QUIET").is_err() {
+            lines.sort();
+            for l in &lines {
+                println!("{l}");
+            }
+        }
+        for ((style, v), (k, m, vw)) in &by {
+            println!("{style:<12} {v:<6} {k:>2}/{m:<3} funciones bien, vista bien {vw}/{m}");
+        }
+        println!("TOTAL gráficas: {ok}/{n} con sus funciones ({:.1} %), vista bien {views}/{n}, {} ms de media", 100.0 * ok as f64 / n.max(1) as f64, ms / n.max(1) as u128);
     }
 }

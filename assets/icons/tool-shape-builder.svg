@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Generador de formas: two overlapping shapes made one (the edges of the region they share
+       still show) and a plus. -->
+  <mask id="k">
+    <rect width="24" height="24" fill="#fff"/>
+    <path d="M11 3.234A6.5 6.5 0 0 0 11 14.766A6.5 6.5 0 0 0 11 3.234Z" fill="none" stroke="#000" stroke-width="1.4"/>
+    <circle cx="18.5" cy="18.5" r="5.4" fill="#000"/>
+  </mask>
+  <path mask="url(#k)" fill="currentColor" d="M11 3.234A6.5 6.5 0 1 0 11 14.766A6.5 6.5 0 1 0 11 3.234Z"/>
+  <path fill="currentColor" d="M17.35 14.2H19.65V17.35H22.8V19.65H19.65V22.8H17.35V19.65H14.2V17.35H17.35Z"/>
+</svg>

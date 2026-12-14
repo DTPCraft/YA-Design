@@ -649,12 +649,31 @@ pub fn landscape(w: u32, h: u32, warm: bool) -> Pixmap {
     let sun = if warm { Rgba::hex(0xFFE0A3) } else { Rgba::hex(0xFFFDF0) };
     let (sx, sy, sr) = (w as f32 * 0.68, h as f32 * 0.42, h as f32 * 0.09);
     let hill = |x: f32, base: f32, amp: f32, f1: f32, f2: f32| base + (x * f1).sin() * amp + (x * f2 + 1.3).sin() * amp * 0.5;
+    // What only changes along a row or a column is worked out once for it (the same numbers as
+    // per pixel, so the same picture, sooner).
+    let hills: Vec<(f32, f32)> = (0..w)
+        .map(|x| {
+            let fx = x as f32;
+            (hill(fx / w as f32 * 6.0, h as f32 * 0.60, h as f32 * 0.05, 1.7, 3.9), hill(fx / w as f32 * 6.0, h as f32 * 0.68, h as f32 * 0.04, 2.3, 5.1))
+        })
+        .collect();
+    let px = pm.pixels_mut();
     for y in 0..h {
+        let fy = y as f32;
+        let t = fy / h as f32;
+        let sky = sky_top.lerp(sky_bot, (t / 0.62).clamp(0.0, 1.0));
+        let dy2 = (fy - sy).powi(2);
+        let k = (t - 0.78) / 0.22;
+        let water = (t > 0.78).then(|| {
+            let refl = sky_bot.lerp(sky_top, k * 0.8);
+            let ripple = ((fy * 0.9).sin() * 0.5 + 0.5) * 0.08;
+            refl.lerp(Rgba::hex(0x0E2238), 0.35 + ripple)
+        });
+        let glint = (fy * 1.7).sin() > 0.2;
         for x in 0..w {
-            let (fx, fy) = (x as f32, y as f32);
-            let t = fy / h as f32;
-            let mut c = sky_top.lerp(sky_bot, (t / 0.62).clamp(0.0, 1.0));
-            let d = ((fx - sx).powi(2) + (fy - sy).powi(2)).sqrt();
+            let fx = x as f32;
+            let mut c = sky;
+            let d = ((fx - sx).powi(2) + dy2).sqrt();
             if d < sr * 4.0 {
                 let glow = (1.0 - d / (sr * 4.0)).powi(2) * 0.55;
                 c = c.lerp(sun, glow);
@@ -662,25 +681,21 @@ pub fn landscape(w: u32, h: u32, warm: bool) -> Pixmap {
             if d < sr {
                 c = sun;
             }
-            let h1 = hill(fx / w as f32 * 6.0, h as f32 * 0.60, h as f32 * 0.05, 1.7, 3.9);
-            let h2 = hill(fx / w as f32 * 6.0, h as f32 * 0.68, h as f32 * 0.04, 2.3, 5.1);
+            let (h1, h2) = hills[x as usize];
             if fy > h1 {
                 c = if warm { Rgba::hex(0x5B3A6E) } else { Rgba::hex(0x3E6F57) }.lerp(Rgba::hex(0x202838), ((fy - h1) / (h as f32 * 0.2)).clamp(0.0, 1.0) * 0.4);
             }
             if fy > h2 {
                 c = if warm { Rgba::hex(0x3A2546) } else { Rgba::hex(0x2C5240) };
             }
-            if t > 0.78 {
-                let k = (t - 0.78) / 0.22;
-                let refl = sky_bot.lerp(sky_top, k * 0.8);
-                let ripple = ((fy * 0.9).sin() * 0.5 + 0.5) * 0.08;
-                c = refl.lerp(Rgba::hex(0x0E2238), 0.35 + ripple);
-                if (fx - sx).abs() < sr * (1.2 + k) && ((fy * 1.7).sin() > 0.2) {
+            if let Some(wc) = water {
+                c = wc;
+                if (fx - sx).abs() < sr * (1.2 + k) && glint {
                     c = c.lerp(sun, 0.5 * (1.0 - k));
                 }
             }
             let n = (rng.f32() - 0.5) * 0.025;
-            pm.pixels_mut()[(y * w + x) as usize] = premul([c.r + n, c.g + n, c.b + n, 1.0]);
+            px[(y * w + x) as usize] = premul([c.r + n, c.g + n, c.b + n, 1.0]);
         }
     }
     pm

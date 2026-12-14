@@ -8,6 +8,44 @@ use kurbo::Affine;
 
 pub const MM: f64 = 72.0 / 25.4;
 
+/// The sample `--studio` opens, made on another thread while the window opens: the magazine
+/// (true) or the photo (false), with its colour table.
+static AHEAD: std::sync::Mutex<Option<(bool, std::thread::JoinHandle<Document>)>> = std::sync::Mutex::new(None);
+
+/// Starts making the sample `which` opens with (the magazine for Layout and Vector, the photo
+/// for Pixel and Trace; nothing for the other modes).
+pub fn make_ahead(which: crate::app::Persona) {
+    use crate::app::Persona;
+    let magazine = match which {
+        Persona::Layout | Persona::Vector => true,
+        Persona::Pixel | Persona::Trace => false,
+        _ => return,
+    };
+    let job = std::thread::spawn(move || {
+        let doc = if magazine { sample_document() } else { photo_document() };
+        // The table its colours show through, for its first picture.
+        crate::colormgmt::view_for(&doc, 0.0);
+        doc
+    });
+    if let Ok(mut a) = AHEAD.lock() {
+        *a = Some((magazine, job));
+    }
+}
+
+/// The sample made ahead, if it is that one (the magazine or the photo).
+pub fn take_ahead(magazine: bool) -> Option<Document> {
+    let (kind, job) = AHEAD.lock().ok()?.take()?;
+    if kind != magazine {
+        return None;
+    }
+    job.join().ok()
+}
+
+/// The photo the Pixel and Trace samples open (painted by YA! Design).
+pub fn photo_document() -> Document {
+    crate::fileio::doc_from_pixmap(crate::raster::landscape(1600, 1067, false), "Atardecer")
+}
+
 pub struct NewDoc {
     pub title: String,
     pub kind: DocKind,

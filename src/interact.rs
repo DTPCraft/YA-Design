@@ -61,7 +61,11 @@ impl App {
             self.cursor_pt = Some((page, pt));
             // (The knife works on the chosen objects alone: no others light up under it.)
             self.hover_id = if matches!(tool, Tool::Move | Tool::Node | Tool::Fill) && matches!(self.drag, Drag::None) {
-                tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, mods.command))
+                // Inside an opened picture (Pixel): its layers, not the picture itself.
+                match tab.open_hit(page, pt, tol) {
+                    Some(h) => (tab.open_pic != Some(h)).then_some(h),
+                    None => tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, mods.command)),
+                }
             } else {
                 None
             };
@@ -233,6 +237,13 @@ impl App {
         // A press on the Lienzo lets a chosen gradient colour go (a click on a colour chooses it
         // again when it is let go).
         self.grad_stop = None;
+        // Pixel: a click outside the opened picture closes it (back to object editing); brushes,
+        // pixel selections and the view's tools leave it open. Its layers' handles just outside
+        // its edge still count as inside.
+        let tab = &self.docs[self.active];
+        if tab.open_pic.is_some() && !crate::picture::keeps_open(tool) && !tab.in_open(page, pt, 14.0 / tab.zoom) {
+            self.close_picture();
+        }
         // A click outside the text being edited ends editing (except with the text tools).
         if !matches!(tool, Tool::ArtText | Tool::FrameText) {
             self.docs[self.active].text = None;
@@ -260,9 +271,18 @@ impl App {
         // Recortar, Cuchilla, Borrador, Silueta and Mezcla keep the chosen objects' box: its
         // handles scale, turn and slant them; with nothing chosen they do nothing.
         if self.cut_box(tool) {
+            // Objetos en trazado: its path's handles first.
+            if tool == Tool::OnPath && self.onpath_press_handle(pos) {
+                return;
+            }
             if self.press_handles(page, pt, pos) || self.cut_needs_choice(tool, page, now) {
                 return;
             }
+        }
+        // Fórmula: the chosen picture, formula or graph keeps its box (not while a formula is
+        // typed): its handles scale, turn and slant it.
+        if tool == Tool::Formula && self.math_edit.is_none() && self.press_handles(page, pt, pos) {
+            return;
         }
         // The tools of interact2.rs (3-point shapes, connectors, tables, effects, pages...).
         if self.press_extra(tool, page, pt, mods) {
@@ -297,7 +317,8 @@ impl App {
             }
             Tool::FrameText | Tool::ArtText => {
                 let tab = &self.docs[self.active];
-                let hit = tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true));
+                // Inside an opened picture (Pixel): its texts.
+                let hit = tab.open_hit(page, pt, tol).or_else(|| tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true)));
                 let hit_text = hit.filter(|id| matches!(tab.doc.get(*id).map(|n| &n.kind), Some(Kind::Text(_))));
                 let hit_table = hit.is_some_and(|id| matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Shape(s)) if matches!(s.geom, Geom::Table(_))));
                 if hit_table {
@@ -330,7 +351,8 @@ impl App {
             Tool::Fill => {
                 let fill = self.fill.clone();
                 let tab = &self.docs[self.active];
-                if let Some(id) = tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true)) {
+                // Inside an opened picture (Pixel): its layers.
+                if let Some(id) = tab.open_hit(page, pt, tol).or_else(|| tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true))) {
                     self.edit("Relleno", |t| {
                         if let Some(n) = t.doc.get_mut(id) {
                             match &mut n.kind {
@@ -342,10 +364,10 @@ impl App {
                     });
                 }
             }
-            // In every studio: a line dragged across the chosen objects splits them (a click on a
-            // chosen curve still cuts it there).
+            // In every studio: a line dragged across the chosen objects splits them, straight, or
+            // following the pointer with ⌥ held (a click on a chosen curve still cuts it there).
             Tool::Knife => {
-                self.drag = if self.knife_free { Drag::KnifeFree { page, pts: vec![pt] } } else { Drag::KnifeLine { page, start: pt, cur: pt } };
+                self.drag = if mods.alt { Drag::KnifeFree { page, pts: vec![pt] } } else { Drag::KnifeLine { page, start: pt, cur: pt } };
             }
             Tool::Eyedropper => {
                 if let Some(c) = self.sample_color(page, pt) {
@@ -437,7 +459,7 @@ impl App {
         let corners = crate::tools::box_corners(crate::canvas::xf_to_screen(tab, rect, sp) * frame, b);
         let center = tab.pivot_point().unwrap_or(frame * b.center());
         // (The Cut group's tools show no centre point: a drag from the middle is theirs.)
-        if !crate::tools::is_cut_tool(self.tool()) && crate::canvas::page_to_screen(tab, rect, sp, center).distance(pos) <= 7.0 {
+        if !crate::tools::box_without_centre(self.tool()) && crate::canvas::page_to_screen(tab, rect, sp, center).distance(pos) <= 7.0 {
             self.drag = Drag::Pivot { page };
             return true;
         }
@@ -521,7 +543,19 @@ impl App {
         }
         let tab = &self.docs[self.active];
         let tol = 4.0 / tab.zoom;
-        let hit = tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, mods.command));
+        // Inside an opened picture (Pixel): its layer under the pointer. On its own pixels it is
+        // chosen (its bottom layer) and a drag frames its layers; it doesn't move.
+        let inside = tab.open_hit(page, pt, tol);
+        if inside.is_some() && inside == tab.open_pic {
+            let tab = &mut self.docs[self.active];
+            if !mods.shift {
+                tab.sel = inside.into_iter().collect();
+            }
+            tab.page = page;
+            self.drag = Drag::Marquee { page, start: pt, cur: pt, add: mods.shift };
+            return;
+        }
+        let hit = inside.or_else(|| tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, mods.command)));
         // A frame or clipping mask already chosen, pressed again on what it holds: that content
         // is chosen, to move, turn, flip, scale or bend it inside the frame.
         let hit = match hit {
@@ -549,7 +583,8 @@ impl App {
                 }
                 tab.page = page;
                 let mut ids = tab.sel.clone();
-                ids.retain(|i| tab.page_of(*i) == Some(page));
+                // (An opened picture stays where it is: its layers move.)
+                ids.retain(|i| tab.page_of(*i) == Some(page) && tab.open_pic != Some(*i));
                 let dirty_before = tab.dirty;
                 if mods.alt {
                     tab.snapshot("Duplicar");
@@ -646,6 +681,11 @@ impl App {
     }
 
     fn press_node(&mut self, page: usize, pt: Point, pos: Pos2, mods: egui::Modifiers) {
+        // The chosen nodes' box (⌥ double click on them): its handles and centre point; a press
+        // anywhere else but on those nodes ends it (src/pennodes.rs).
+        if self.press_node_box(pos) {
+            return;
+        }
         if self.press_shape_handle(pt, pos, mods) {
             return;
         }
@@ -722,17 +762,26 @@ impl App {
                 }
             }
         }
-        let hit = tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true));
-        // Off the nodes and off any object, with a shape chosen: a box picks nodes.
-        let editing = tab.sel.iter().any(|id| matches!(tab.doc.get(*id).map(|n| &n.kind), Some(Kind::Shape(_))));
-        if hit.is_none() && editing && tab.sel_page() == Some(page) {
-            if !mods.shift {
-                self.node_sel = None;
-                self.node_more.clear();
+        // Off the nodes: a stretch between two of them is dragged (the path stays where it is);
+        // inside a path being edited (its fill) or off any object, with a shape chosen, a box
+        // picks nodes (src/pennodes.rs).
+        match crate::pennodes::node_press(tab, rect, page, pt, pos) {
+            crate::pennodes::NodePress::Segment(id, s, k, t) => {
+                self.press_segment(id, s, k, t, pos, mods);
+                return;
             }
-            self.drag = Drag::NodeMarquee { page, start: pt, cur: pt, add: mods.shift };
-            return;
+            crate::pennodes::NodePress::Marquee { on } => {
+                if !mods.shift {
+                    self.node_sel = None;
+                    self.node_more.clear();
+                }
+                self.drag = Drag::NodeMarquee { page, start: pt, cur: pt, add: mods.shift, on };
+                return;
+            }
+            crate::pennodes::NodePress::Other => {}
         }
+        let tab = &self.docs[self.active];
+        let hit = tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true));
         self.node_sel = None;
         self.node_more.clear();
         // Another object, or nothing: the path's editing ends and it's back to the Selection,
@@ -854,6 +903,10 @@ impl App {
 
     fn drag_to(&mut self, pos: Pos2, mods: egui::Modifiers) {
         if self.drag_extra(pos, mods) {
+            return;
+        }
+        // Node editing: a stretch, the chosen nodes' box (src/pennodes.rs).
+        if self.node_drag_to(pos, mods) {
             return;
         }
         // Guides: moved, turned, their centre point slid (src/guides.rs).
@@ -1322,6 +1375,9 @@ impl App {
         if self.release_extra(tool, pos, mods) {
             return;
         }
+        if self.node_release() {
+            return;
+        }
         if self.guide_release(pos) {
             return;
         }
@@ -1341,34 +1397,26 @@ impl App {
                 self.docs[ai].touch();
             }
             // The nodes inside the box are chosen; a click off everything lets the shape go.
-            Drag::NodeMarquee { start, cur, add, .. } => {
+            Drag::NodeMarquee { start, cur, add, on, .. } => {
                 let tab = &self.docs[ai];
                 let r = kurbo::Rect::from_points(start, cur);
                 if r.width() * tab.zoom < 3.0 && r.height() * tab.zoom < 3.0 {
-                    // A click off everything: nothing chosen, back to the Selection.
-                    if !add {
+                    if on {
+                        // A click on a path being edited (its fill): its nodes go, it stays.
+                        if !add {
+                            self.node_sel = None;
+                            self.node_more.clear();
+                        }
+                    } else if !add {
+                        // A click off everything: nothing chosen, back to the Selection.
                         self.docs[ai].sel.clear();
                         self.node_sel = None;
                         self.node_more.clear();
                         self.set_tool(Tool::Move);
                     }
                 } else {
-                    let mut found = vec![];
-                    for id in &tab.sel {
-                        let Some(Node { kind: Kind::Shape(s), .. }) = tab.doc.get(*id) else { continue };
-                        let path = match &s.geom {
-                            Geom::Path(p) => p.clone(),
-                            g => VPath::from_bez(&g.to_bez()),
-                        };
-                        let xf = s.xf.a();
-                        for (si, sub) in path.subs.iter().enumerate() {
-                            for (ni, nd) in sub.nodes.iter().enumerate() {
-                                if r.contains(xf * Point::new(nd.p[0], nd.p[1])) {
-                                    found.push((*id, si, ni));
-                                }
-                            }
-                        }
-                    }
+                    // The nodes shown (a rectangle, polygon or star keeps its own handles).
+                    let found = crate::pennodes::nodes_in_box(tab, r);
                     // The nodes of every path being edited (two ends of two paths can be joined).
                     if !found.is_empty() {
                         if !add {
@@ -1404,7 +1452,11 @@ impl App {
                 if r.width() * tab.zoom > 2.0 || r.height() * tab.zoom > 2.0 {
                     if let Some(pg) = tab.pages().get(page) {
                         let mut found = vec![];
-                        for l in &pg.layers {
+                        // Inside an opened picture (Pixel): its layers.
+                        let open: Option<&Node> = tab.open_picture().filter(|p| tab.page_of(*p) == Some(page)).and_then(|p| tab.doc.get(p));
+                        let pic_layers = Node { children: open.map(|n| n.children.clone()).unwrap_or_default(), ..Node::new(0, "", Kind::Group) };
+                        let scope: Vec<&Node> = if open.is_some() { vec![&pic_layers] } else { pg.layers.iter().collect() };
+                        for l in scope {
                             if !l.visible || l.locked {
                                 continue;
                             }
@@ -1616,7 +1668,7 @@ impl App {
         }
         let Some(tab) = self.docs.get(self.active) else { return };
         // A double click on the centre point puts it back in the middle of the selection.
-        if crate::tools::shows_handles(tool) && !crate::tools::is_cut_tool(tool) {
+        if crate::tools::shows_handles(tool) && !crate::tools::box_without_centre(tool) {
             if let (Some(c), Some(sp)) = (tab.pivot_point(), tab.sel_page()) {
                 if crate::canvas::page_to_screen(tab, self.canvas_rect, sp, c).distance(pos) <= 9.0 {
                     let t = &mut self.docs[self.active];
@@ -1651,7 +1703,9 @@ impl App {
         let tab = &self.docs[self.active];
         match tool {
             Tool::Move => {
-                let hit = tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true));
+                // Inside an opened picture (Pixel): its layer under the pointer.
+                let inside = tab.open_hit(page, pt, tol);
+                let hit = inside.or_else(|| tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true)));
                 // Inside a text used as a picture frame: the text itself.
                 let hit = hit.map(|id| text_holding(&tab.doc, id).unwrap_or(id));
                 if let Some(id) = hit {
@@ -1669,6 +1723,8 @@ impl App {
                             self.node_more.clear();
                             self.set_tool(Tool::Node);
                         }
+                        // Pixel: a picture opens, to work in its layers (src/picture.rs).
+                        Some(Kind::Pixel(_)) if self.persona == Persona::Pixel && inside.is_none() => self.open_picture(id),
                         _ => self.docs[self.active].sel = vec![id],
                     }
                 }
@@ -1677,6 +1733,11 @@ impl App {
             // suavizado → cúspide (a connector counts as suavizado); the other nodes chosen with
             // it take the same type.
             Tool::Node => {
+                // With ⌥ on the chosen nodes: their box to scale and turn them; on its centre
+                // point, back to the middle; on a stretch, nothing (src/pennodes.rs).
+                if self.node_double_click(pos) {
+                    return;
+                }
                 if let Some((id, si, ni)) = self.node_sel {
                     let now = match self.docs[self.active].doc.get(id).map(|n| &n.kind) {
                         Some(Kind::Shape(ShapeData { geom: Geom::Path(p), .. })) => p.subs.get(si).and_then(|s| s.nodes.get(ni)).copied(),
@@ -1766,6 +1827,10 @@ impl App {
     /// layer of the page (an opened photo's), which becomes the selected one;
     /// else (when `create`) a new one covering the page.
     pub fn ensure_pixel_layer(&mut self, page: usize, create: bool) -> Option<u64> {
+        // An opened picture: its chosen pixel layer, or a new one in it (src/picture.rs).
+        if let Some(layer) = self.picture_pixel_layer(page, create) {
+            return layer;
+        }
         let tab = &mut self.docs[self.active];
         if let Some(id) = tab.active_pixel() {
             if tab.page_of(id) == Some(page) {

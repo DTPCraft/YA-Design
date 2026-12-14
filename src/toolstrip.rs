@@ -113,11 +113,13 @@ pub fn about(t: Tool) -> &'static str {
         Tool::VEraser => "Borra partes de los objetos elegidos por donde pasas",
         Tool::Contour => "Contornos concéntricos del objeto elegido",
         Tool::Blend => "Pasos intermedios entre dos objetos elegidos",
+        Tool::OnPath => "Copias de los objetos elegidos a lo largo de un trazado",
         Tool::Dimension => "Cotas que miden y siguen a los objetos",
         Tool::Measure => "Mide distancias y ángulos al momento",
         Tool::Code => "Códigos de barras, QR y bidimensionales",
         Tool::Formula => "Fórmulas y ecuaciones editables",
         Tool::Deck => "Vistas de la presentación sobre el Lienzo",
+        Tool::ShapeBuilder => "Une o quita las regiones de las formas elegidas",
     }
 }
 

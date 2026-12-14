@@ -32,9 +32,14 @@ impl App {
         let pal = self.pal;
         let ctx = ui.ctx().clone();
         let mut act: Option<Action> = None;
+        // A picture opened (Pixel): its name and the way back to the Lienzo's objects.
+        if self.picture_header(ui) {
+            self.close_picture();
+        }
         let Some(tab) = self.tab() else { return };
-        // Opacity and blend mode of the selected layer.
-        if let Some(n) = tab.first_selected().cloned() {
+        // Opacity and blend mode of the selected layer (an opened picture's own pixels have none
+        // of their own).
+        if let Some(n) = tab.first_selected().filter(|n| tab.open_pic != Some(n.id)).cloned() {
             ui.horizontal(|ui| {
                 let mut b = n.blend;
                 crate::theme::combo("blend").width(130.0).selected_text(b.name()).show_ui(ui, |ui| {
@@ -90,9 +95,11 @@ impl App {
         let mut rows: Vec<(u64, usize, String, &'static str, bool, bool, bool, bool, bool)> = vec![];
         fn walk(n: &Node, depth: usize, rows: &mut Vec<(u64, usize, String, &'static str, bool, bool, bool, bool, bool)>) {
             // A blend lists its two ends (its steps are made from them).
-            let made: &[u64] = n.blend_spec.as_deref().map(|s| s.made.as_slice()).unwrap_or(&[]);
+            // So do objects on a path: their path and objects (the copies are made from them).
+            let made: &[u64] = n.blend_spec.as_deref().map(|s| s.made.as_slice()).or_else(|| n.on_path.as_deref().map(|s| s.made.as_slice())).unwrap_or(&[]);
             let icon = match &n.kind {
                 Kind::Group if n.blend_spec.is_some() => "blend-tool",
+                Kind::Group if n.on_path.is_some() => "tool-onpath",
                 Kind::Group => {
                     if depth == 0 {
                         "layers"
@@ -106,7 +113,8 @@ impl App {
                 Kind::Pixel(_) => "image",
                 Kind::Adjust(_) => "sliders-horizontal",
             };
-            let has_kids = n.children.iter().any(|c| !made.contains(&c.id));
+            // A picture's layers are listed when it's opened, not among the Lienzo's objects.
+            let has_kids = !matches!(n.kind, Kind::Pixel(_)) && n.children.iter().any(|c| !made.contains(&c.id));
             rows.push((n.id, depth, n.name.clone(), icon, n.visible, n.locked, has_kids, n.expanded, n.mask.is_some()));
             if has_kids && n.expanded {
                 for c in n.children.iter().rev().filter(|c| !made.contains(&c.id)) {
@@ -114,8 +122,19 @@ impl App {
                 }
             }
         }
-        for l in pg.layers.iter().rev() {
-            walk(l, 0, &mut rows);
+        // An opened picture: its layers, its own pixels at the bottom (src/picture.rs).
+        match tab.open_picture().and_then(|id| tab.doc.get(id)) {
+            Some(pic) => {
+                for c in pic.children.iter().rev() {
+                    walk(c, 0, &mut rows);
+                }
+                rows.push((pic.id, 0, pic.name.clone(), "image", pic.base_shown(), pic.base_locked(), false, false, false));
+            }
+            None => {
+                for l in pg.layers.iter().rev() {
+                    walk(l, 0, &mut rows);
+                }
+            }
         }
         let sel = tab.sel.clone();
         let mut select: Option<(u64, bool)> = None;
@@ -195,22 +214,24 @@ impl App {
             }
         }
         ui.add_space(6.0);
-        // The eight buttons share the card's width.
+        // The eight buttons share the card's width; those that can't act now are dimmed.
         let gap = 2.0;
         let size = ((ui.available_width() - gap * 7.0) / 8.0).floor().clamp(18.0, 26.0);
+        let buttons = [
+            ("layers-2", "Nueva capa", Action::NewLayer),
+            ("image-plus", "Nueva capa de píxeles", Action::NewPixelLayer),
+            ("square-dashed", "Añadir máscara", Action::AddMask),
+            ("sparkles", "Sombra paralela", Action::DropShadow),
+            ("folder-plus", "Agrupar", Action::Group),
+            ("arrow-up", "Hacia delante", Action::Arrange(1)),
+            ("arrow-down", "Hacia atrás", Action::Arrange(-1)),
+            ("trash-2", "Eliminar", Action::Delete),
+        ];
+        let can: Vec<bool> = buttons.iter().map(|(_, _, a)| self.can_act(a)).collect();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for (icon, tip, a) in [
-                ("layers-2", "Nueva capa", Action::NewLayer),
-                ("image-plus", "Nueva capa de píxeles", Action::NewPixelLayer),
-                ("square-dashed", "Añadir máscara", Action::AddMask),
-                ("sparkles", "Sombra paralela", Action::DropShadow),
-                ("folder-plus", "Agrupar", Action::Group),
-                ("arrow-up", "Hacia delante", Action::Arrange(1)),
-                ("arrow-down", "Hacia atrás", Action::Arrange(-1)),
-                ("trash-2", "Eliminar", Action::Delete),
-            ] {
-                if icon_button(ui, &pal, icon, size, false, tip).clicked() {
+            for ((icon, tip, a), on) in buttons.into_iter().zip(can) {
+                if ui.add_enabled_ui(on, |ui| icon_button(ui, &pal, icon, size, false, tip)).inner.clicked() {
                     act = Some(a);
                 }
             }
@@ -225,8 +246,18 @@ impl App {
                     }
                 }
                 _ => self.edit(if k == 1 { "Visibilidad" } else { "Bloqueo" }, |t| {
+                    // An opened picture's row is its own pixels: shown or locked among its layers.
+                    let own = t.open_pic == Some(id);
                     if let Some(n) = t.doc.get_mut(id) {
-                        if k == 1 {
+                        if own {
+                            let mut b = n.pic_base.unwrap_or_default();
+                            if k == 1 {
+                                b.hidden = !b.hidden;
+                            } else {
+                                b.locked = !b.locked;
+                            }
+                            n.pic_base = (b != PicBase::default()).then_some(b);
+                        } else if k == 1 {
                             n.visible = !n.visible;
                         } else {
                             n.locked = !n.locked;
@@ -279,17 +310,21 @@ impl App {
         crate::theme::note(ui, "Las capas de ajuste no cambian los píxeles: se pueden editar o quitar cuando quieras.");
         let mut act = None;
         let all = Adj::all();
-        for (i, a) in all.iter().enumerate() {
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::same(5), pal.hover);
+        // Dimmed with no picture chosen (Pixel's own).
+        let can = self.can_act(&Action::NewAdjustment(0));
+        ui.add_enabled_ui(can, |ui| {
+            for (i, a) in all.iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same(5), pal.hover);
+                }
+                crate::icons::paint(ui, "sliders-horizontal", Rect::from_center_size(egui::pos2(r.left() + 10.0, r.center().y), Vec2::splat(12.0)), pal.muted);
+                ui.painter().text(egui::pos2(r.left() + 24.0, r.center().y), egui::Align2::LEFT_CENTER, a.name(), egui::FontId::proportional(12.5), pal.ink);
+                if resp.clicked() {
+                    act = Some(Action::NewAdjustment(i));
+                }
             }
-            crate::icons::paint(ui, "sliders-horizontal", Rect::from_center_size(egui::pos2(r.left() + 10.0, r.center().y), Vec2::splat(12.0)), pal.muted);
-            ui.painter().text(egui::pos2(r.left() + 24.0, r.center().y), egui::Align2::LEFT_CENTER, a.name(), egui::FontId::proportional(12.5), pal.ink);
-            if resp.clicked() {
-                act = Some(Action::NewAdjustment(i));
-            }
-        }
+        });
         if let Some(a) = act {
             self.action(a, &ctx);
         }

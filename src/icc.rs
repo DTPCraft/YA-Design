@@ -143,6 +143,12 @@ pub fn installed() -> &'static [Profile] {
 
 /// The CMYK printing conditions installed, the usual ones first (FOGRA, SWOP, GRACoL, Japan...).
 pub fn cmyk() -> Vec<&'static Profile> {
+    // Sorted once: the installed profiles are read once too.
+    static SORTED: OnceLock<Vec<&'static Profile>> = OnceLock::new();
+    SORTED.get_or_init(cmyk_sorted).clone()
+}
+
+fn cmyk_sorted() -> Vec<&'static Profile> {
     let mut v: Vec<&Profile> = installed().iter().filter(|p| p.space == Space::Cmyk && p.usable).collect();
     let rank = |p: &Profile| {
         let n = p.name.to_lowercase().replace(' ', "");

@@ -115,53 +115,81 @@ fn vector_node(tab: &crate::app::DocTab, n: &Node) -> bool {
     }
 }
 
-/// What the objects cover on the page, each piece with whether it fills even-odd: their fills
-/// (a shape with neither fill nor line counts as filled), their lines as the areas they cover
-/// and their letters' outlines.
-fn node_areas(tab: &crate::app::DocTab, n: &Node, out: &mut Vec<(BezPath, bool)>) {
+/// The objects' own outlines on the page, node for node (a shape's or path's nodes as they are,
+/// its kind of nodes too; the letters' outlines of a text), each piece with whether it fills
+/// even-odd (shapes do, letters don't) and whether it is only a line (no fill).
+fn node_parts(tab: &crate::app::DocTab, n: &Node, out: &mut Vec<(VPath, bool, bool)>) {
     if !n.visible {
         return;
     }
     match &n.kind {
         Kind::Shape(s) => {
-            let local = s.geom.to_bez();
-            let xf = s.xf.a();
-            let line = s.stroke.visible();
-            if !s.fill.is_none() || !line {
-                out.push((xf * local.clone(), true));
-            }
-            if line {
-                let closed = local.elements().iter().any(|e| matches!(e, kurbo::PathEl::ClosePath));
-                if let Some(area) = crate::ops::line_outline(&local, &s.stroke, closed) {
-                    out.push((xf * area, false));
-                }
-            }
+            let own = match &s.geom {
+                Geom::Path(p) => p.clone(),
+                g => VPath::from_bez(&g.to_bez()),
+            };
+            let placed = VPath { subs: crate::pennodes::parts_into(&own, s.xf.a(), Affine::IDENTITY) };
+            out.push((placed, true, s.fill.is_none() && s.stroke.visible()));
             for c in &n.children {
-                node_areas(tab, c, out);
+                node_parts(tab, c, out);
             }
         }
         Kind::Text(_) => {
             if let Some(b) = crate::ops::text_outline(tab, n) {
-                out.push((b, false));
+                out.push((VPath::from_bez(&b), false, false));
             }
         }
         Kind::Group => {
             for c in &n.children {
-                node_areas(tab, c, out);
+                node_parts(tab, c, out);
             }
         }
         Kind::Pixel(_) | Kind::Adjust(_) => {}
     }
 }
 
-/// An arrowhead made from an outline drawn on the page, pointing right: in line widths, as wide
-/// across the line as the built-in arrowheads (6) and no longer than 15 along it, with its tip —
-/// the middle of what reaches furthest right — at the line's end.
-pub fn marker_from_outline(outline: &BezPath, name: &str) -> Option<Marker> {
+/// A part as filled (closed), for its area and what it holds.
+fn closed_part(s: &SubPath) -> BezPath {
+    VPath { subs: vec![SubPath { nodes: s.nodes.clone(), closed: true }] }.to_bez()
+}
+
+/// One piece's parts turned (only their way round: the nodes stay where they are) so that,
+/// filled non-zero as arrowheads are, they cover what the piece covered and pieces laid over each
+/// other add up: an even-odd piece's parts run the way `want` (the sign of the area) when inside
+/// an even number of its other parts and the other way when inside an odd number (its holes); a
+/// non-zero piece (letters) only as a whole, its outer parts the way `want`.
+fn orient_parts(subs: &mut [SubPath], even_odd: bool, want: f64) {
+    let closed: Vec<BezPath> = subs.iter().map(closed_part).collect();
+    let area = |b: &BezPath| kurbo::Shape::area(b);
+    if !even_odd {
+        if closed.iter().map(area).sum::<f64>() * want < 0.0 {
+            subs.iter_mut().for_each(crate::pennodes::reverse);
+        }
+        return;
+    }
+    for i in 0..subs.len() {
+        let Some(b) = closed.get(i) else { continue };
+        // A point on the part (halfway along its first stretch) tells which others hold it.
+        let probe = b.segments().next().map(|s| kurbo::ParamCurve::eval(&s, 0.5));
+        let Some(probe) = probe else { continue };
+        let depth = closed.iter().enumerate().filter(|(j, o)| *j != i && kurbo::Shape::winding(*o, probe) != 0).count();
+        let sign = if depth % 2 == 0 { want } else { -want };
+        if area(b) * sign < 0.0 {
+            crate::pennodes::reverse(&mut subs[i]);
+        }
+    }
+}
+
+/// An arrowhead made from the objects' outlines on the page (`parts`, node for node), pointing
+/// right: only scaled and moved — its nodes and their kinds as they were — to line widths, as
+/// wide across the line as the built-in arrowheads (6) and no longer than 15 along it, with its
+/// tip (the middle of what reaches furthest right) at the line's end.
+pub fn marker_from_parts(parts: &VPath, name: &str) -> Option<Marker> {
+    let outline = parts.to_bez();
     if outline.elements().is_empty() {
         return None;
     }
-    let bb = kurbo::Shape::bounding_box(outline);
+    let bb = kurbo::Shape::bounding_box(&outline);
     if bb.width() <= 1e-9 || bb.height() <= 1e-9 {
         return None;
     }
@@ -178,7 +206,31 @@ pub fn marker_from_outline(outline: &BezPath, name: &str) -> Option<Marker> {
     });
     let tip = Point::new(bb.x1, if lo <= hi { (lo + hi) / 2.0 } else { bb.center().y });
     let a = Affine::scale(s) * Affine::translate(-tip.to_vec2());
-    Some(Marker { name: name.into(), path: VPath::from_bez(&(a * outline.clone())), ..Default::default() })
+    Some(Marker { name: name.into(), path: VPath { subs: crate::pennodes::parts_into(parts, a, Affine::IDENTITY) }, ..Default::default() })
+}
+
+/// The arrowhead «Crear punta de flecha con la selección» makes of the objects chosen: their own
+/// nodes, none added (each object's parts kept as they are, only scaled and placed); drawn as a
+/// line when they are all lines without fill. Err: what to tell when they have no outline.
+pub fn selection_marker(tab: &crate::app::DocTab, name: &str) -> Result<Marker, &'static str> {
+    let mut pieces = vec![];
+    for n in tab.selected() {
+        node_parts(tab, n, &mut pieces);
+    }
+    let lines = !pieces.is_empty() && pieces.iter().all(|(_, _, line)| *line);
+    // The way the first object's largest part runs: the others are turned to match it (one
+    // object alone keeps its parts as they are, unless it has holes running its own way).
+    let first = pieces.first().and_then(|(p, ..)| p.subs.iter().map(|s| kurbo::Shape::area(&closed_part(s))).max_by(|a, b| a.abs().total_cmp(&b.abs())));
+    let want = first.map_or(1.0, f64::signum);
+    let mut all = VPath::default();
+    for (mut p, even_odd, _) in pieces {
+        p.subs.retain(|s| !s.nodes.is_empty());
+        orient_parts(&mut p.subs, even_odd, want);
+        all.subs.extend(p.subs);
+    }
+    let mut m = marker_from_parts(&all, name).ok_or("Los objetos elegidos no tienen contorno para hacer una punta.")?;
+    m.outline = lines;
+    Ok(m)
 }
 
 impl ArrowEdit {
@@ -364,33 +416,23 @@ impl App {
         !sel.is_empty() && sel.iter().all(|n| vector_node(tab, n))
     }
 
-    /// «Crear punta con la selección»: the outline of the objects chosen (fills, lines and
-    /// letters as one shape, with few curves) kept in the document as an arrowhead, in the lists
-    /// of the line's start, end and nodes (and the arrowhead editor's, to adjust it).
+    /// «Crear punta con la selección»: the objects chosen, with their own nodes (none added, the
+    /// shape exactly as it is, only scaled and placed), kept in the document as an arrowhead, in
+    /// the lists of the line's start, end and nodes (and the arrowhead editor's, to adjust it).
     pub(crate) fn arrow_from_selection(&mut self, now: f64) {
         if !self.arrow_source_ok() {
             self.notify("Elige formas, trazados o textos para hacer la punta (las imágenes no sirven).", now);
             return;
         }
         let Some(tab) = self.tab() else { return };
-        let mut pieces = vec![];
-        for n in tab.selected() {
-            node_areas(tab, n, &mut pieces);
-        }
-        let bb = pieces.iter().map(|(p, _)| kurbo::Shape::bounding_box(p)).reduce(|a, b| a.union(b));
-        let Some(bb) = bb.filter(|b| b.width() > 1e-6 && b.height() > 1e-6) else {
-            self.notify("Los objetos elegidos no tienen contorno para hacer una punta.", now);
-            return;
-        };
-        // Within a two-thousandth of its size: few nodes to adjust in the editor.
-        let tol = (bb.width().max(bb.height()) * 0.0005).clamp(0.002, 0.05);
-        let polys = crate::booleans::merge_areas(&pieces, tol / 10.0);
-        let outline = crate::curvefit::fit_polygons(&polys, tol, tol / 10.0);
         let taken: Vec<String> = tab.doc.library.arrows.iter().map(|m| m.name.clone()).collect();
         let name = (1..).map(|i| format!("Punta {i}")).find(|n| !taken.contains(n)).unwrap_or_default();
-        let Some(m) = marker_from_outline(&outline, &name) else {
-            self.notify("Los objetos elegidos no tienen contorno para hacer una punta.", now);
-            return;
+        let m = match selection_marker(tab, &name) {
+            Ok(m) => m,
+            Err(why) => {
+                self.notify(why, now);
+                return;
+            }
         };
         self.edit("Crear punta de flecha", |t| t.doc.library.arrows.push(m));
         self.notify(format!("«{name}» guardada en el documento: elígela en Trazado ▸ Puntas y marcadores, para el inicio, el final o los nodos."), now);

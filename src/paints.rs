@@ -163,6 +163,21 @@ fn distance_field(local: &BezPath, bbox: Rect, w: u32, h: u32) -> Vec<f32> {
 /// Draws motif shapes (a pattern tile's, a symbol's, a line's motif) scaled by `m` into `pm`;
 /// `tint` paints them all in that colour instead of their own.
 pub fn draw_shapes(pm: &mut Pixmap, shapes: &[MotifShape], m: Affine, tint: Option<&Paint>, clip: Option<&Mask>) {
+    for (s, (fill, line)) in shapes.iter().zip(shape_paints(shapes, tint)) {
+        let local = s.path.to_bez();
+        let Some(sp) = to_skia_path(&local) else { continue };
+        let bbox = kurbo::Shape::bounding_box(&local);
+        fill_path(pm, &sp, &local, &fill, bbox, m, clip);
+        if let (Some((_, w)), Some(p)) = (&s.stroke, line) {
+            let st = StrokeStyle { paint: p, width: *w, ..Default::default() };
+            crate::strokes::draw(pm, &local, &st, bbox, m, clip, matches!(local.elements().last(), Some(kurbo::PathEl::ClosePath)));
+        }
+    }
+}
+
+/// The paints motif shapes are drawn in: each one's fill and its outline's (when it has one), its
+/// own, or with `tint` the tint.
+pub fn shape_paints(shapes: &[MotifShape], tint: Option<&Paint>) -> Vec<(Paint, Option<Paint>)> {
     // Tinted with a colour, a motif of several colours keeps its light and shade: each colour
     // becomes the tint, as much lighter or darker as it was than the motif's first colour.
     let lum = |c: Rgba| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
@@ -185,20 +200,15 @@ pub fn draw_shapes(pm: &mut Pixmap, shapes: &[MotifShape], m: Affine, tint: Opti
         };
         Some(Paint::Solid(out))
     };
-    for s in shapes {
-        let local = s.path.to_bez();
-        let Some(sp) = to_skia_path(&local) else { continue };
-        let bbox = kurbo::Shape::bounding_box(&local);
-        let tinted = if tint.is_some() { shade(&s.fill) } else { None };
-        let fill = if s.fill.is_none() { &s.fill } else { tinted.as_ref().unwrap_or(&s.fill) };
-        fill_path(pm, &sp, &local, fill, bbox, m, clip);
-        if let Some((p, w)) = &s.stroke {
-            let tp = if tint.is_some() { shade(p) } else { None };
-            let p = tp.as_ref().unwrap_or(p);
-            let st = StrokeStyle { paint: p.clone(), width: *w, ..Default::default() };
-            crate::strokes::draw(pm, &local, &st, bbox, m, clip, matches!(local.elements().last(), Some(kurbo::PathEl::ClosePath)));
-        }
-    }
+    shapes
+        .iter()
+        .map(|s| {
+            let tinted = if tint.is_some() { shade(&s.fill) } else { None };
+            let fill = if s.fill.is_none() { s.fill.clone() } else { tinted.unwrap_or_else(|| s.fill.clone()) };
+            let line = s.stroke.as_ref().map(|(p, _)| if tint.is_some() { shade(p).unwrap_or_else(|| p.clone()) } else { p.clone() });
+            (fill, line)
+        })
+        .collect()
 }
 
 /// One tile of a pattern at `k` pixels per point.

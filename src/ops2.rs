@@ -60,6 +60,15 @@ impl App {
     }
 
     pub fn merge_down(&mut self, now: f64) {
+        // An opened picture's bottom layer goes down into its own pixels (src/picture.rs).
+        match self.docs.get_mut(self.active).and_then(|t| t.merge_into_picture(&self.fonts)) {
+            Some(true) => return,
+            Some(false) => {
+                self.notify("La capa de debajo está oculta o bloqueada.", now);
+                return;
+            }
+            None => {}
+        }
         let Some(tab) = self.tab() else { return };
         let Some(id) = tab.sel.first().copied() else { return };
         let Some(p) = tab.doc.find(id) else { return };

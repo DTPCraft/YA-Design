@@ -517,10 +517,18 @@ impl App {
                 self.drag = Drag::Measure { page, a, b: a };
                 true
             }
+            // Generador de formas: the region under the press, joined (⌥: taken away) with those
+            // a drag crosses.
+            Tool::ShapeBuilder => {
+                let now = self.graph.now;
+                self.builder_press(page, p, mods, now)
+            }
             // Silueta: dragged from an object's edge outward or inward.
             Tool::Contour => self.contour_press(page, p, tol),
             // Mezclar: dragged from one object to another.
             Tool::Blend => self.blend_press(page, p, tol),
+            // Objetos en trazado: the chosen objects dragged onto a path (or the path clicked).
+            Tool::OnPath => self.onpath_press(page, p, tol),
             // The eraser: its trail, erased when the button is let go.
             Tool::VEraser => {
                 self.drag = Drag::Erase { page, pts: vec![p] };
@@ -923,6 +931,13 @@ impl App {
                 *cur = self.to_page(*page, pos);
                 true
             }
+            Drag::Build { page, pts, picked, remove, cache } => {
+                let q = self.to_page(*page, pos);
+                let zoom = self.docs[self.active].zoom;
+                *remove = mods.alt;
+                crate::shapebuilder::drag_to(pts, picked, &cache.regions, q, zoom);
+                true
+            }
             Drag::Measure { page, a, b } => {
                 let q = self.to_page(*page, pos);
                 *b = self.dim_snap_shown(*page, q, Some(*a)).0;
@@ -930,6 +945,15 @@ impl App {
             }
             Drag::BlendDraw { page, cur, .. } => {
                 *cur = self.to_page(*page, pos);
+                true
+            }
+            Drag::OnPathDraw { page, cur, .. } => {
+                *cur = self.to_page(*page, pos);
+                true
+            }
+            Drag::OnPathHandle { page, group, which } => {
+                let (page, group, which) = (*page, *group, *which);
+                self.onpath_handle_drag(page, group, which, pos);
                 true
             }
             Drag::KnifeFree { page, pts } | Drag::Erase { page, pts } => {
@@ -961,6 +985,10 @@ impl App {
             }
             _ => false,
         };
+        // ⌥ pressed while the knife is dragged: the cut follows the pointer from there on.
+        if let (Drag::KnifeLine { page, start, cur }, true) = (&drag, mods.alt) {
+            drag = Drag::KnifeFree { page: *page, pts: vec![*start, *cur] };
+        }
         self.drag = drag;
         handled
     }
@@ -1088,6 +1116,10 @@ impl App {
                 self.erase_along(page, &pts);
                 true
             }
+            Drag::Build { picked, remove, cache, .. } => {
+                self.builder_release(&picked, remove, &cache);
+                true
+            }
             // The measure stays shown until the next one.
             Drag::Measure { page, a, b } => {
                 self.measure_last = Some((page, a, b));
@@ -1098,6 +1130,12 @@ impl App {
                 self.blend_release(page, from, start, end);
                 true
             }
+            Drag::OnPathDraw { page, start, .. } => {
+                let end = self.to_page(page, pos);
+                self.onpath_release(page, start, end);
+                true
+            }
+            Drag::OnPathHandle { .. } => true,
             Drag::KnifeLine { page, start, .. } => {
                 let end = self.to_page(page, pos);
                 let zoom = self.tab().map(|t| t.zoom).unwrap_or(1.0);

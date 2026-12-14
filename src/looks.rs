@@ -59,7 +59,9 @@ impl App {
         if fill {
             section(ui, &pal, "Relleno", None, |ui| self.panel_fill(ui));
         } else {
-            section(ui, &pal, "Trazado", None, |ui| self.panel_outline(ui));
+            // «Trazado de las letras» chosen: the panel works on the text's letters.
+            let letters = self.letters_chosen();
+            section(ui, &pal, "Trazado", None, |ui| crate::textstroke::letters_scope(letters, || self.panel_outline(ui)));
         }
         // No Color palette here: a colour field above opens it beside the options.
     }
@@ -90,8 +92,13 @@ impl App {
         };
         let text = matches!(n.kind, Kind::Text(_));
         let own = if fill { LookPick::Fill } else { LookPick::Stroke };
+        // A text's letters' own stroke (the first chosen letter's): what Trazado works on first.
+        let letters = (!fill && text).then(|| self.letters_stroke());
         let mut chosen = match self.look_sel {
             Some((id, LookPick::Extra(k))) if id == n.id && n.appearance.get(k).is_some_and(|a| a.is_fill() == fill) => LookPick::Extra(k),
+            // A text's frame when it was chosen; its letters otherwise.
+            Some((id, LookPick::Stroke)) if id == n.id && letters.is_some() => own,
+            _ if letters.is_some() => LookPick::Letters,
             _ => own,
         };
         let bg = if pal.dark { egui::Color32::from_gray(38) } else { egui::Color32::from_gray(246) };
@@ -149,11 +156,13 @@ impl App {
                 ui.painter().text(egui::pos2(cr.right() + 8.0, r.center().y), egui::Align2::LEFT_CENTER, &title, crate::theme::semibold(12.0), pal.ink);
                 ui.painter().text(egui::pos2(r.right() - if deletable { 30.0 } else { 8.0 }, r.center().y), egui::Align2::RIGHT_CENTER, about, egui::FontId::proportional(11.0), pal.muted);
             }
-            let resp = resp.tip("Doble clic: cambiarle el nombre");
+            // The letters' row has no name of its own to change.
+            let named = pick != LookPick::Letters;
+            let resp = if named { resp.tip("Doble clic: cambiarle el nombre") } else { resp };
             if resp.clicked() {
                 chosen = pick;
             }
-            if resp.double_clicked() {
+            if resp.double_clicked() && named {
                 chosen = pick;
                 renaming = Some((n.id, pick, title.clone()));
             }
@@ -192,6 +201,11 @@ impl App {
             let title = n.fill_name.clone().unwrap_or_else(|| if text { "Fondo del marco".into() } else { "Relleno 1".into() });
             row(ui, own, title, about, false, &|pt, r| crate::theme::paint_chip(pt, r, &own_fill, 4.0));
         } else {
+            // A text's letters' own stroke, above its frame's.
+            if let Some(ls) = &letters {
+                let about = [if ls.style.visible() { format!("{:.1} pt", ls.style.width) } else { "Ninguno".into() }, detail(ls.mix)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                row(ui, LookPick::Letters, "Trazado de las letras".into(), about, false, &|pt, r| crate::palettes::stroke_chip(pt, r, &ls.style, bg));
+            }
             let mix = Mix { opacity: n.stroke_opacity, blend: n.stroke_blend, blur: n.stroke_blur };
             let about = [if own_stroke.visible() { format!("{:.1} pt", own_stroke.width) } else { "Ninguno".into() }, detail(mix)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             let title = n.stroke_name.clone().unwrap_or_else(|| if text { "Trazado del marco".into() } else { "Trazado 1".into() });
@@ -214,7 +228,7 @@ impl App {
             if crate::theme::icon_button(ui, &pal, "arrow-up", 26.0, false, "Subirlo en el apilado").clicked() {
                 match chosen {
                     LookPick::Extra(k) if Some(k) != top => act = Some(StackAct::Up(k)),
-                    LookPick::Extra(_) => {}
+                    LookPick::Extra(_) | LookPick::Letters => {}
                     _ => {
                         if let Some(k) = lowest {
                             act = Some(StackAct::OwnUp(k));
@@ -233,6 +247,7 @@ impl App {
         // The chosen one's opacity, blur (strokes) and blend mode.
         let mix = match chosen {
             LookPick::Extra(k) => n.mix_of(k),
+            LookPick::Letters => letters.as_ref().map(|l| l.mix).unwrap_or_default(),
             _ if fill => Mix { opacity: n.fill_opacity, blend: n.fill_blend, blur: 0.0 },
             _ => Mix { opacity: n.stroke_opacity, blend: n.stroke_blend, blur: n.stroke_blur },
         };
@@ -253,7 +268,10 @@ impl App {
             });
         });
         let id = n.id;
-        if m != mix {
+        // The letters' own stroke: its opacity, blur and blend mode go to the chosen letters.
+        if let (true, LookPick::Letters, Some(ls)) = (m != mix, chosen, &letters) {
+            self.set_letters_stroke(ls.style.clone(), m);
+        } else if m != mix {
             let pick = chosen;
             self.live_edit(if fill { "Opacidad y fusión del relleno" } else { "Opacidad, desenfoque y fusión del trazado" }, |t| {
                 if let Some(nd) = t.doc.get_mut(id) {

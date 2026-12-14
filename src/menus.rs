@@ -479,7 +479,7 @@ impl App {
                     a("Numeración de Lienzos…", A::Numbering, None),
                     S(),
                     a("Tamaño de imagen…", A::ImageSize, Some("Alt+Cmd+I")),
-                    a("Tamaño del Lienzo…", A::CanvasSize, Some("Alt+Cmd+C")),
+                    a("Tamaño del lienzo…", A::CanvasSize, Some("Alt+Cmd+C")),
                     a("Recortar a la selección", A::CropToSelection, None),
                     a("Recortar a los objetos", A::CropToObjects, None),
                     sub("Rotar Lienzo", vec![a("90° a la derecha", A::RotateCanvas(90), None), a("90° a la izquierda", A::RotateCanvas(-90), None), a("180°", A::RotateCanvas(180), None), S(), a("Voltear Lienzo horizontal", A::FlipCanvas(true), None), a("Voltear Lienzo vertical", A::FlipCanvas(false), None)]),
@@ -801,7 +801,7 @@ impl App {
                     a("Ecualizar", A::Equalize, None),
                     S(),
                     a("Tamaño de imagen…", A::ImageSize, None),
-                    a("Tamaño del Lienzo…", A::CanvasSize, None),
+                    a("Tamaño del lienzo…", A::CanvasSize, None),
                     a("Recortar a la selección", A::CropToSelection, None),
                     a("Recortar a los objetos", A::CropToObjects, None),
                 ],
@@ -1045,6 +1045,8 @@ impl App {
                 K::Escape if self.hide_ui => self.action(Action::ToggleHideUi, ctx),
                 // Esc ends a guide's rotation mode.
                 K::Escape if self.turn_active().is_some() => self.guide_ui.turn = None,
+                // Esc ends the chosen nodes' box (⌥ double click on them), the nodes stay chosen.
+                K::Escape if self.node_box_now().is_some() => self.node_box = None,
                 // Esc leaves node editing for the selection (the shape stays chosen).
                 K::Escape if self.tool() == crate::tools::Tool::Node => {
                     self.node_sel = None;
@@ -1112,7 +1114,10 @@ impl App {
                         K::ArrowUp => (0.0, -step),
                         _ => (0.0, step),
                     };
-                    self.nudge(d.0, d.1);
+                    // With the Node tool and nodes chosen, those nodes move (src/pennodes.rs).
+                    if !self.nudge_nodes(d.0, d.1) {
+                        self.nudge(d.0, d.1);
+                    }
                 }
                 K::OpenBracket => self.brush.size = (self.brush.size / 1.15).max(1.0),
                 K::CloseBracket => self.brush.size = (self.brush.size * 1.15).min(2500.0),
@@ -1146,6 +1151,11 @@ impl App {
     /// Menu choices from macOS's menu bar; also rebuilds it when its state changed.
     #[cfg(target_os = "macos")]
     pub fn poll_native_menu(&mut self, ctx: &egui::Context) {
+        // The menu bar is made right after the window first shows: the window comes sooner.
+        if ctx.cumulative_frame_nr() == 0 {
+            ctx.request_repaint();
+            return;
+        }
         let model = self.menu_model();
         let sig = signature(&model);
         if let Some(nm) = &mut self.native_menu {

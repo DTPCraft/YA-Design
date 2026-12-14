@@ -150,8 +150,12 @@ pub struct View {
 type LutKey = (ColorMode, String, crate::model::RenderIntent, bool);
 type CmykX = (Arc<moxcms::Transform16BitExecutor>, Arc<moxcms::Transform16BitExecutor>);
 
+/// Every table made so far, each made once, by whichever thread asks first (a sample opened at
+/// start has its table made ahead, while the window opens); the others wait for it.
+type LutCell = Arc<std::sync::OnceLock<Option<Arc<Lut3>>>>;
+static LUTS: std::sync::LazyLock<std::sync::Mutex<HashMap<LutKey, LutCell>>> = std::sync::LazyLock::new(Default::default);
+
 thread_local! {
-    static LUTS: RefCell<HashMap<LutKey, Option<Arc<Lut3>>>> = RefCell::new(HashMap::new());
     static ACTIVE: RefCell<View> = RefCell::new(View::default());
     static EXPOSE: Cell<Option<f32>> = const { Cell::new(None) };
     static CMYK_X: RefCell<HashMap<(String, crate::model::RenderIntent), Option<CmykX>>> = RefCell::new(HashMap::new());
@@ -184,10 +188,13 @@ pub fn lut_with(mode: ColorMode, profile: &str, intent: crate::model::RenderInte
         return None;
     }
     let key = (mode, profile.to_string(), intent, bpc);
-    if let Some(l) = LUTS.with(|m| m.borrow().get(&key).cloned()) {
-        return l;
-    }
-    let built = (|| {
+    let cell = LUTS.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_default().clone();
+    cell.get_or_init(|| build_lut(mode, profile, intent, bpc)).clone()
+}
+
+/// The table itself (`lut_with` keeps it).
+fn build_lut(mode: ColorMode, profile: &str, intent: crate::model::RenderIntent, bpc: bool) -> Option<Arc<Lut3>> {
+    (|| {
         use moxcms::{ColorProfile, Layout, RenderingIntent};
         let doc = crate::icc::load(profile)?;
         let srgb = ColorProfile::new_srgb();
@@ -204,8 +211,13 @@ pub fn lut_with(mode: ColorMode, profile: &str, intent: crate::model::RenderInte
             ColorMode::Cmyk | ColorMode::Gray => {
                 let lay = if mode == ColorMode::Cmyk { Layout::Rgba } else { Layout::Gray };
                 let ch = if mode == ColorMode::Cmyk { 4 } else { 1 };
-                let there = srgb.create_transform_16bit(Layout::Rgb, &doc, lay, opts(mox(intent))).or_else(|_| srgb.create_transform_16bit(Layout::Rgb, &doc, lay, opts(RenderingIntent::Perceptual))).ok()?;
-                let back = doc.create_transform_16bit(lay, &srgb, Layout::Rgb, opts(back_intent)).ok()?;
+                // Both ways are made at once, on two threads: each takes a while.
+                let (there, back) = std::thread::scope(|s| {
+                    let back = s.spawn(|| doc.create_transform_16bit(lay, &ColorProfile::new_srgb(), Layout::Rgb, opts(back_intent)).ok());
+                    let there = srgb.create_transform_16bit(Layout::Rgb, &doc, lay, opts(mox(intent))).or_else(|_| srgb.create_transform_16bit(Layout::Rgb, &doc, lay, opts(RenderingIntent::Perceptual))).ok();
+                    (there, back.join().ok().flatten())
+                });
+                let (there, back) = (there?, back?);
                 let mut lut = Lut3::build(|s, d| {
                     let mut mid = vec![0u16; s.len() / 3 * ch];
                     there.transform(s, &mut mid).is_ok() && back.transform(&mid, d).is_ok()
@@ -218,9 +230,7 @@ pub fn lut_with(mode: ColorMode, profile: &str, intent: crate::model::RenderInte
             _ => None,
         }
     })()
-    .map(Arc::new);
-    LUTS.with(|m| m.borrow_mut().insert(key, built.clone()));
-    built
+    .map(Arc::new)
 }
 
 /// How `doc` shows its colours, with the view's HDR exposure.
