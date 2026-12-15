@@ -729,6 +729,111 @@ impl App {
         }
     }
 
+    /// The Lienzo's guides as the bottom layer «Guías» of the Layers palette: its eye shows or
+    /// hides the guides, its lock locks or unlocks every guide of this Lienzo, and opened it lists
+    /// them (a click chooses one on the Lienzo, a double click opens it in the guides' editor, its
+    /// lock locks it alone).
+    pub(crate) fn guides_layer(&mut self, ui: &mut egui::Ui, page: usize) {
+        let pal = self.pal;
+        let Some(guides) = self.tab().and_then(|t| t.pages().get(page)).map(|p| p.guides.clone()) else { return };
+        let shown = self.settings.guides;
+        let all_locked = !guides.is_empty() && guides.iter().all(|g| g.locked);
+        let open_key = egui::Id::unique(("guides-layer-open", self.active, page));
+        let open = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
+        let chosen = self.guide_ui.chosen;
+        let (unit, k) = self.tab().map(|t| (t.doc.unit, t.doc.unit.pts(t.doc.dpi))).unwrap_or((Unit::Pt, 1.0));
+        let label = |g: &Guide| -> String {
+            if !g.name.is_empty() {
+                g.name.as_str().to_string()
+            } else if g.kind() == 2 {
+                format!("Inclinada · {:.0}°", g.deg())
+            } else {
+                format!("{} · {:.1} {}", g.kind_name(), g.pos / k, unit.short())
+            }
+        };
+        // Each row: the guide (None: the layer), its name and whether it's locked.
+        let mut rows: Vec<(Option<usize>, String, bool)> = vec![(None, "Guías".to_string(), all_locked)];
+        if open {
+            rows.extend(guides.iter().enumerate().map(|(i, g)| (Some(i), label(g), g.locked)));
+        }
+        // What was asked: of a guide (or the layer) — 0 open or choose, 1 eye, 2 lock, 3 edit.
+        let mut ask: Option<(Option<usize>, u8)> = None;
+        for (gi, name, locked) in rows {
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+            if gi.is_some() && chosen == gi.map(|i| (page, i)) {
+                ui.painter().rect_filled(r, CornerRadius::same(5), pal.accent_soft);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(r, CornerRadius::same(5), pal.hover);
+            }
+            let x0 = r.left() + 4.0 + if gi.is_some() { 14.0 } else { 0.0 };
+            let ink = if shown { pal.ink } else { pal.faint };
+            let ir = Rect::from_center_size(egui::pos2(x0 + 24.0, r.center().y), Vec2::splat(14.0));
+            match gi {
+                None => {
+                    if !guides.is_empty() {
+                        let cr = Rect::from_center_size(egui::pos2(x0 + 6.0, r.center().y), Vec2::splat(12.0));
+                        crate::theme::chevron(ui.painter(), cr.center(), 8.0, if open { crate::theme::Dir::Down } else { crate::theme::Dir::Right }, pal.muted);
+                        if ui.interact(cr.expand(3.0), ui.scope_id().with(("guides-exp", page)), Sense::click()).clicked() {
+                            ask = Some((None, 0));
+                        }
+                    }
+                    crate::icons::paint(ui, "ruler", ir, ink);
+                }
+                // A guide: a little line the way it runs, in the guides' colour.
+                Some(i) => {
+                    let c = egui::Color32::from_rgba_unmultiplied(self.tab().map(|t| t.doc.look.guide[0]).unwrap_or(0), self.tab().map(|t| t.doc.look.guide[1]).unwrap_or(180), self.tab().map(|t| t.doc.look.guide[2]).unwrap_or(230), 255);
+                    let (a, b) = match guides[i].kind() {
+                        0 => (ir.left_center(), ir.right_center()),
+                        1 => (ir.center_top(), ir.center_bottom()),
+                        _ => (ir.left_bottom(), ir.right_top()),
+                    };
+                    ui.painter().line_segment([a, b], Stroke::new(1.5, c));
+                }
+            }
+            ui.painter().text(egui::pos2(x0 + 38.0, r.center().y), egui::Align2::LEFT_CENTER, &name, egui::FontId::proportional(12.5), ink);
+            let er = Rect::from_center_size(egui::pos2(r.right() - 34.0, r.center().y), Vec2::splat(14.0));
+            let lr = Rect::from_center_size(egui::pos2(r.right() - 14.0, r.center().y), Vec2::splat(13.0));
+            if gi.is_none() {
+                crate::icons::paint(ui, if shown { "eye" } else { "eye-off" }, er, pal.muted);
+            }
+            crate::icons::paint(ui, if locked { "lock" } else { "lock-open" }, lr, if locked { pal.ink } else { pal.faint });
+            if gi.is_none() && ui.interact(er.expand(3.0), ui.scope_id().with(("guides-eye", page)), Sense::click()).on_hover_text("Mostrar u ocultar las guías").clicked() {
+                ask = Some((None, 1));
+            } else if ui.interact(lr.expand(3.0), ui.scope_id().with(("guides-lock", page, gi)), Sense::click()).on_hover_text(if gi.is_none() { "Bloquear o desbloquear las guías de este Lienzo" } else { "Bloquear o desbloquear esta guía" }).clicked() {
+                ask = Some((gi, 2));
+            } else if resp.double_clicked() && gi.is_some() {
+                ask = Some((gi, 3));
+            } else if resp.clicked() {
+                ask = Some((gi, 0));
+            }
+        }
+        match ask {
+            Some((None, 0)) => {
+                ui.data_mut(|d| d.insert_temp(open_key, !open));
+            }
+            Some((None, 1)) => self.settings.guides = !shown,
+            Some((None, 2)) => {
+                let lock = !all_locked;
+                self.edit(if lock { "Bloquear guías" } else { "Desbloquear guías" }, |t| {
+                    if let Some(pg) = t.pages_mut().get_mut(page) {
+                        for g in &mut pg.guides {
+                            g.locked = lock;
+                        }
+                    }
+                });
+            }
+            Some((Some(i), 0)) => {
+                if let Some(t) = self.tab_mut() {
+                    t.page = page;
+                }
+                self.choose_guide(Some((page, i)));
+            }
+            Some((Some(i), 2)) => self.guide_cmd(page, i, if guides[i].locked { GuideCmd::Unlock } else { GuideCmd::Lock }),
+            Some((Some(i), 3)) => self.guide_cmd(page, i, GuideCmd::Edit),
+            _ => {}
+        }
+    }
+
     /// «Editar líneas guía»: the guides' editor, in its tab beside Estilos (with `chosen` picked).
     pub(crate) fn open_guide_editor(&mut self, chosen: Option<(usize, usize)>) {
         self.guide_ui.editor = true;

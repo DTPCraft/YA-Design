@@ -284,7 +284,9 @@ impl App {
             if let Some(p) = resp.interact_pointer_pos() {
                 let at = self.docs.get(self.active).map(|tab| self.page_point(tab, p));
                 self.menu_at = at;
-                self.guide_ui.menu = self.guide_at(p);
+                // An object under the pointer comes before a guide (its own menu shows).
+                let over_object = self.docs.get(self.active).zip(at).is_some_and(|(tab, (page, pt))| tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, pt, 4.0 / tab.zoom, true)).is_some());
+                self.guide_ui.menu = if over_object { None } else { self.guide_at(p) };
             }
         }
         resp.context_menu(|ui| self.canvas_menu(ui));
@@ -688,6 +690,10 @@ impl App {
     }
 
     fn overlays(&mut self, ui: &egui::Ui, painter: &egui::Painter, view: Rect) {
+        // Pixel's Canales: the channel shown, in greys over its picture (src/channels.rs).
+        if self.persona == Persona::Pixel {
+            self.paint_channel_view(painter, view);
+        }
         self.overlays_extra(painter, view);
         // Pixel: the opened picture's canvas edge (src/picture.rs).
         self.paint_open_picture(painter, view);

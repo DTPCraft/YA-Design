@@ -46,9 +46,9 @@ impl App {
             at.is_some_and(|p| app.sel_grab_at(p))
         };
         let tool = match tool {
-            Tool::Gradient | Tool::Outline if self.persona != Persona::Pixel => Tool::Move,
+            Tool::Gradient | Tool::Outline if self.draw_like() => Tool::Move,
             Tool::PageTool if has_sel && !matches!(self.drag, Drag::PageResize { .. }) && !near_page_handle(self) => Tool::Move,
-            Tool::Eyedropper if self.persona != Persona::Pixel && has_sel && (!matches!(self.drag, Drag::None) || eyedrop_grab(self)) => Tool::Move,
+            Tool::Eyedropper if has_sel && (!matches!(self.drag, Drag::None) || eyedrop_grab(self)) => Tool::Move,
             t => t,
         };
         let mods = ctx.input(|i| i.modifiers);
@@ -129,7 +129,7 @@ impl App {
             if let Some(h) = hover.filter(|_| !egui::DragAndDrop::has_any_payload(&ctx)) {
                 paint_eyedropper(ui, h, false);
             }
-            if self.persona != Persona::Pixel {
+            {
                 if resp.drag_started_by(egui::PointerButton::Primary) {
                     if let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(pos) {
                         let (page, pt) = self.page_point(&self.docs[self.active], p);
@@ -369,20 +369,24 @@ impl App {
             Tool::Knife => {
                 self.drag = if mods.alt { Drag::KnifeFree { page, pts: vec![pt] } } else { Drag::KnifeLine { page, start: pt, cur: pt } };
             }
+            // In every mode as in Draw and Form: the chosen objects take the colour (their fill,
+            // or their outline with ⌥); in Pixel the brushes paint with it too (the main colour,
+            // or the second one with ⌥).
             Tool::Eyedropper => {
                 if let Some(c) = self.sample_color(page, pt) {
+                    if mods.alt {
+                        self.stroke.paint = Paint::Solid(c);
+                        self.apply_paint_to_selection(false);
+                    } else {
+                        self.fill = Paint::Solid(c);
+                        self.apply_paint_to_selection(true);
+                    }
                     if self.persona == Persona::Pixel {
                         if mods.alt {
                             self.bg = c;
                         } else {
                             self.fg = c;
                         }
-                    } else if mods.alt {
-                        self.stroke.paint = Paint::Solid(c);
-                        self.apply_paint_to_selection(false);
-                    } else {
-                        self.fill = Paint::Solid(c);
-                        self.apply_paint_to_selection(true);
                     }
                 }
             }
@@ -487,8 +491,14 @@ impl App {
 
     fn press_move(&mut self, page: usize, pt: Point, pos: Pos2, mods: egui::Modifiers) {
         // A guide under the pointer is moved (on every page with ⌥ or when the page options link
-        // them); dropped on a ruler it goes away. A locked one stays.
-        if self.guide_press(pos, mods) {
+        // them); dropped on a ruler it goes away. A locked one stays. An object under the pointer
+        // comes first: an edge snapped onto a guide picks the object, not the guide.
+        let over_object = {
+            let tab = &self.docs[self.active];
+            let tol = 4.0 / tab.zoom;
+            tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true)).is_some()
+        };
+        if !over_object && self.guide_press(pos, mods) {
             return;
         }
         // Relleno on a mesh fill: its nodes come first.
@@ -555,7 +565,21 @@ impl App {
             self.drag = Drag::Marquee { page, start: pt, cur: pt, add: mods.shift };
             return;
         }
-        let hit = inside.or_else(|| tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, mods.command)));
+        let hit = inside.or_else(|| {
+            tab.pages().get(page).and_then(|pg| {
+                // ⌘-clicks (Ctrl) at one spot go down the stack: each one picks the object under
+                // the one chosen, and after the bottom one, the top one again.
+                if mods.command && !mods.shift {
+                    let under = crate::tools::hits_at(pg, pt, tol);
+                    if let [only] = tab.sel.as_slice() {
+                        if let Some(i) = under.iter().position(|x| x == only) {
+                            return under.get((i + 1) % under.len()).copied();
+                        }
+                    }
+                }
+                hit_test(pg, pt, tol, mods.command)
+            })
+        });
         // A frame or clipping mask already chosen, pressed again on what it holds: that content
         // is chosen, to move, turn, flip, scale or bend it inside the frame.
         let hit = match hit {
@@ -2005,6 +2029,14 @@ impl App {
         let pm = std::sync::Arc::new(crate::render::composite_at(&ctx, &tab.pages()[page], scale)?);
         self.composite_cache = Some((tab.rev, page, pm.clone()));
         Some(pm)
+    }
+
+    /// The tools work as in Draw and Form: in every mode but Pixel, and in Pixel when objects
+    /// (shapes, text, groups — also inside a picture being edited) are chosen; with a picture or a
+    /// pixel layer chosen, Pixel's own ways stay (gradients painted on the pixels, the Lienzo
+    /// cropped).
+    pub(crate) fn draw_like(&self) -> bool {
+        self.persona != Persona::Pixel || self.tab().is_some_and(|t| t.selected().iter().any(|n| !matches!(n.kind, Kind::Pixel(_) | Kind::Adjust(_))))
     }
 
     pub(crate) fn sample_color(&mut self, page: usize, pt: Point) -> Option<Rgba> {

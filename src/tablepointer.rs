@@ -391,6 +391,7 @@ impl App {
                 let d = if cols { q.x - start } else { q.y - start };
                 let step = if cols { orig.col_widths().last().copied() } else { orig.row_heights().last().copied() }.unwrap_or(20.0).max(4.0);
                 let n = (d / step).round() as i64;
+                let (w0, h0) = (orig.w, orig.h);
                 let mut t = orig;
                 if n > 0 {
                     for _ in 0..n.min(200) {
@@ -421,6 +422,8 @@ impl App {
                         }
                     }
                 }
+                // The rows (columns) added or taken away share the box the table was made with.
+                t.keep_box(w0, h0);
                 let count = if cols { t.cols } else { t.rows };
                 if let Some(tb) = self.tab_mut() {
                     if let Some(x) = crate::tablemode::table_mut(tb, table) {
@@ -805,9 +808,11 @@ impl App {
             (0 | 1, true) => {
                 let at = if a == 0 { from } else { to + 1 };
                 self.table_edit(id, if n > 1 { "Insertar columnas" } else { "Insertar columna" }, |tb| {
+                    let (w0, h0) = (tb.w, tb.h);
                     for _ in 0..n {
                         tb.insert_col(at);
                     }
+                    tb.keep_box(w0, h0);
                 });
                 self.table_cell = Some((id, 0, at));
                 self.table_cell_end = Some((rows - 1, at + n - 1));
@@ -815,9 +820,11 @@ impl App {
             (0 | 1, false) => {
                 let at = if a == 0 { from } else { to + 1 };
                 self.table_edit(id, if n > 1 { "Insertar filas" } else { "Insertar fila" }, |tb| {
+                    let (w0, h0) = (tb.w, tb.h);
                     for _ in 0..n {
                         tb.insert_row(at);
                     }
+                    tb.keep_box(w0, h0);
                 });
                 self.table_cell = Some((id, at, 0));
                 self.table_cell_end = Some((at + n - 1, cols - 1));

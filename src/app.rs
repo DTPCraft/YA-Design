@@ -947,6 +947,9 @@ pub struct App {
     /// The guides' editor (its tab in the right bar), the guide in rotation mode and the guide
     /// whose menu is open (src/guides.rs).
     pub guide_ui: crate::guides::GuideUi,
+    /// Pixel's Canales palette: whether its tab is shown and the channel it shows
+    /// (src/channels.rs).
+    pub channels: crate::channels::ChannelsUi,
     /// The rulers' zero point while it is dragged out of their corner (page points).
     pub zero_drag: Option<kurbo::Point>,
     /// The last value dragged in a panel (one undo step per burst).
@@ -1167,6 +1170,7 @@ impl App {
             threading: None,
             guide_drag: None,
             guide_ui: Default::default(),
+            channels: Default::default(),
             zero_drag: None,
             last_live: None,
             options_pass: false,

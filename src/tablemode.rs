@@ -763,16 +763,21 @@ impl App {
                 }
                 if let Some(k) = act {
                     let label = ["Insertar filas", "Insertar filas", "Eliminar filas", "Insertar columnas", "Insertar columnas", "Eliminar columnas"][k as usize];
+                    // Rows and columns added share the table's box: it keeps its size.
                     self.table_edit(id, label, |tb| match k {
                         0 => {
+                            let (w0, h0) = (tb.w, tb.h);
                             for _ in 0..n_rows {
                                 tb.insert_row(ra);
                             }
+                            tb.keep_box(w0, h0);
                         }
                         1 => {
+                            let (w0, h0) = (tb.w, tb.h);
                             for _ in 0..n_rows {
                                 tb.insert_row(rb + 1);
                             }
+                            tb.keep_box(w0, h0);
                         }
                         2 => {
                             for _ in 0..n_rows.min(tb.rows.saturating_sub(1)) {
@@ -780,14 +785,18 @@ impl App {
                             }
                         }
                         3 => {
+                            let (w0, h0) = (tb.w, tb.h);
                             for _ in 0..n_cols {
                                 tb.insert_col(ca);
                             }
+                            tb.keep_box(w0, h0);
                         }
                         4 => {
+                            let (w0, h0) = (tb.w, tb.h);
                             for _ in 0..n_cols {
                                 tb.insert_col(cb + 1);
                             }
+                            tb.keep_box(w0, h0);
                         }
                         _ => {
                             for _ in 0..n_cols.min(tb.cols.saturating_sub(1)) {
@@ -902,13 +911,36 @@ impl App {
         let mut set: Option<Set> = None;
         crate::theme::section(ui, &pal, "Propiedades de celda", None, |ui| {
             ui.add_enabled_ui(chosen, |ui| {
+                // Fill, text colour and size in one row; the wells as small as Muestras' swatches.
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
                     ui.label(RichText::new("Relleno").size(12.0));
                     let mut c = look.fill.unwrap_or(Rgba::CLEAR);
-                    if crate::colorui::edit_or_none(ui, &mut c) {
+                    if small_well(ui, &pal, &mut c, "Relleno de las celdas elegidas") {
                         set = Some(Set::Fill((c.a > 0.0).then_some(c)));
                     }
+                    ui.add_space(3.0);
+                    ui.label(RichText::new("Texto").size(12.0));
+                    let mut col = color;
+                    if small_well(ui, &pal, &mut col, "Color del texto de las celdas elegidas") {
+                        set = Some(Set::Color(col));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut sz = size;
+                        if crate::theme::num_field!(ui, &mut sz, 4.0..=400.0, ui.add(crate::units::Num::new(&mut sz).range(4.0..=400.0).suffix(" pt"))).tip("Tamaño del texto de las celdas elegidas").changed() {
+                            set = Some(Set::Size(sz));
+                        }
+                        ui.label(RichText::new("Tamaño").size(12.0));
+                    });
                 });
+                ui.label(RichText::new("Tipografía").size(11.0).color(pal.muted));
+                let cf = CharFmt { family: family.clone(), style: style.clone(), size, ..Default::default() };
+                let quiet = std::mem::replace(&mut self.no_font_preview, true);
+                let picked = ui.push_id("cell-font", |ui| ui.horizontal(|ui| self.font_picker(ui, &cf)).inner).inner;
+                self.no_font_preview = quiet;
+                if let Some((f, s)) = picked {
+                    set = Some(Set::Font(f, s));
+                }
                 ui.label(RichText::new("Alineación").size(11.0).color(pal.muted));
                 let mut a = align;
                 let opts = [(Align::Left, "icon:text-align-start"), (Align::Center, "icon:text-align-center"), (Align::Right, "icon:text-align-end"), (Align::Justify, "icon:text-align-justify")];
@@ -920,28 +952,9 @@ impl App {
                 if crate::theme::segmented(ui, &pal, &mut v, &vopts, ui.available_width()) {
                     set = Some(Set::VAlign(v));
                 }
-                ui.label(RichText::new("Tipografía").size(11.0).color(pal.muted));
-                let cf = CharFmt { family: family.clone(), style: style.clone(), size, ..Default::default() };
-                let quiet = std::mem::replace(&mut self.no_font_preview, true);
-                let picked = ui.push_id("cell-font", |ui| ui.horizontal(|ui| self.font_picker(ui, &cf)).inner).inner;
-                self.no_font_preview = quiet;
-                if let Some((f, s)) = picked {
-                    set = Some(Set::Font(f, s));
-                }
-                let mut sz = size as f32;
-                ui.horizontal(|ui| {
-                    let w = (ui.available_width() - 40.0).max(80.0);
-                    if crate::theme::pslider_sized(ui, w, "Tamaño", &mut sz, 4.0..=96.0, " pt", 1, false).changed() {
-                        set = Some(Set::Size(sz as f64));
-                    }
-                    let mut col = color;
-                    if crate::colorui::edit(ui, &mut col) {
-                        set = Some(Set::Color(col));
-                    }
-                });
                 let own = chosen && t0.cell_looks.iter().any(|l| l.row >= ra && l.row <= rb && l.col >= ca && l.col <= cb && (l.fill.is_some() || l.halign.is_some() || l.valign.is_some() || l.font.is_some()));
                 ui.add_enabled_ui(own, |ui| {
-                    if ui.button("Como la tabla").tip("Las celdas elegidas vuelven a tomar el relleno, la alineación y la tipografía de la tabla").clicked() {
+                    if ui.add_sized([ui.available_width(), 22.0], egui::Button::new("Como la tabla")).tip("Las celdas elegidas vuelven a tomar el relleno, la alineación y la tipografía de la tabla").clicked() {
                         set = Some(Set::Plain);
                     }
                 });
@@ -1021,19 +1034,35 @@ impl App {
                 let u = format!(" {}", unit.short());
                 let hs = t0.row_heights();
                 let ws = t0.col_widths();
-                let mut h = (hs.get(ra).copied().unwrap_or(20.0) / k) as f32;
-                let mut w = (ws.get(ca).copied().unwrap_or(60.0) / k) as f32;
-                let hmax = (600.0 / k).max(1.0) as f32;
-                let wmax = (1200.0 / k).max(1.0) as f32;
-                if crate::theme::pslider(ui, "Altura", &mut h, (1.0 / k as f32)..=hmax, &u, 1, false).tip("La altura de las filas elegidas").changed() {
-                    let mut nh = hs.clone();
-                    for v in nh.iter_mut().take(rb + 1).skip(ra) {
-                        *v = h as f64 * k;
+                let mut h = hs.get(ra).copied().unwrap_or(20.0) / k;
+                let mut w = ws.get(ca).copied().unwrap_or(60.0) / k;
+                let (hmin, hmax) = (1.0 / k, (600.0 / k).max(1.0));
+                let (wmin, wmax) = (1.0 / k, (1200.0 / k).max(1.0));
+                // Height and width side by side, as numbers (no sliders).
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(RichText::new("Altura").size(12.0));
+                    if crate::theme::num_field!(ui, &mut h, hmin..=hmax, ui.add(crate::units::Num::new(&mut h).range(hmin..=hmax).suffix(&u))).tip("La altura de las filas elegidas").changed() {
+                        let mut nh = hs.clone();
+                        for v in nh.iter_mut().take(rb + 1).skip(ra) {
+                            *v = h * k;
+                        }
+                        self.table_live(id, "Altura de las filas", |tb| tb.set_row_heights(&nh));
                     }
-                    self.table_live(id, "Altura de las filas", |tb| tb.set_row_heights(&nh));
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Altura óptima").tip("Cada fila elegida tan alta como su texto necesita").clicked() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Ancho").size(12.0));
+                    if crate::theme::num_field!(ui, &mut w, wmin..=wmax, ui.add(crate::units::Num::new(&mut w).range(wmin..=wmax).suffix(&u))).tip("El ancho de las columnas elegidas").changed() {
+                        let mut nw = ws.clone();
+                        for v in nw.iter_mut().take(cb + 1).skip(ca) {
+                            *v = w * k;
+                        }
+                        self.table_live(id, "Ancho de las columnas", |tb| tb.set_col_widths(&nw));
+                    }
+                });
+                let half = ((ui.available_width() - 4.0) / 2.0).floor();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if ui.add_sized([half, 22.0], egui::Button::new("Altura óptima")).tip("Cada fila elegida tan alta como su texto necesita").clicked() {
                         let best = self.optimal_heights(t0);
                         let mut nh = hs.clone();
                         for i in ra..=rb {
@@ -1041,21 +1070,7 @@ impl App {
                         }
                         self.table_edit(id, "Altura óptima", |tb| tb.set_row_heights(&nh));
                     }
-                    if ui.button("Distribuir filas").tip("Las filas elegidas (o todas) con la misma altura").clicked() {
-                        let (a, b) = if n_rows > 1 { (ra, rb) } else { (0, t0.rows - 1) };
-                        self.table_edit(id, "Distribuir filas", |tb| tb.distribute_rows(a, b));
-                    }
-                });
-                ui.add_space(2.0);
-                if crate::theme::pslider(ui, "Ancho", &mut w, (1.0 / k as f32)..=wmax, &u, 1, false).tip("El ancho de las columnas elegidas").changed() {
-                    let mut nw = ws.clone();
-                    for v in nw.iter_mut().take(cb + 1).skip(ca) {
-                        *v = w as f64 * k;
-                    }
-                    self.table_live(id, "Ancho de las columnas", |tb| tb.set_col_widths(&nw));
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Ancho óptimo").tip("Cada columna elegida tan ancha como su texto más largo").clicked() {
+                    if ui.add_sized([half, 22.0], egui::Button::new("Ancho óptimo")).tip("Cada columna elegida tan ancha como su texto más largo").clicked() {
                         let best = self.optimal_widths(t0);
                         let mut nw = ws.clone();
                         for i in ca..=cb {
@@ -1063,7 +1078,17 @@ impl App {
                         }
                         self.table_edit(id, "Ancho óptimo", |tb| tb.set_col_widths(&nw));
                     }
-                    if ui.button("Distribuir columnas").tip("Las columnas elegidas (o todas) con el mismo ancho").clicked() {
+                });
+                // Rows or columns all alike: the chosen ones (or all of them).
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(RichText::new("Distribuir").size(12.0));
+                    let bw = ((ui.available_width() - 4.0) / 2.0).floor();
+                    if ui.add_sized([bw, 22.0], egui::Button::new("Filas")).tip("Las filas elegidas (o todas) con la misma altura").clicked() {
+                        let (a, b) = if n_rows > 1 { (ra, rb) } else { (0, t0.rows - 1) };
+                        self.table_edit(id, "Distribuir filas", |tb| tb.distribute_rows(a, b));
+                    }
+                    if ui.add_sized([bw, 22.0], egui::Button::new("Columnas")).tip("Las columnas elegidas (o todas) con el mismo ancho").clicked() {
                         let (a, b) = if n_cols > 1 { (ca, cb) } else { (0, t0.cols - 1) };
                         self.table_edit(id, "Distribuir columnas", |tb| tb.distribute_cols(a, b));
                     }

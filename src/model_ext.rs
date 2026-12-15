@@ -3364,6 +3364,12 @@ impl TableData {
         self.w = total;
         self.col_w = ws.iter().map(|v| v / total).collect();
     }
+    /// Back to the box it had (`w` × `h` points) after rows or columns were added or taken away:
+    /// they share it out in the same proportions, so the table keeps the size it was made with.
+    pub fn keep_box(&mut self, w: f64, h: f64) {
+        self.w = w.max(2.0);
+        self.h = h.max(2.0);
+    }
     /// Rows (or columns) all the same height (width), the table as tall (wide) as it was.
     pub fn distribute_rows(&mut self, from: usize, to: usize) {
         let mut hs = self.row_heights();

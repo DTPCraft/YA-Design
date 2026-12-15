@@ -88,6 +88,8 @@ impl App {
             A::Unthread => s.texts >= 1,
             A::Adjust(_) | A::AutoTone | A::AutoContrast | A::AutoColor | A::Desaturate | A::Equalize | A::Filter(_) | A::SelectAlpha => pixel,
             A::LastFilter => pixel && self.last_filter.is_some(),
+            // Something chosen inside the picture being edited (not the picture itself).
+            A::SelectFromObject => tab.open_pic.is_some_and(|p| tab.sel.iter().any(|id| *id != p)),
             A::SelectInverse | A::Feather | A::Grow | A::Shrink | A::FillSelection | A::StrokeSelection | A::CropToSelection | A::MaskFromSelection => psel,
             A::CopyMerged => psel || any,
             A::ApplyMask | A::DeleteMask => tab.selected().iter().any(|n| n.mask.is_some()),

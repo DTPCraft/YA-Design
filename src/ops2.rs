@@ -190,6 +190,38 @@ impl App {
         }
     }
 
+    /// «Crear selección» (Pixel): a pixel selection the shape of the objects or pictures chosen
+    /// inside the picture being edited (a shape's own outline; a text's, a picture's or a
+    /// group's box).
+    pub fn select_from_objects(&mut self, now: f64) {
+        let Some(tab) = self.tab() else { return };
+        let ids: Vec<u64> = tab.sel.iter().copied().filter(|id| tab.open_pic != Some(*id)).collect();
+        let Some(page) = ids.first().and_then(|id| tab.page_of(*id)) else {
+            self.notify("Elige primero un objeto o una imagen dentro de la imagen.", now);
+            return;
+        };
+        let pg = tab.pages()[page].clone();
+        let scale = (tab.doc.dpi / 72.0).min(3000.0 / pg.w.max(pg.h).max(1.0));
+        let mut s = crate::raster::Selection::empty(page, pg.w, pg.h, scale);
+        let mut any = false;
+        for id in &ids {
+            let Some(n) = tab.doc.get(*id) else { continue };
+            let path = crate::booleans::node_outline(n).or_else(|| n.page_bounds().map(|b| kurbo::Shape::to_path(&b, 0.1)));
+            if let Some(path) = path {
+                let shape = s.rasterize(&path);
+                s.combine(&shape, crate::raster::SelOp::Add);
+                any = true;
+            }
+        }
+        if !any {
+            self.notify("Lo elegido no tiene una forma para la selección.", now);
+            return;
+        }
+        if let Some(t) = self.tab_mut() {
+            t.psel = Some(s);
+        }
+    }
+
     /// Runs a pixel operation on the active pixel layer, limited to the selection.
     pub fn pixel_op(&mut self, label: &str, now: f64, f: &dyn Fn(&mut tiny_skia::Pixmap)) {
         let Some(tab) = self.tab() else { return };
@@ -197,6 +229,12 @@ impl App {
             self.notify("Selecciona una capa de píxeles en el panel Capas.", now);
             return;
         };
+        self.pixel_op_on(id, label, f);
+    }
+
+    /// `f` on the pixels of picture `id` (inside the pixel selection, when there is one), as one
+    /// step to undo.
+    pub fn pixel_op_on(&mut self, id: u64, label: &str, f: &dyn Fn(&mut tiny_skia::Pixmap)) {
         self.edit(label, |t| {
             let psel = t.psel.clone();
             if let Some(Node { kind: Kind::Pixel(p), .. }) = t.doc.get_mut(id) {
@@ -484,6 +522,10 @@ impl App {
             None => (false, false, false, 0),
         };
         let mut items = vec![];
+        // Pixel, with a picture being edited (or chosen): its colour channels (src/channels.rs).
+        if self.persona == crate::app::Persona::Pixel && self.tab().is_some_and(|t| t.chosen_picture().is_some()) {
+            items.extend([a("Canales", A::ShowChannels), MItem::Sep]);
+        }
         // Writing in a text: its notes and styles first.
         if self.tab().is_some_and(|t| t.text.is_some()) {
             if self.note_at_caret().is_some() {

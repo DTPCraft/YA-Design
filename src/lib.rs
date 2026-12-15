@@ -42,6 +42,7 @@ mod macbundle;
 mod fillgizmo;
 mod gradedit;
 mod guides;
+mod channels;
 mod chart;
 mod chartui;
 mod duplicate;

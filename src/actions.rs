@@ -431,7 +431,9 @@ impl App {
             A::ApplyCrop => {
                 if let Some((page, r)) = self.crop.take() {
                     if r.width() > 1.0 && r.height() > 1.0 {
-                        if matches!(self.persona, crate::app::Persona::Vector | crate::app::Persona::Layout) {
+                        // Pixel crops like Draw and Form when objects are chosen (also inside a
+                        // picture being edited): they go into a clipping frame.
+                        if matches!(self.persona, crate::app::Persona::Vector | crate::app::Persona::Layout) || (self.persona == crate::app::Persona::Pixel && self.draw_like()) {
                             self.crop_objects(page, r);
                         } else {
                             self.crop_page(page, r);
@@ -670,6 +672,8 @@ impl App {
             A::Grow => self.dialog = Some(Dialog::SelModify { kind: 1, amount: 4.0 }),
             A::Shrink => self.dialog = Some(Dialog::SelModify { kind: 2, amount: 4.0 }),
             A::SelectAlpha => self.select_alpha(now),
+            A::SelectFromObject => self.select_from_objects(now),
+            A::ShowChannels => self.open_channels(),
             A::SelectSame(fill) => self.select_same(fill),
             A::Adjust(i) => self.open_adjust_dialog(i, now),
             A::AutoTone | A::AutoContrast | A::AutoColor | A::Desaturate | A::Equalize => {

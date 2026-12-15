@@ -991,6 +991,37 @@ pub fn hit_test(page: &Page, pt: Point, tol: f64, deep: bool) -> Option<u64> {
     None
 }
 
+/// Every object under `pt` on a page, from the top down, inside groups (as a ⌘-click picks
+/// them): successive ⌘-clicks go down this list.
+pub fn hits_at(page: &Page, pt: Point, tol: f64) -> Vec<u64> {
+    fn walk(n: &Node, pt: Point, tol: f64, out: &mut Vec<u64>) {
+        if !n.visible || n.locked {
+            return;
+        }
+        if matches!(n.kind, Kind::Group) && n.blend_spec.is_none() && n.on_path.is_none() && !n.children.is_empty() {
+            for c in n.children.iter().rev() {
+                walk(c, pt, tol, out);
+            }
+        } else if node_hit(n, pt, tol) {
+            out.push(n.id);
+        }
+    }
+    let mut out = vec![];
+    for layer in page.layers.iter().rev() {
+        if !layer.visible || layer.locked {
+            continue;
+        }
+        if layer.is_group() {
+            for c in layer.children.iter().rev() {
+                walk(c, pt, tol, &mut out);
+            }
+        } else if node_hit(layer, pt, tol) {
+            out.push(layer.id);
+        }
+    }
+    out
+}
+
 fn deepest(n: &Node, pt: Point, tol: f64) -> u64 {
     // A blend: into its ends; its steps belong to the whole blend.
     if n.blend_spec.is_some() {

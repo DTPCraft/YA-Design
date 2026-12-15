@@ -625,6 +625,29 @@ página es el bastidor.
   atenúan fuera de Pixel o sin imagen elegida; «Tamaño de imagen» y «Tamaño del lienzo» actúan
   sobre la imagen elegida.
 
+## Pedidos del 14 de diciembre de 2026 (hechos el mismo día)
+
+- Math: comprobado lo pedido el 13 de diciembre (capturas `YADESIGN_TEST=mathpick`, `mathmade`,
+  `mathclick`, `mathclickgraph`, `mathreal`).
+- Propiedades de celda (herramienta Celdas): Relleno, Texto (color de la letra) y Tamaño en una
+  línea, con casillas de color del tamaño de las Muestras y sin deslizador; debajo Tipografía,
+  Alineación y «Como la tabla» a todo el ancho. Altura y Ancho en una línea sin deslizadores;
+  «Altura óptima» y «Ancho óptimo» juntos; «Distribuir» con los botones Filas y Columnas.
+- Board: añadir filas o columnas (botones, menú de la pestaña o tiradores) no cambia el tamaño de
+  la caja de la tabla (`TableData::keep_box`).
+- Guías: el borde de un objeto sobre una guía elige el objeto, no la guía; las guías de cada
+  Lienzo se listan en la capa «Guías», al fondo de Capas (mostrar, bloquear, elegir y editar cada
+  una). ⌘ (Ctrl) y clics seguidos eligen, uno tras otro, los objetos que están debajo.
+- Pixel: el Cuentagotas, Recortar (máscaras de recorte), Degradado y Contorno funcionan como en
+  Draw y Form con los objetos de dentro de la imagen en edición. Selección › «Crear selección»
+  hace una selección de píxeles con la forma de lo elegido dentro de la imagen en edición
+  (atenuada si no hay nada elegido en ella).
+- Pixel: paleta Canales (src/channels.rs), en la pestaña que sigue a Capas; se abre con
+  Imagen › Canales (debajo de Ajustes) o con «Canales» en el menú contextual de la imagen. Lista
+  RGB, Rojo, Verde, Azul y Alfa con su miniatura; el canal elegido se ve solo, en grises, sobre la
+  imagen; «Selección desde el canal», «Invertir canal» y «Duplicar como capa» (dentro de la imagen
+  en edición, como una de sus capas). Captura: `YADESIGN_TEST=piccanal`.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

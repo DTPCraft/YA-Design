@@ -136,6 +136,7 @@ impl App {
                 }
             }
         }
+        let no_picture = tab.open_picture().is_none();
         let sel = tab.sel.clone();
         let mut select: Option<(u64, bool)> = None;
         let mut toggle: Option<(u64, u8)> = None;
@@ -212,6 +213,10 @@ impl App {
             } else if resp.clicked() {
                 select = Some((id, ui.input(|i| i.modifiers.shift || i.modifiers.command)));
             }
+        }
+        // The Lienzo's guides: the layer «Guías», always at the bottom.
+        if no_picture {
+            self.guides_layer(ui, page);
         }
         ui.add_space(6.0);
         // The eight buttons share the card's width; those that can't act now are dimmed.

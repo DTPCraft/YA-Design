@@ -25,7 +25,7 @@ pub fn pixel_only(a: &Action) -> bool {
     use Action as A;
     matches!(
         a,
-        A::Adjust(_) | A::AutoTone | A::AutoContrast | A::AutoColor | A::Desaturate | A::Equalize | A::Filter(_) | A::LastFilter | A::SelectAlpha | A::SelectInverse | A::Feather | A::Grow | A::Shrink | A::FillSelection | A::StrokeSelection | A::CropToSelection | A::MaskFromSelection | A::CopyMerged | A::NewPixelLayer | A::NewAdjustment(_) | A::MergeDown | A::ImageSize | A::CanvasSize
+        A::Adjust(_) | A::AutoTone | A::AutoContrast | A::AutoColor | A::Desaturate | A::Equalize | A::Filter(_) | A::LastFilter | A::SelectAlpha | A::SelectFromObject | A::ShowChannels | A::SelectInverse | A::Feather | A::Grow | A::Shrink | A::FillSelection | A::StrokeSelection | A::CropToSelection | A::MaskFromSelection | A::CopyMerged | A::NewPixelLayer | A::NewAdjustment(_) | A::MergeDown | A::ImageSize | A::CanvasSize
     )
 }
 
@@ -516,6 +516,14 @@ impl App {
                     self.open_palette(crate::studio::P_ADJUST);
                 }
             }
+            // Imagen › Canales with the picture chosen, then its red channel shown (in greys).
+            ("piccanal" | "piccanalrgb", 30) => {
+                if let Some(t) = self.tab_mut() {
+                    t.sel = vec![pic];
+                }
+                self.action(Action::ShowChannels, ctx);
+            }
+            ("piccanal", 40) => self.channels.active = 1,
             ("picsize" | "piccanvas", 200) => {
                 if let Some(t) = self.tab_mut() {
                     t.sel = vec![pic];

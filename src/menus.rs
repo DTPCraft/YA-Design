@@ -270,6 +270,11 @@ pub enum Action {
     Grow,
     Shrink,
     SelectAlpha,
+    /// «Crear selección» (Pixel): a pixel selection the shape of what is chosen inside the
+    /// picture being edited.
+    SelectFromObject,
+    /// Imagen › Canales (Pixel): the Canales palette, its tab right after Capas.
+    ShowChannels,
     SelectSame(bool),
     Adjust(usize),
     AutoTone,
@@ -784,6 +789,7 @@ impl App {
                     a("Expandir…", A::Grow, None),
                     a("Contraer…", A::Shrink, None),
                     a("Selección desde la capa", A::SelectAlpha, None),
+                    a("Crear selección", A::SelectFromObject, None),
                     S(),
                     a("Mismo color de relleno", A::SelectSame(true), None),
                     a("Mismo color de trazo", A::SelectSame(false), None),
@@ -793,6 +799,7 @@ impl App {
                 "Imagen".to_string(),
                 vec![
                     sub("Ajustes", adjust_items(false)),
+                    a("Canales", A::ShowChannels, None),
                     S(),
                     a("Tono automático", A::AutoTone, Some("Shift+Cmd+L")),
                     a("Contraste automático", A::AutoContrast, Some("Alt+Shift+Cmd+L")),
