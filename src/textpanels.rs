@@ -18,6 +18,10 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     let lw = 104.0;
     let fw = (ui.available_width() - lw - 8.0).max(60.0);
     ui.horizontal(|ui| {
+        // A mode's object keeps only part of the format: what it can't keep is dimmed (unify.rs).
+        if !crate::unify::takes(label) {
+            ui.disable();
+        }
         ui.allocate_ui_with_layout(Vec2::new(lw, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.add(egui::Label::new(RichText::new(label).size(12.0)).truncate());
         });
@@ -75,6 +79,10 @@ impl App {
     }
 
     fn panel_character_body(&mut self, ui: &mut egui::Ui) {
+        // A chart's, a diagram's, a table's or a formula's text chosen (src/unify.rs).
+        if self.host_character(ui) {
+            return;
+        }
         let cf = self.current_char_fmt();
         let mut v = cf.clone();
         if let Some((fam, sty)) = self.char_fields(ui, &mut v) {
@@ -122,8 +130,10 @@ impl App {
             crate::theme::num_field!(ui, &mut v.tracking, -500.0..=2000.0, ui.add(crate::units::Num::new(&mut v.tracking).range(-500.0..=2000.0).speed(1.0).max_decimals(0))).tip("Milésimas de eme entre todas las letras");
         });
         row(ui, "Escala H / V", |ui| {
-            crate::theme::num_field!(ui, &mut v.hscale, 1.0..=1000.0, ui.add(crate::units::Num::new(&mut v.hscale).range(1.0..=1000.0).speed(0.5).max_decimals(1).suffix("%")));
-            crate::theme::num_field!(ui, &mut v.vscale, 1.0..=1000.0, ui.add(crate::units::Num::new(&mut v.vscale).range(1.0..=1000.0).speed(0.5).max_decimals(1).suffix("%")));
+            // The two fields share the row's room (the palette kept in the sidebar is narrower).
+            let half = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).floor().min(76.0);
+            crate::theme::fit_num(ui, half, |ui| crate::theme::num_field!(ui, &mut v.hscale, 1.0..=1000.0, ui.add(crate::units::Num::new(&mut v.hscale).range(1.0..=1000.0).speed(0.5).max_decimals(1).suffix("%"))));
+            crate::theme::fit_num(ui, half, |ui| crate::theme::num_field!(ui, &mut v.vscale, 1.0..=1000.0, ui.add(crate::units::Num::new(&mut v.vscale).range(1.0..=1000.0).speed(0.5).max_decimals(1).suffix("%"))));
         });
         row(ui, "Línea base", |ui| {
             num(ui, &mut v.baseline, -200.0..=200.0, " pt");
@@ -155,16 +165,18 @@ impl App {
             });
         });
         let w = ui.available_width();
-        crate::theme::segmented(ui, &pal, &mut v.caps, &[(Caps::Normal, "Aa"), (Caps::All, "AA"), (Caps::Small, "Versalitas"), (Caps::AllSmall, "Todo vers.")], w);
-        crate::theme::segmented(ui, &pal, &mut v.position, &[(0i8, "Normal"), (1i8, "Superíndice"), (-1i8, "Subíndice")], w);
-        ui.horizontal_wrapped(|ui| {
+        // What a mode's object can't keep is dimmed (unify.rs).
+        let more = crate::unify::takes("Más");
+        ui.add_enabled_ui(more, |ui| crate::theme::segmented(ui, &pal, &mut v.caps, &[(Caps::Normal, "Aa"), (Caps::All, "AA"), (Caps::Small, "Versalitas"), (Caps::AllSmall, "Todo vers.")], w));
+        ui.add_enabled_ui(more, |ui| crate::theme::segmented(ui, &pal, &mut v.position, &[(0i8, "Normal"), (1i8, "Superíndice"), (-1i8, "Subíndice")], w));
+        ui.add_enabled_ui(more, |ui| ui.horizontal_wrapped(|ui| {
             crate::theme::checkbox(ui, &mut v.underline, "Subrayado");
             crate::theme::checkbox(ui, &mut v.strike, "Tachado");
             crate::theme::checkbox(ui, &mut v.nobreak, "No separar").tip("Nunca se parte al final de una línea");
-        });
+        }));
         // OpenType: what the font offers is listed with its stylistic sets.
         let font = self.fonts.face(&cf.family, &cf.style);
-        fold_section(ui, &pal, "char-ot", "Tipografía (OpenType)", false, |ui| {
+        ui.add_enabled_ui(more, |ui| fold_section(ui, &pal, "char-ot", "Tipografía (OpenType)", false, |ui| {
             let has = |t: &[u8; 4]| font.as_ref().map(|f| f.has_feature(t)).unwrap_or(true);
             let tick = |ui: &mut egui::Ui, on: &mut bool, label: &str, tag: &[u8; 4]| {
                 let offered = has(tag);
@@ -202,9 +214,9 @@ impl App {
                     }
                 });
             }
-        });
+        }));
         // Underline and strikethrough options.
-        fold_section(ui, &pal, "char-lines", "Subrayado y tachado", false, |ui| {
+        ui.add_enabled_ui(more, |ui| fold_section(ui, &pal, "char-lines", "Subrayado y tachado", false, |ui| {
             for (title, o) in [("Subrayado", &mut v.under), ("Tachado", &mut v.strike_opts)] {
                 ui.label(RichText::new(title).size(11.0).color(pal.muted));
                 row(ui, "Grosor", |ui| {
@@ -224,7 +236,7 @@ impl App {
                     crate::theme::checkbox(ui, &mut o.double, "Doble");
                 });
             }
-        });
+        }));
         // The font row, drawn last into its place: its family and style lists are the panel's
         // last controls, so nothing under them answers for them (Accessibility's hit test, which
         // font managers such as YA! Font use to pick a style, goes by that order).
@@ -242,6 +254,9 @@ impl App {
 
     fn panel_paragraph_body(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
+        if self.host_paragraph(ui) {
+            return;
+        }
         let Some((pf, _)) = self.current_para() else {
             crate::theme::empty_state(ui, &pal, "Sin texto elegido", "Haz clic en un texto o selecciona un marco de texto.");
             return;
@@ -261,15 +276,18 @@ impl App {
         // Alignment: the four usual ones, then how a justified paragraph's last line goes and
         // the spine (nine in all).
         ui.horizontal(|ui| {
+            // Close together, so the row fits the palette kept in the narrower sidebar too.
+            ui.spacing_mut().item_spacing.x = 2.0;
             for (icon, a, tip) in [("text-align-start", Align::Left, "Izquierda"), ("text-align-center", Align::Center, "Centro"), ("text-align-end", Align::Right, "Derecha"), ("text-align-justify", Align::Justify, "Justificar")] {
                 let on = v.align == a || (a == Align::Justify && matches!(v.align, Align::JustifyAll | Align::JustifyCenter | Align::JustifyRight));
-                if icon_button(ui, &pal, icon, 28.0, on, tip).clicked() {
+                // A mode's object keeps only some alignments (unify.rs).
+                if ui.add_enabled_ui(crate::unify::takes_align(a), |ui| icon_button(ui, &pal, icon, 28.0, on, tip)).inner.clicked() {
                     v.align = a;
                 }
             }
             ui.separator();
             for (label, a, tip) in [("⇥", Align::ToSpine, "Hacia el lomo"), ("⇤", Align::AwayFromSpine, "Lejos del lomo")] {
-                if ui.selectable_label(v.align == a, label).tip(tip).clicked() {
+                if ui.add_enabled_ui(crate::unify::takes_align(a), |ui| ui.selectable_label(v.align == a, label)).inner.tip(tip).clicked() {
                     v.align = a;
                 }
             }
@@ -277,7 +295,7 @@ impl App {
         if matches!(v.align, Align::Justify | Align::JustifyAll | Align::JustifyCenter | Align::JustifyRight) {
             let w = ui.available_width();
             ui.label(RichText::new("Última línea").size(11.0).color(pal.muted));
-            crate::theme::segmented(ui, &pal, &mut v.align, &[(Align::Justify, "Izquierda"), (Align::JustifyCenter, "Centro"), (Align::JustifyRight, "Derecha"), (Align::JustifyAll, "Justificada")], w);
+            ui.add_enabled_ui(crate::unify::takes("Última línea"), |ui| crate::theme::segmented(ui, &pal, &mut v.align, &[(Align::Justify, "Izquierda"), (Align::JustifyCenter, "Centro"), (Align::JustifyRight, "Derecha"), (Align::JustifyAll, "Justificada")], w));
         }
         row(ui, "Sangría izquierda", |ui| {
             num(ui, &mut v.left_indent, 0.0..=500.0, " pt");
@@ -314,7 +332,7 @@ impl App {
         });
         // Lists: bullets (their mark) or numbers (style, separator, start), and the mark's room.
         let w = ui.available_width();
-        crate::theme::segmented(ui, &pal, &mut v.list, &[(ListKind::None, "Sin lista"), (ListKind::Bullet, "• Viñetas"), (ListKind::Number, "1. Números")], w);
+        ui.add_enabled_ui(crate::unify::takes("Lista"), |ui| crate::theme::segmented(ui, &pal, &mut v.list, &[(ListKind::None, "Sin lista"), (ListKind::Bullet, "• Viñetas"), (ListKind::Number, "1. Números")], w));
         match v.list {
             ListKind::Bullet => {
                 row(ui, "Viñeta", |ui| {
@@ -358,6 +376,10 @@ impl App {
                     crate::theme::checkbox(ui, &mut v.restart, "Reiniciar la numeración");
                 });
             }
+        }
+        // The rest, dimmed for a mode's object (its paragraphs keep no more; unify.rs).
+        if !crate::unify::takes("Más") {
+            ui.disable();
         }
         ui.horizontal_wrapped(|ui| {
             crate::theme::checkbox(ui, &mut v.hyphenate, "Separación de sílabas");

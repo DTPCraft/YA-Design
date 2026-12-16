@@ -2074,10 +2074,13 @@ impl App {
         head.tip(help);
         crate::theme::notes_begin(ui, notes);
         ui.add_space(2.0);
+        // Font's cards with every tool (its glyphs are drawn with Draw's); Deck's first with its
+        // own tools, after the options of Draw's text, shapes and colour tools (first, as in Draw).
+        let draw_tool = crate::tools::is_shared_tool(tool);
         if self.persona == crate::app::Persona::Font {
             self.font_options(ui);
         }
-        if self.persona == crate::app::Persona::Deck {
+        if self.persona == crate::app::Persona::Deck && !draw_tool {
             self.deck_options(ui);
         }
         let Some(tab) = self.tab() else { return };
@@ -2087,14 +2090,20 @@ impl App {
         let table = sel.first().filter(|n| matches!(geom_of(n), Some(Geom::Table(_)))).map(|n| n.id);
         let chart = sel.first().filter(|n| matches!(geom_of(n), Some(Geom::Chart(_)))).map(|n| n.id);
         let diagram = sel.first().filter(|n| matches!(geom_of(n), Some(Geom::Diagram(_)))).map(|n| n.id);
-        let text_sel = sel.iter().any(|n| matches!(n.kind, Kind::Text(_)));
+        let text_sel = self.texts_chosen();
         // Every group of options is a card as wide as the sidebar (Rellenar, Trazo...); the style
         // ones fold. No Color palette inside them.
         use crate::theme::{fold_section, section};
         self.options_pass = true;
+        // Modo AI: the assistant beside the document with the selection and the view; Draw's
+        // tools there show their own options, as in Draw, while the assistant goes on working.
+        let assistant = self.persona == crate::app::Persona::Ai && !editing_text && matches!(tool, Tool::Move | Tool::Hand | Tool::Zoom);
+        if self.persona == crate::app::Persona::Ai && !assistant {
+            let ctx = ui.ctx().clone();
+            self.ai_poll(&ctx);
+        }
         match tool {
-            // Modo AI: the assistant beside the document.
-            _ if self.persona == crate::app::Persona::Ai && !editing_text => {
+            _ if assistant => {
                 self.ai_panel(ui);
             }
             Tool::Node => {
@@ -2193,15 +2202,22 @@ impl App {
             // A table chosen with a text tool (a click in its cells): Tabla's cards.
             Tool::ArtText | Tool::FrameText if table.is_some() && sel.len() == 1 && !editing_text => self.table_palette(ui),
             _ if matches!(tool, Tool::ArtText | Tool::FrameText) || editing_text => {
-                section(ui, &pal, "Carácter", None, |ui| self.panel_character(ui));
-                section(ui, &pal, "Párrafo", None, |ui| self.panel_paragraph(ui));
+                // With nothing chosen they set the next text's look; with only objects that hold
+                // no text chosen they don't show.
+                if sel.is_empty() || self.texts_chosen() {
+                    section(ui, &pal, "Carácter", None, |ui| self.panel_character(ui));
+                    section(ui, &pal, "Párrafo", None, |ui| self.panel_paragraph(ui));
+                }
                 // The letters' own stroke: open when they have one.
                 let stroked = self.letters_stroke().style.visible();
                 // YADESIGN_TEST=trazotexto: the card brought up into view.
                 if std::env::var("YADESIGN_TEST").is_ok_and(|t| t == "trazotexto") {
                     ui.scroll_to_cursor(Some(egui::Align::TOP));
                 }
-                fold_section(ui, &pal, "prop-letters-stroke", "Trazado", stroked, |ui| self.letters_stroke_card(ui));
+                // A chart's, a diagram's, a table's or a formula's text has no letters' stroke.
+                if self.text_host().is_none() {
+                    fold_section(ui, &pal, "prop-letters-stroke", "Trazado", stroked, |ui| self.letters_stroke_card(ui));
+                }
             }
             // A table chosen with the selection: Tabla's cards, then its place (no effects).
             Tool::Move if table.is_some() && sel.len() == 1 => {
@@ -2226,6 +2242,9 @@ impl App {
                     fold_section(ui, &pal, "cal-style", "Trazado", true, |ui| self.panel_outline(ui));
                 }
             }
+        }
+        if draw_tool && self.persona == crate::app::Persona::Deck {
+            self.deck_options(ui);
         }
         self.options_pass = false;
     }

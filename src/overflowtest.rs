@@ -1,6 +1,7 @@
 //! `YADESIGN_TEST=overflow`: does everything fit inside its palette or window? For each mode:
 //! its sample, each of the sample's objects chosen in turn, each tool (with an object chosen),
-//! each palette of its strip; then the windows (and the three sections of «Crear tabla»). Each
+//! each palette of its strip (springing open, then kept in the options sidebar, where it is
+//! narrower); then the windows (and the three sections of «Crear tabla»). Each
 //! is shown for a few frames, and every card, palette or window whose content ran past its right
 //! edge is listed (mode · what was open · which · by how many points). Then the program quits,
 //! with exit code 1 when something didn't fit.
@@ -18,6 +19,8 @@ enum Step {
     Select(usize),
     Tool(Tool),
     Palette(u8),
+    /// The palette kept in the options sidebar.
+    Docked(u8),
     Window(A),
     TableSection(u8),
 }
@@ -26,6 +29,8 @@ pub struct OverflowTest {
     steps: Vec<(Persona, Step)>,
     i: usize,
     f0: u64,
+    /// The palettes kept in the options sidebar before a `Docked` step put its own there.
+    dock0: Option<Vec<u8>>,
 }
 
 /// Frames each step is shown (the first two let sizes settle and are not judged).
@@ -45,6 +50,9 @@ impl OverflowTest {
             for id in crate::sidebar::palettes(p) {
                 steps.push((p, Step::Palette(id)));
             }
+            for id in crate::sidebar::palettes(p) {
+                steps.push((p, Step::Docked(id)));
+            }
         }
         // The windows, in Form (its sample has pages, frames and text).
         steps.push((Persona::Layout, Step::Open));
@@ -62,7 +70,7 @@ impl OverflowTest {
         for a in [A::ImageSize, A::CanvasSize] {
             steps.push((Persona::Pixel, Step::Window(a)));
         }
-        OverflowTest { steps, i: 0, f0: 0 }
+        OverflowTest { steps, i: 0, f0: 0, dock0: None }
     }
 }
 
@@ -116,6 +124,10 @@ impl App {
                 self.dialog = None;
             }
             self.spring = None;
+            // The palettes the person keeps in the options sidebar, back after a `Docked` step.
+            if let Some(d) = ot.dock0.take() {
+                self.settings.dock = d;
+            }
             let what = match step {
                 Step::Open => {
                     self.docs.clear();
@@ -159,6 +171,12 @@ impl App {
                     self.set_tool(Tool::Move);
                     self.open_palette(id);
                     format!("paleta {}", crate::studio::panel_name(id).0)
+                }
+                Step::Docked(id) => {
+                    self.set_tool(Tool::Move);
+                    ot.dock0 = Some(std::mem::replace(&mut self.settings.dock, vec![id]));
+                    self.dock_focus = Some(id);
+                    format!("paleta {} en la barra lateral", crate::studio::panel_name(id).0)
                 }
                 Step::Window(a) => {
                     if matches!(a, crate::menus::Action::CreateTable) {

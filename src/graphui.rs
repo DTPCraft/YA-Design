@@ -1806,64 +1806,9 @@ impl App {
                             }
                         });
                     }
-                    // Its text as Form's: family, size, bold, italic, colour and alignment.
+                    // Its text with Draw's Carácter and paragraph alignment (src/unify.rs).
                     if crate::theme::fold_header(ui, &pal, "graph-node-text", "Texto", n.font.is_some() || n.font_size.is_some() || n.bold.is_some() || n.italic || n.ink.is_some() || n.align != 0) {
-                        let families = self.fonts.family_names();
-                        let mut v = n.clone();
-                        let mut changed = false;
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Fuente").size(12.0));
-                            let shown = v.font.clone().unwrap_or_else(|| format!("{} (del diagrama)", d.font));
-                            crate::theme::combo("graph-node-font").width((ui.available_width() - 4.0).max(100.0)).selected_text(shown).show_ui(ui, |ui| {
-                                if ui.selectable_label(v.font.is_none(), "La del diagrama").clicked() {
-                                    v.font = None;
-                                    changed = true;
-                                }
-                                for f in &families {
-                                    if ui.selectable_label(v.font.as_deref() == Some(f.as_str()), f).clicked() {
-                                        v.font = Some(f.clone());
-                                        changed = true;
-                                    }
-                                }
-                            });
-                        });
-                        ui.horizontal(|ui| {
-                            let mut sz = v.font_size.unwrap_or(d.size);
-                            ui.label(RichText::new("Tamaño").size(12.0));
-                            if crate::theme::num_field!(ui, &mut sz, 2.0..=400.0, ui.add(crate::units::Num::new(&mut sz).range(2.0..=400.0).speed(0.2).max_decimals(1).suffix(" pt"))).changed() {
-                                v.font_size = Some(sz);
-                                changed = true;
-                            }
-                            let mut b = v.bold.unwrap_or(false);
-                            if crate::theme::icon_button(ui, &pal, "bold", 22.0, b, "Negrita").clicked() {
-                                b = !b;
-                                v.bold = Some(b);
-                                changed = true;
-                            }
-                            if crate::theme::icon_button(ui, &pal, "italic", 22.0, v.italic, "Cursiva").clicked() {
-                                v.italic = !v.italic;
-                                changed = true;
-                            }
-                            let mut c = v.ink.unwrap_or(Rgba::BLACK);
-                            if crate::colorui::edit(ui, &mut c) {
-                                v.ink = Some(c);
-                                changed = true;
-                            }
-                        });
-                        let w = ui.available_width();
-                        changed |= crate::theme::segmented(ui, &pal, &mut v.align, &[(1u8, "Izquierda"), (0u8, "Centro"), (2u8, "Derecha")], w);
-                        if changed {
-                            self.live_edit("Texto del nodo", |t| {
-                                if let Some(m) = diag_mut(t, did).and_then(|dg| dg.node_mut(nid)) {
-                                    m.font = v.font.clone();
-                                    m.font_size = v.font_size;
-                                    m.bold = v.bold;
-                                    m.italic = v.italic;
-                                    m.ink = v.ink;
-                                    m.align = v.align;
-                                }
-                            });
-                        }
+                        self.host_text_of(ui, crate::unify::Host::Diagram(did, Some(nid)));
                     }
                     // Its outline as Draw's: colour, width and dash style.
                     if crate::theme::fold_header(ui, &pal, "graph-node-stroke", "Trazo", n.stroke.is_some()) {

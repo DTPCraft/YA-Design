@@ -3198,6 +3198,10 @@ pub struct Node {
     /// steps, made again whenever the ends or the settings change).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend_spec: Option<Box<crate::blends::BlendSpec>>,
+    /// A picture's live adjustments and filters, its own channels and its colour space
+    /// (src/pixfx.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixfx: Option<Box<crate::pixfx::PixExtra>>,
     /// A picture's own pixels as the bottom one of its layers (its children are the layers over
     /// them, cut to its canvas; Pixel opens it with a double click): hidden or locked there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3481,6 +3485,7 @@ impl Node {
             stitch: None,
             plot: None,
             blend_spec: None,
+            pixfx: None,
             pic_base: None,
             on_path: None,
         }

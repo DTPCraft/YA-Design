@@ -817,7 +817,11 @@ pub fn blend_of(doc: &Document, id: u64) -> Option<u64> {
 }
 
 /// The object a blend starts or ends at under `p`: the whole object there (a group, a blend).
+/// Inside a picture being edited (Pixel): the whole layer of it there (src/picture.rs).
 fn object_at(tab: &DocTab, page: usize, p: Point, tol: f64) -> Option<u64> {
+    if let Some(pic) = tab.open_picture() {
+        return tab.open_hit(page, p, tol).filter(|id| *id != pic).and_then(|id| tab.open_layer_of(id));
+    }
     let hit = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, p, tol, false))?;
     let path = tab.doc.find(hit)?;
     if path.idx.len() <= 2 {
@@ -882,7 +886,8 @@ impl App {
         let spec = self.blend_draft.clone();
         match to {
             Some(to) if end.distance(start) * zoom > 3.0 => {
-                let can = tab.doc.find(from).zip(tab.doc.find(to)).is_some_and(|(a, b)| a.page == b.page && a.master == b.master);
+                // (Inside a picture being edited, both are its layers: the blend stays in it.)
+                let can = tab.doc.find(from).zip(tab.doc.find(to)).is_some_and(|(a, b)| a.page == b.page && a.master == b.master) && (tab.open_picture().is_none() || (tab.open_layer_of(from).is_some() && tab.open_layer_of(to).is_some()));
                 if !can {
                     return;
                 }

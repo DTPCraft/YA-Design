@@ -464,9 +464,14 @@ fn css_blend(b: Blend) -> String {
 /// The letters' own strokes (Trazado on text) as paths over them, in the text's units (`xf` places
 /// them): a plain line as an SVG stroke; one inside or outside the letters, of varying width,
 /// rough or drawn as a pattern, as the area it covers (cut to the letters' inside or outside); a
-/// stroke of several lines line by line; its opacity, blend mode and blur as SVG has them.
-fn svg_letter_strokes(fl: &crate::text::FrameLayout, xf: Affine, out: &mut String, defs: &mut String, next: &mut usize) {
+/// stroke of several lines line by line; its opacity, blend mode and blur as SVG has them. `bend`:
+/// the text's envelope, perspective or warp and its box, that bend the letters first.
+fn svg_letter_strokes(fl: &crate::text::FrameLayout, xf: Affine, bend: Option<(&VectorFx, kurbo::Rect)>, out: &mut String, defs: &mut String, next: &mut usize) {
     for (ts, letters) in crate::textstroke::outlines(fl) {
+        let letters: Vec<kurbo::BezPath> = match bend {
+            Some((v, r)) => letters.iter().map(|l| v.warp_path(l, r)).collect(),
+            None => letters,
+        };
         let st = &ts.style;
         let Some(bbox) = crate::textstroke::bounds(&letters) else { continue };
         let mut attrs = String::new();
@@ -532,6 +537,66 @@ fn svg_letter_strokes(fl: &crate::text::FrameLayout, xf: Affine, out: &mut Strin
             }
         }
         out.push_str("</g>");
+    }
+}
+
+/// A text's extrusion as the screen draws it (src/textfx.rs), in the text's units (`xf` places
+/// it): its faces behind the letters (`front` false), or in front of them, closed by the letters
+/// again at its far face; with `front`, its bevel round them too.
+#[allow(clippy::too_many_arguments)]
+fn svg_text_extrusion(n: &Node, fl: &crate::text::FrameLayout, rect: kurbo::Rect, xf: Affine, front: bool, out: &mut String, defs: &mut String, next: &mut usize) {
+    let Some(e) = n.vfx.extrude.as_ref() else { return };
+    let letters = crate::textfx::letters(fl, n, rect);
+    let (colour, opaque) = crate::textfx::letter_colour(n, fl);
+    let scale = xf.determinant().abs().sqrt().max(1e-6);
+    let tol = (0.1 / scale).max(0.01);
+    let at = affine_attr(xf);
+    if e.front == front {
+        // Each side sealed with a hairline of its own paint (a quarter of a point on the page).
+        let hair = 0.25 / scale;
+        for f in crate::vfx::extrusion_faces(&letters, None, colour, opaque, e, tol) {
+            let d = bez_d(&f.path);
+            let (h, a) = svg_color(f.color);
+            if f.cap {
+                out.push_str(&format!("<path transform=\"{at}\" d=\"{d}\" fill=\"{h}\" fill-opacity=\"{a:.3}\" fill-rule=\"evenodd\"/>"));
+                continue;
+            }
+            let (paint, op) = match f.shaded {
+                Some((p0, p1, c1)) => {
+                    *next += 1;
+                    let id = format!("g{next}");
+                    let (h1, a1) = svg_color(c1);
+                    defs.push_str(&format!("<linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{:.3}\" y1=\"{:.3}\" x2=\"{:.3}\" y2=\"{:.3}\"><stop offset=\"0\" stop-color=\"{h}\" stop-opacity=\"{a:.3}\"/><stop offset=\"1\" stop-color=\"{h1}\" stop-opacity=\"{a1:.3}\"/></linearGradient>", p0.x, p0.y, p1.x, p1.y));
+                    (format!("url(#{id})"), 1.0)
+                }
+                None => (h, a),
+            };
+            out.push_str(&format!("<path transform=\"{at}\" d=\"{d}\" fill=\"{paint}\" fill-opacity=\"{op:.3}\" stroke=\"{paint}\" stroke-opacity=\"{op:.3}\" stroke-width=\"{hair:.4}\" stroke-linejoin=\"round\"/>"));
+        }
+        // In front: the letters again where it ends, with their strokes and fills.
+        if let Some(far) = crate::vfx::extrusion_far(&letters, None, e, tol).filter(|_| front) {
+            let fx = xf * far;
+            let bend = n.vfx.warps().then_some((&n.vfx, rect));
+            for g in &fl.glyphs {
+                let Some(p) = g.font.glyph_path(g.gid) else { continue };
+                let mut b = crate::strokes::skia_to_bez(&p);
+                b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
+                let b = if bend.is_some() { n.vfx.warp_path(&b, rect) } else { b };
+                let (h, a) = svg_color(g.color);
+                out.push_str(&format!("<path transform=\"{}\" d=\"{}\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>", affine_attr(fx), bez_d(&b)));
+            }
+            svg_letter_strokes(fl, fx, bend, out, defs, next);
+            if !n.appearance.is_empty() {
+                let lb = if letters.elements().is_empty() { rect } else { kurbo::Shape::bounding_box(&letters) };
+                svg_appearance(n, &bez_d(&letters), lb, fx, out, defs, next);
+            }
+        }
+    }
+    if front {
+        for (p, c) in crate::vfx::bevel_faces(&letters, colour, e, tol) {
+            let (h, a) = svg_color(c);
+            out.push_str(&format!("<path transform=\"{at}\" d=\"{}\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>", bez_d(&p)));
+        }
     }
 }
 
@@ -643,6 +708,11 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
             if let Some((true, steps)) = &contour {
                 out.push_str(&contour_svg(steps));
             }
+            // Bent by an envelope, a perspective or a warp: every letter bent with its box.
+            let rect = kurbo::Rect::new(0.0, 0.0, t.w, t.h);
+            let bend = n.vfx.warps().then_some((&n.vfx, rect));
+            // An extrusion behind the letters.
+            svg_text_extrusion(n, fl, rect, t.xf.a(), false, out, defs, next);
             for g in &fl.glyphs {
                 let Some(p) = g.font.glyph_path(g.gid) else { continue };
                 let mut b = kurbo::BezPath::new();
@@ -658,25 +728,34 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
                     }
                 }
                 let (h, a) = svg_color(g.color);
+                if bend.is_some() {
+                    b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
+                    out.push_str(&format!("<path transform=\"{}\" d=\"{}\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>", affine_attr(t.xf.a()), bez_d(&n.vfx.warp_path(&b, rect))));
+                    continue;
+                }
                 out.push_str(&format!("<path transform=\"{}\" d=\"{}\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>", affine_attr(crate::text::glyph_affine(t.xf.a(), g)), bez_d(&b)));
             }
             // The letters' own strokes, over them.
-            svg_letter_strokes(fl, t.xf.a(), out, defs, next);
-            // Fills and strokes added over the letters.
+            svg_letter_strokes(fl, t.xf.a(), bend, out, defs, next);
+            // Fills and strokes added over the letters (bent with them).
             if !n.appearance.is_empty() {
-                let letters = crate::render::glyph_outline(fl);
+                let letters = crate::textfx::letters(fl, n, rect);
                 let lb = if letters.elements().is_empty() { kurbo::Rect::new(0.0, 0.0, t.w, t.h) } else { kurbo::Shape::bounding_box(&letters) };
                 svg_appearance(n, &bez_d(&letters), lb, t.xf.a(), out, defs, next);
             }
             if let Some((false, steps)) = &contour {
                 out.push_str(&contour_svg(steps));
             }
+            // An extrusion in front of the letters, and a bevel round them.
+            svg_text_extrusion(n, fl, rect, t.xf.a(), true, out, defs, next);
             out.push_str("</g>");
         }
         Kind::Pixel(p) => {
             use base64::Engine;
+            // Its pixels with its live adjustments and filters (src/pixfx.rs).
+            let shown = crate::pixfx::shown(n, p);
             let image = |out: &mut String, style: &str| {
-                if let Ok(png) = p.raster.0.encode_png() {
+                if let Ok(png) = shown.encode_png() {
                     out.push_str(&format!("<image transform=\"{}\" width=\"{}\" height=\"{}\" href=\"data:image/png;base64,{}\"{style}/>", affine_attr(p.xf.a()), p.raster.w(), p.raster.h(), base64::engine::general_purpose::STANDARD.encode(png)));
                 }
             };

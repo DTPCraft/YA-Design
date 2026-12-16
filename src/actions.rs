@@ -528,6 +528,7 @@ impl App {
             A::ColorHarmony => self.open_harmony(ctx),
             A::DataMerge => self.merge.open = true,
             A::TableInText => self.dialog = Some(crate::dialogs::Dialog::CreateTable(crate::tablemode::TableDraft { in_text: true, ..Default::default() })),
+            A::StoryEditor => crate::storyeditor::toggle(self, ctx),
             A::EditGuides => self.open_guide_editor(None),
             A::GuidesFromObjects => self.guides_from_objects(now),
             A::GuideCmd(page, index, cmd) => self.guide_cmd(page, index, cmd),
@@ -674,6 +675,12 @@ impl App {
             A::SelectAlpha => self.select_alpha(now),
             A::SelectFromObject => self.select_from_objects(now),
             A::ShowChannels => self.open_channels(),
+            // Mixing a picture's channels and converting its colour space (src/pixfx.rs).
+            A::MixChannels => {
+                self.open_channels();
+                self.open_mix();
+            }
+            A::ConvertColorSpace => self.open_convert(),
             A::SelectSame(fill) => self.select_same(fill),
             A::Adjust(i) => self.open_adjust_dialog(i, now),
             A::AutoTone | A::AutoContrast | A::AutoColor | A::Desaturate | A::Equalize => {
@@ -698,7 +705,8 @@ impl App {
             }
             A::Filter(k) => self.open_filter_dialog(k, now),
             A::LastFilter => {
-                if let Some(f) = self.last_filter {
+                // A picture keeps it live (src/pixfx.rs).
+                if let Some(f) = self.last_filter.filter(|f| !self.live_last_filter(*f)) {
                     let (fg, bg) = (self.fg, self.bg);
                     self.pixel_op(f.name(), now, &move |pm| crate::filters::apply_filter(pm, f, fg, bg, None));
                 }

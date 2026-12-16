@@ -1723,15 +1723,21 @@ impl eframe::App for App {
         self.blend_test();
         // YADESIGN_TEST=corte… (src/cutting.rs).
         self.cut_test(&ctx);
+        self.filters_test_step(&ctx);
         // YADESIGN_TEST=generador… (src/shapebuilder.rs) and trazotexto… (src/textstroke.rs).
         self.builder_test();
         self.text_stroke_test();
         self.page_drag_test();
         self.pen_test_step();
         self.overflow_test_step(&ctx);
+        self.opciones_test_step(&ctx);
+        self.unify_test(&ctx);
         // Pixel: an opened picture closes when it's gone, on another Lienzo or in another mode
         // (and YADESIGN_TEST=pic…, src/picture.rs).
         self.picture_step(&ctx);
+        self.nested_test(&ctx);
+        // YADESIGN_TEST=picfx…: live effects, channels and colour spaces (src/pixfx.rs).
+        self.pixfx_test(&ctx);
         self.guide_watch();
         self.guide_test_step(&ctx);
         self.font_family_window(&ctx);
@@ -1980,6 +1986,8 @@ impl eframe::App for App {
             None => "YA! Design".into(),
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        // The story editor's checks and its own keys, before the text takes them (src/storyeditor.rs).
+        crate::storyeditor::before_keys(self, &ctx);
         self.handle_shortcuts(&ctx);
 
         let pal = self.pal;
@@ -2078,6 +2086,7 @@ impl eframe::App for App {
             }
         });
         let _ = Margin::ZERO;
+        self.story_editor(&ctx);
         self.tool_flyout(&ctx);
         self.modes_popover(&ctx);
         self.spring_palette(&ctx);

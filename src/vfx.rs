@@ -269,15 +269,35 @@ fn light_dir(e: &Extrude) -> Vec2 {
 /// A bevel round the object's face: a band inside its outline, each stretch lit by how it faces
 /// the light (drawn over the object).
 pub fn draw_bevel(target: &mut Pixmap, local: &BezPath, fill: Option<Rgba>, e: &Extrude, a: Affine, clip: Option<&Mask>) {
-    if e.bevel <= 0.0 {
-        return;
-    }
     let scale = a.determinant().abs().sqrt().max(1e-6);
-    let polys = polygons(local, (0.4 / scale).max(0.01));
+    let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
+    for (b, c) in bevel_faces(local, fill, e, (0.4 / scale).max(0.01)) {
+        if let Some(sp) = to_skia_path(&b) {
+            paint.set_color(skia_color(c));
+            target.fill_path(&sp, &paint, FillRule::Winding, skia_xf(a), clip);
+        }
+    }
+}
+
+/// A bevel's faces round an outline (its own units): a band inside each of its outlines, each
+/// stretch in the colour the light gives it (none without a bevel).
+pub fn bevel_faces(local: &BezPath, fill: Option<Rgba>, e: &Extrude, tol: f64) -> Vec<(BezPath, Rgba)> {
+    let mut out = vec![];
+    if e.bevel <= 0.0 {
+        return out;
+    }
+    let polys = polygons(local, tol);
     let base = if e.color_mode == 1 { fill.unwrap_or(e.color) } else { e.color };
     let light = light_dir(e);
-    let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
-    for poly in polys.iter().filter(|p| p.len() >= 3) {
+    for poly in &polys {
+        // (An outline that ends where it began, as letters' do, has that point once.)
+        let mut poly = poly.clone();
+        while poly.len() > 1 && poly[0].distance(poly[poly.len() - 1]) < 1e-9 {
+            poly.pop();
+        }
+        if poly.len() < 3 {
+            continue;
+        }
         let n = poly.len();
         let area: f64 = (0..n).map(|i| poly[i].x * poly[(i + 1) % n].y - poly[(i + 1) % n].x * poly[i].y).sum();
         let sign = if area >= 0.0 { 1.0 } else { -1.0 };
@@ -289,14 +309,16 @@ pub fn draw_bevel(target: &mut Pixmap, local: &BezPath, fill: Option<Rgba>, e: &
                 let e1 = (q - v).normalize();
                 let n0 = Vec2::new(-e0.y, e0.x) * sign;
                 let n1 = Vec2::new(-e1.y, e1.x) * sign;
-                let bis = (n0 + n1).normalize();
+                // (Where the outline turns right back, along the side it came by.)
+                let bis = if (n0 + n1).hypot() < 1e-9 { n0 } else { (n0 + n1).normalize() };
                 let k = (1.0 / bis.dot(n0).max(0.25)).min(4.0);
                 v + bis * e.bevel * k
             })
             .collect();
+        let finite = |p: Point| p.x.is_finite() && p.y.is_finite();
         for i in 0..n {
             let (p, q) = (poly[i], poly[(i + 1) % n]);
-            if p.distance(q) < 1e-9 {
+            if p.distance(q) < 1e-9 || !finite(inner[i]) || !finite(inner[(i + 1) % n]) {
                 continue;
             }
             let edge = (q - p).normalize();
@@ -309,12 +331,10 @@ pub fn draw_bevel(target: &mut Pixmap, local: &BezPath, fill: Option<Rgba>, e: &
             b.line_to(inner[(i + 1) % n]);
             b.line_to(inner[i]);
             b.close_path();
-            if let Some(sp) = to_skia_path(&b) {
-                paint.set_color(skia_color(shade(base, k)));
-                target.fill_path(&sp, &paint, FillRule::Winding, skia_xf(a), clip);
-            }
+            out.push((b, shade(base, k)));
         }
     }
+    out
 }
 
 /// Whether a fill hides what's behind it everywhere (no see-through colour in it).

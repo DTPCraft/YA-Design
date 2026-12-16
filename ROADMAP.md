@@ -648,6 +648,57 @@ página es el bastidor.
   imagen; «Selección desde el canal», «Invertir canal» y «Duplicar como capa» (dentro de la imagen
   en edición, como una de sus capas). Captura: `YADESIGN_TEST=piccanal`.
 
+## Pedidos del 15 de diciembre de 2026 (hechos el 15 y 16 de diciembre)
+
+- Pixel, ajustes y filtros no destructivos (src/pixfx.rs): Imagen › Ajustes, Filtro y «Último
+  filtro» sobre una imagen elegida (suelta, en edición o anidada en otra) se guardan con la imagen
+  y se aplican al dibujarla (Lienzo, PNG, SVG, PDF, impresión); en Capas cuelgan de su imagen con
+  Editar (lápiz o doble clic), Activar/Desactivar (ojo) y Eliminar, y menú con Subir/Bajar.
+  Capturas `picfx`, `picfxedit`, `picfxdialog`, `picfxfilter`, `picfxnested`.
+- Canales: casilla junto a cada canal (varios a la vez; RGB marca todos los de color); los
+  ajustes y filtros se limitan a los canales marcados y se listan bajo ellos; los pinceles y las
+  órdenes de píxeles solo cambian los canales marcados; canales propios (nuevo, renombrar,
+  borrar, pintar en ellos), «Mezclar canales…» (a un canal o a uno nuevo) y «Duplicar canal».
+  Imagen › «Convertir espacio de color…»: RGB, CMYK, L*a*b*, Escala de grises, XYZ y YCbCr, con
+  profundidad, perfil, intención y compensación del punto negro; Canales muestra los canales del
+  modelo (C, M, Y, K…). La profundidad de 16 y 32 bits se guarda pero los píxeles siguen en 8 bits.
+  Capturas `picfxcanal`, `picfxextra`, `picfxmix`, `picfxconv`, `picfxcmyk`.
+- Filtro: 63 filtros nuevos en submenús (Desenfocar, Enfocar, Ruido, Distorsionar, Estilizar,
+  Artístico, Color, Mapa, Render) y «Estilos de capa» (Sombra paralela, Sombra interior,
+  Resplandor exterior e interior, Bisel y relieve, Satinado, Superposición de color, de degradado
+  y de motivo, Trazo) en src/filters_fx.rs, src/filters_more.rs y src/layerstyles.rs.
+- Pixel: Mezclar y Objetos en trazado funcionan con objetos dentro de la imagen en edición; «Crear
+  selección» usa la forma dibujada (relleno, trazo, letras; píxeles opacos de una imagen anidada);
+  la pestaña Estilos no aparece mientras se edita una imagen; una imagen anidada que sobresale de
+  la contenedora se elige y se transforma desde sus límites de fuera (src/picture.rs,
+  src/nestedtest.rs).
+- Texto artístico con Extruir: se ve en el Lienzo, en PDF y en SVG; «Crear contornos» convierte la
+  extrusión en un grupo de caras vectoriales; los rellenos de degradado, malla, motivo, textura,
+  puntos y procedural se conservan al deformar el texto (src/textfx.rs, src/vfx.rs). Carácter y
+  Párrafo solo aparecen con texto elegido (o con la herramienta Texto sin nada elegido).
+- Celdas: Relleno, Texto y el tamaño (sin la palabra) en una línea; «Alto» y «Ancho»; «Alto
+  óptimo» y «Ancho óptimo»; Trazado de celda › Línea con la lista a todo el ancho y el color junto
+  a Anchura (sin deslizador); Márgenes sin deslizadores (Izquierda + Derecha, Arriba + Abajo).
+  Todo cabe en la barra de opciones en todos los modos (ayudas `fit_*` en src/theme.rs y la
+  comprobación `YADESIGN_TEST=overflow` ampliada a las paletas fijadas).
+- Barra superior: iconos Vertical y Horizontal tras «Último Lienzo» (con deshacer).
+- Texto: una tabla en un marco vacío va en la primera línea; al borrar el texto de antes y de
+  después de una tabla, la tabla sube y sigue fluyendo entre columnas y marcos. Editor de
+  historias (Texto › Editor de historias, ⌘Y en Form; src/storyeditor.rs): estilos de párrafo a la
+  izquierda, regla de profundidad, regla de texto con sangrías y tabuladores, estilos de párrafo y
+  carácter, negrita/cursiva/subrayado, tamaño, ortografía, tablas y notas marcadas, texto que no
+  cabe, y contador de palabras.
+
+## Pedidos del 16 de diciembre de 2026
+
+- Texto, párrafo, color y formas como en Draw en todos los modos (src/unify.rs, src/unifytest.rs):
+  cada modo tiene, tras sus herramientas propias, Texto, Formas y figuras, Dibujo, Relleno,
+  Trazado y Cuentagotas, y las paletas Color y Estilo. Los textos de los objetos de cada modo
+  (piezas de un gráfico, nodos y etiquetas de un diagrama, celdas de una tabla, fórmulas) se
+  editan con los mismos paneles Carácter y Párrafo de Draw; lo que su modelo no admite aparece
+  atenuado. En Pixel, las herramientas y objetos vectoriales usan el relleno y trazado de Draw.
+  Comprobación de anchos: 0 de 1648 pasos con algo que no cabe.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

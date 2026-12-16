@@ -25,7 +25,7 @@ pub fn pixel_only(a: &Action) -> bool {
     use Action as A;
     matches!(
         a,
-        A::Adjust(_) | A::AutoTone | A::AutoContrast | A::AutoColor | A::Desaturate | A::Equalize | A::Filter(_) | A::LastFilter | A::SelectAlpha | A::SelectFromObject | A::ShowChannels | A::SelectInverse | A::Feather | A::Grow | A::Shrink | A::FillSelection | A::StrokeSelection | A::CropToSelection | A::MaskFromSelection | A::CopyMerged | A::NewPixelLayer | A::NewAdjustment(_) | A::MergeDown | A::ImageSize | A::CanvasSize
+        A::Adjust(_) | A::AutoTone | A::AutoContrast | A::AutoColor | A::Desaturate | A::Equalize | A::Filter(_) | A::LastFilter | A::SelectAlpha | A::SelectFromObject | A::ShowChannels | A::MixChannels | A::ConvertColorSpace | A::SelectInverse | A::Feather | A::Grow | A::Shrink | A::FillSelection | A::StrokeSelection | A::CropToSelection | A::MaskFromSelection | A::CopyMerged | A::NewPixelLayer | A::NewAdjustment(_) | A::MergeDown | A::ImageSize | A::CanvasSize
     )
 }
 
@@ -90,6 +90,130 @@ fn same_xf(a: Affine, b: Affine) -> bool {
     a.as_coeffs().iter().zip(b.as_coeffs().iter()).all(|(x, y)| (x - y).abs() < 1e-6)
 }
 
+/// A layer's box (the one its handles show: its own, turned and slanted with it; a group's round
+/// its members) in its units, and what puts them on the page.
+pub fn layer_box(c: &Node) -> Option<(Affine, Rect)> {
+    c.own_box().filter(|(a, _)| a.determinant().abs() > 1e-12).or_else(|| c.box_page_bounds().map(|b| (Affine::IDENTITY, b)))
+}
+
+/// Whether page point `pt` is in box `b` (its units, `a` puts them on the page), or within `tol`
+/// points of it.
+fn box_holds(a: Affine, b: Rect, pt: Point, tol: f64) -> bool {
+    let (sx, sy) = ((a * Point::new(1.0, 0.0) - a * Point::ZERO).hypot().max(1e-9), (a * Point::new(0.0, 1.0) - a * Point::ZERO).hypot().max(1e-9));
+    b.inflate(tol / sx, tol / sy).contains(a.inverse() * pt)
+}
+
+/// How much of each pixel of `s`'s grid `path` (page units) covers, filled by `rule`.
+fn fill_cover(s: &crate::raster::Selection, path: &kurbo::BezPath, rule: tiny_skia::FillRule) -> Option<Vec<u8>> {
+    let mut mask = tiny_skia::Mask::new(s.w, s.h)?;
+    if let Some(p) = crate::render::to_skia_path(path) {
+        let k = s.scale as f32;
+        mask.fill_path(&p, rule, true, tiny_skia::Transform::from_scale(k, k));
+    }
+    Some(mask.data().to_vec())
+}
+
+/// What a pixel selection made from object `n` covers on `s`'s grid (page units): a shape's area
+/// as drawn (its fill and its stroke), a text's letters, a picture's opaque pixels (with its own
+/// layers, cut to its canvas, however deep they go), a group's members together. None when it
+/// has nothing to give.
+pub fn coverage(ctx: &crate::render::Ctx, n: &Node, s: &crate::raster::Selection) -> Option<Vec<u8>> {
+    if !n.visible {
+        return None;
+    }
+    match &n.kind {
+        Kind::Group => {
+            let mut out: Option<Vec<u8>> = None;
+            for c in &n.children {
+                if let Some(cv) = coverage(ctx, c, s) {
+                    match &mut out {
+                        Some(o) => o.iter_mut().zip(&cv).for_each(|(a, b)| *a = (*a).max(*b)),
+                        None => out = Some(cv),
+                    }
+                }
+            }
+            out
+        }
+        Kind::Shape(sd) => {
+            // Its outline as drawn (bent by an envelope, a perspective or a warp): what its fill
+            // covers, and its stroke where it has one (an open line's whole stroke; an inside or
+            // outside one on that side of the outline).
+            let raw = sd.geom.to_bez();
+            let local = if n.vfx.warps() { n.vfx.warp_path(&raw, sd.local_bounds()) } else { raw };
+            let a = sd.xf.a();
+            let mut outline = local.clone();
+            outline.apply_affine(a);
+            let inside = fill_cover(s, &outline, tiny_skia::FillRule::EvenOdd)?;
+            let stroked = sd.stroke.visible();
+            let mut out = if stroked && matches!(sd.fill, Paint::None) { vec![0u8; inside.len()] } else { inside.clone() };
+            if stroked {
+                let closed = matches!(local.elements().last(), Some(kurbo::PathEl::ClosePath));
+                let k = (a.determinant().abs().sqrt() * s.scale).max(1e-3) as f32;
+                if let Some(line) = crate::strokes::stroke_area(&local, &sd.stroke, k, closed).and_then(|mut l| {
+                    l.apply_affine(a);
+                    fill_cover(s, &l, tiny_skia::FillRule::Winding)
+                }) {
+                    for ((o, l), i) in out.iter_mut().zip(&line).zip(&inside) {
+                        let l = match sd.stroke.align {
+                            StrokeAlign::Inside if closed => (*l as u32 * *i as u32 / 255) as u8,
+                            StrokeAlign::Outside if closed => (*l as u32 * (255 - *i as u32) / 255) as u8,
+                            _ => *l,
+                        };
+                        *o = (*o).max(l);
+                    }
+                }
+            }
+            Some(out)
+        }
+        Kind::Text(t) => {
+            // Its letters (bent as they're drawn); its box when it has none laid out.
+            let letters = ctx.layouts.get(&t.story).and_then(|l| l.frame(n.id)).map(|fl| crate::textfx::letters(fl, n, Rect::new(0.0, 0.0, t.w, t.h))).filter(|l| !l.elements().is_empty());
+            let path = match letters {
+                Some(mut l) => {
+                    l.apply_affine(t.xf.a());
+                    l
+                }
+                None => crate::booleans::node_outline(n)?,
+            };
+            fill_cover(s, &path, tiny_skia::FillRule::Winding)
+        }
+        Kind::Pixel(_) => {
+            // Drawn alone (no opacity, blend mode or effects of its own), its alpha kept.
+            let b = n.page_bounds()?;
+            let k = s.scale;
+            let dev = Rect::new(b.x0 * k, b.y0 * k, b.x1 * k, b.y1 * k).intersect(Rect::new(0.0, 0.0, s.w as f64, s.h as f64));
+            if !(dev.width() > 0.0 && dev.height() > 0.0) {
+                return None;
+            }
+            let (x0, y0) = (dev.x0.floor() as i64, dev.y0.floor() as i64);
+            let (w, h) = ((dev.x1.ceil() as i64 - x0).max(1) as u32, (dev.y1.ceil() as i64 - y0).max(1) as u32);
+            let mut pm = tiny_skia::Pixmap::new(w, h)?;
+            let mut plain = n.clone();
+            plain.opacity = 1.0;
+            plain.blend = Blend::Normal;
+            plain.effects = Effects::default();
+            plain.vfx.fade = None;
+            crate::render::render_node(ctx, &plain, &mut pm, Affine::translate((-(x0 as f64), -(y0 as f64))) * Affine::scale(k), None);
+            let mut out = vec![0u8; (s.w * s.h) as usize];
+            for yy in 0..h as i64 {
+                let sy = y0 + yy;
+                if sy < 0 || sy >= s.h as i64 {
+                    continue;
+                }
+                for xx in 0..w as i64 {
+                    let sx = x0 + xx;
+                    if sx < 0 || sx >= s.w as i64 {
+                        continue;
+                    }
+                    out[(sy * s.w as i64 + sx) as usize] = pm.pixels()[(yy * w as i64 + xx) as usize].alpha();
+                }
+            }
+            Some(out)
+        }
+        Kind::Adjust(_) => None,
+    }
+}
+
 /// «Tamaño del lienzo» of picture `n`: its canvas becomes `w` × `h` pixels, what it has staying
 /// where it is on the page, placed at `anchor` (column, row: 0 left or top, 1 middle, 2 right or
 /// bottom); its pixel layers on its grid get the same canvas. The Lienzo stays as it is.
@@ -112,12 +236,15 @@ pub fn extend_canvas(n: &mut Node, w: u32, h: u32, anchor: (u8, u8)) {
         if let Kind::Pixel(px) = &mut c.kind {
             if px.raster.w() == w0 && px.raster.h() == h0 && same_xf(px.xf.a(), grid) {
                 regrid(px);
+                crate::pixfx::regrid(c, (w0, h0), (w, h), (dx, dy));
             }
         }
     }
     if let Kind::Pixel(px) = &mut n.kind {
         regrid(px);
     }
+    // Its own channels and its live effects' zones go with its pixels (src/pixfx.rs).
+    crate::pixfx::regrid(n, (w0, h0), (w, h), (dx, dy));
 }
 
 impl DocTab {
@@ -145,14 +272,75 @@ impl DocTab {
     }
 
     /// What a click at `pt` takes inside the opened picture: its top layer there (shown and
-    /// unlocked), else the picture itself (its own pixels). None outside it.
+    /// unlocked; a blend's ends and the path and objects of objects on a path on their own, as on
+    /// the Lienzo), else the picture itself (its own pixels). Outside its canvas, a layer of it
+    /// that reaches out there, by its box (`open_reach`); None elsewhere.
     pub fn open_hit(&self, page: usize, pt: Point, tol: f64) -> Option<u64> {
         if !self.in_open(page, pt, 0.0) {
-            return None;
+            return self.open_reach(page, pt, tol);
         }
         let id = self.open_pic?;
         let n = self.doc.get(id)?;
-        Some(n.children.iter().rev().find(|c| c.visible && !c.locked && crate::tools::node_hit(c, pt, tol)).map(|c| c.id).unwrap_or(id))
+        let own = |c: &Node| crate::blends::end_at(c, pt, tol).or_else(|| crate::onpath::own_at(c, pt, tol)).map(|e| e.id).unwrap_or(c.id);
+        Some(n.children.iter().rev().find(|c| c.visible && !c.locked && crate::tools::node_hit(c, pt, tol)).map(own).unwrap_or(id))
+    }
+
+    /// `open_hit`, into groups and frames as a deep click on the Lienzo goes (a path inside a
+    /// group of the opened picture).
+    pub fn open_hit_deep(&self, page: usize, pt: Point, tol: f64) -> Option<u64> {
+        let id = self.open_hit(page, pt, tol)?;
+        if Some(id) == self.open_pic {
+            return Some(id);
+        }
+        Some(crate::tools::deepest(self.doc.get(id)?, pt, tol))
+    }
+
+    /// Outside the opened picture's canvas: its top layer (shown and unlocked) whose box reaches
+    /// out to `pt` — a picture or an object sticking out of it shows its box there, and is chosen,
+    /// moved, scaled, turned and slanted from it.
+    pub fn open_reach(&self, page: usize, pt: Point, tol: f64) -> Option<u64> {
+        let (id, pg, _, _) = self.open_frame()?;
+        if pg != page {
+            return None;
+        }
+        let n = self.doc.get(id)?;
+        n.children.iter().rev().filter(|c| c.visible && !c.locked).find(|c| layer_box(c).is_some_and(|(a, b)| box_holds(a, b, pt, tol))).map(|c| c.id)
+    }
+
+    /// The layer of the opened picture that is `id` or holds it (a blend whose end it is, the
+    /// group it's in).
+    pub fn open_layer_of(&self, id: u64) -> Option<u64> {
+        let pic = self.doc.find(self.open_pic?)?;
+        let p = self.doc.find(id)?;
+        let k = pic.idx.len();
+        if p.page != pic.page || p.master != pic.master || p.idx.len() <= k || p.idx[..k] != pic.idx[..] {
+            return None;
+        }
+        self.doc.node(&NodePath { master: p.master, page: p.page, idx: p.idx[..=k].to_vec() }).map(|n| n.id)
+    }
+
+    /// «Crear selección»: a pixel selection the shape of what's chosen (the opened picture itself
+    /// left out) — see `coverage` — cut to the opened picture's canvas (what shows of its layers).
+    /// None when nothing chosen gives one.
+    pub fn selection_from_objects(&self, fonts: &crate::text::FontDb) -> Option<crate::raster::Selection> {
+        let ids: Vec<u64> = self.sel.iter().copied().filter(|id| self.open_pic != Some(*id)).collect();
+        let page = ids.iter().find_map(|id| self.page_of(*id))?;
+        let pg = self.pages().get(page)?.clone();
+        let scale = (self.doc.dpi / 72.0).min(3000.0 / pg.w.max(pg.h).max(1.0));
+        let mut s = crate::raster::Selection::empty(page, pg.w, pg.h, scale);
+        let ctx = crate::render::Ctx { doc: &self.doc, fonts, layouts: &self.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(None), grid: None, stitches: false };
+        for id in ids.iter().filter(|id| self.page_of(**id) == Some(page)) {
+            if let Some(shape) = self.doc.get(*id).and_then(|n| coverage(&ctx, n, &s)) {
+                s.combine(&shape, crate::raster::SelOp::Add);
+            }
+        }
+        if let Some((_, _, a, r)) = self.open_frame().filter(|f| f.1 == page) {
+            let mut canvas = kurbo::Shape::to_path(&r, 0.1);
+            canvas.apply_affine(a);
+            let cut = s.rasterize(&canvas);
+            s.combine(&cut, crate::raster::SelOp::Intersect);
+        }
+        (!s.is_empty()).then_some(s)
     }
 
     /// Adds `node` to picture `pic` as one of its layers, above its chosen layer (on top when
@@ -259,7 +447,16 @@ impl App {
                 }
             }
         }
+        // The right bar's Estilos isn't there while a picture is edited: Capas shows instead.
+        if self.left_tab == 2 && self.editing_picture() {
+            self.left_tab = 0;
+        }
         self.picture_test(ctx);
+    }
+
+    /// Whether a picture is being edited in Pixel (opened with a double click).
+    pub(crate) fn editing_picture(&self) -> bool {
+        self.persona == Persona::Pixel && self.tab().is_some_and(|t| t.open_picture().is_some())
     }
 
     /// Brushes on `page` with a picture opened there: the pixel layer they work on (Some(None):
@@ -313,13 +510,40 @@ impl App {
         self.new_pixel_sublayer(pic);
     }
 
-    /// The opened picture's canvas edge on the Lienzo.
+    /// The opened picture's canvas edge on the Lienzo, and the boxes of its layers that reach
+    /// out of it, dashed (they're chosen from there; the chosen one's box and handles show whole).
     pub(crate) fn paint_open_picture(&self, painter: &egui::Painter, view: egui::Rect) {
         let Some(tab) = self.tab() else { return };
-        let Some((_, page, a, r)) = tab.open_frame() else { return };
-        let s = crate::canvas::xf_to_screen(tab, view, page) * a;
+        let Some((id, page, a, r)) = tab.open_frame() else { return };
+        let page_xf = crate::canvas::xf_to_screen(tab, view, page);
+        let s = page_xf * a;
         let q: Vec<egui::Pos2> = [Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)].iter().map(|p| crate::canvas::pt(s * *p)).collect();
         painter.add(egui::Shape::closed_line(q, egui::Stroke::new(1.5, self.pal.accent)));
+        let Some(n) = tab.doc.get(id) else { return };
+        let inside = |p: Point| r.inflate(0.01, 0.01).contains(a.inverse() * p);
+        for c in n.children.iter().filter(|c| c.visible && !tab.sel.contains(&c.id)) {
+            let Some((f, b)) = layer_box(c) else { continue };
+            let corners = [Point::new(b.x0, b.y0), Point::new(b.x1, b.y0), Point::new(b.x1, b.y1), Point::new(b.x0, b.y1)].map(|p| f * p);
+            if corners.iter().all(|p| inside(*p)) {
+                continue;
+            }
+            let mut pts: Vec<egui::Pos2> = corners.iter().map(|p| crate::canvas::pt(page_xf * *p)).collect();
+            pts.push(pts[0]);
+            painter.extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.0, self.pal.accent.gamma_multiply(0.7)), 5.0, 3.0));
+        }
+    }
+
+    /// Whether a press outside the opened picture's canvas still works in it: on a layer of it
+    /// that reaches out there (its box), or on the handles and centre point of what's chosen in
+    /// it (with the tools that show them).
+    pub(crate) fn reaches_open(&self, tool: Tool, page: usize, pt: Point, pos: egui::Pos2) -> bool {
+        let Some(tab) = self.tab() else { return false };
+        let Some(pic) = tab.open_picture() else { return false };
+        if tab.open_reach(page, pt, 4.0 / tab.zoom).is_some() {
+            return true;
+        }
+        let inside = !tab.sel.is_empty() && tab.sel.iter().all(|id| *id != pic && tab.open_layer_of(*id).is_some());
+        inside && crate::tools::shows_handles(tool) && self.sel_grab_at(pos)
     }
 
     /// The Layers palette's first line while a picture is open: the way back to the Lienzo's
@@ -523,7 +747,7 @@ impl App {
                 }
                 self.action(Action::ShowChannels, ctx);
             }
-            ("piccanal", 40) => self.channels.active = 1,
+            ("piccanal", 40) => self.channels.checked = Some((pic, 1)),
             ("picsize" | "piccanvas", 200) => {
                 if let Some(t) = self.tab_mut() {
                     t.sel = vec![pic];

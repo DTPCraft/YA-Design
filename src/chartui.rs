@@ -228,7 +228,7 @@ impl App {
     /// The chosen text of a chart (its title, legend, axis labels...): its words, size, colour,
     /// weight, whether it shows, and its place.
     fn chart_part_card(&mut self, ui: &mut egui::Ui, id: u64, c: &Chart) {
-        use crate::theme::{pslider, section};
+        use crate::theme::section;
         use chart::Part;
         let Some(part) = self.chart.part.filter(|(cid, _)| *cid == id).map(|(_, p)| p) else { return };
         let pal = self.pal;
@@ -254,34 +254,14 @@ impl App {
             }
             let mut l = lk;
             let mut ch = false;
-            let base_size = match part {
-                Part::Title => c.size * 1.45,
-                Part::Legend | Part::XTitle | Part::YTitle => c.size * 0.95,
-                _ => c.size,
-            };
-            let mut size = l.size.unwrap_or(base_size);
-            if pslider(ui, "Tamaño", &mut size, 4.0..=72.0, " pt", 1, false).changed() {
-                l.size = Some(size);
+            let mut shown = !l.hidden;
+            if crate::theme::checkbox(ui, &mut shown, "Mostrar").changed() {
+                l.hidden = !shown;
                 ch = true;
             }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Color").size(12.0));
-                let mut col = l.color.unwrap_or(c.ink);
-                if crate::colorui::edit_or_none(ui, &mut col) {
-                    l.color = Some(col);
-                    ch = true;
-                }
-                let bold = l.bold.unwrap_or(part == Part::Title);
-                if crate::theme::icon_button(ui, &pal, "bold", 22.0, bold, "Negrita").clicked() {
-                    l.bold = Some(!bold);
-                    ch = true;
-                }
-                let mut shown = !l.hidden;
-                if crate::theme::checkbox(ui, &mut shown, "Mostrar").changed() {
-                    l.hidden = !shown;
-                    ch = true;
-                }
-            });
+            // Its type with Draw's Carácter: size, colour and weight its own, the family the
+            // whole chart's (src/unify.rs).
+            self.host_character_of(ui, crate::unify::Host::Chart(id, Some(part)));
             if part.movable() {
                 crate::theme::note(ui, "Arrástralo en el Lienzo para llevarlo a otro sitio.");
                 if (l.dx != 0.0 || l.dy != 0.0) && ui.button("Volver a su sitio").clicked() {

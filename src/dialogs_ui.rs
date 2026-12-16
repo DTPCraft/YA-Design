@@ -112,6 +112,7 @@ impl App {
             Dialog::Corner(ed) => close = self.dialog_corner(ui, ed, escape),
             Dialog::CreateTable(d) => close = self.table_dialog(ui, d, escape),
             Dialog::Review(r) => close = self.review_dialog(ui, r, escape),
+            Dialog::PixFx(p) => close = self.pixfx_dialog(ui, p, escape),
             Dialog::SavePdf { kind } => {
                 close = escape;
                 ui.set_width(380.0);

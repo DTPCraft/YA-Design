@@ -21,6 +21,8 @@ pub const TOP_H: f32 = 32.0;
 pub const TABS_H: f32 = 30.0;
 /// A capsule's height.
 const CH: f32 = 26.0;
+/// The Lienzos' capsule: new and delete, the arrows and the field, then the orientation.
+const LIENZOS_W: f32 = 290.0;
 /// The zoom slider's range: 2 % to 500 % (the keys and menus go further, to 6400 %).
 const ZMIN: f64 = 0.02;
 const ZMAX: f64 = 5.0;
@@ -154,7 +156,7 @@ fn view_items(app: &App) -> Vec<MItem> {
         ck("Bordes de marco", Action::ToggleFrameEdges, Some("Ctrl+Cmd+H"), st.frame_edges),
         crate::menus::sub("Ajuste", crate::menus::snap_items(st)),
         S(),
-        ck("Vista de contorno", Action::ToggleViewMode(ViewMode::Outline), Some("Cmd+Y"), app.view_mode == ViewMode::Outline),
+        ck("Vista de contorno", Action::ToggleViewMode(ViewMode::Outline), (app.persona != crate::app::Persona::Layout).then_some("Cmd+Y"), app.view_mode == ViewMode::Outline),
         ck("Barra de información", Action::ToggleInfoBar, None, st.info_bar),
         ck("Información emergente", Action::ToggleTooltips, None, st.tooltips),
         S(),
@@ -586,9 +588,28 @@ impl App {
         egui::Popup::menu(&vresp).show(|ui| crate::menus::draw_menu_items(ui, &items, &mut act));
         x = drawer.right() + 10.0;
 
-        // The modes.
+        // The modes. In a window too narrow for the whole bar, the zoom slider gets shorter (down
+        // to none), then the modes show their icons only (their names in their pop-up help), then
+        // the views (also in Visualización) and the zoom's − and + step aside.
         let modes = self.settings.visible_modes();
-        let seg = 78.0;
+        let (seg, zoom_w, views) = match self.tab().is_some() {
+            true => {
+                // The room for the modes and the zoom: the bar less the Lienzos, the snapping,
+                // the gaps and what is on the right (the actions, and the views).
+                let room = |right: f32| full.right() - right - x - (27.0 + LIENZOS_W + 10.0 + 12.0 + 72.0);
+                let n = modes.len() as f32;
+                let (wide, narrow) = (78.0 * n + 4.0, 34.0 * n + 4.0);
+                if wide + 82.0 <= room(238.0) {
+                    (78.0, (room(238.0) - wide).min(180.0), true)
+                } else if narrow + 82.0 <= room(238.0) {
+                    (34.0, (room(238.0) - narrow).min(180.0), true)
+                } else {
+                    (34.0, if narrow + 82.0 <= room(158.0) { (room(158.0) - narrow).min(180.0) } else { 34.0 }, false)
+                }
+            }
+            false => (78.0, 180.0, true),
+        };
+        let mode_names = seg > 70.0;
         let track = capsule(x, seg * modes.len() as f32 + 4.0);
         capsule_track(ui.painter(), track, &pal);
         let mut pick = None;
@@ -604,8 +625,12 @@ impl App {
                 ui.painter().rect_filled(r, CornerRadius::same((r.height() / 2.0) as u8), pal.hover);
             }
             let c = if on { Color32::WHITE } else if resp.hovered() { pal.ink } else { pal.muted };
-            crate::icons::paint(ui, m.icon(), Rect::from_center_size(egui::pos2(r.left() + 17.0, r.center().y), Vec2::splat(13.0)), c);
-            ui.painter().text(egui::pos2(r.left() + 30.0, r.center().y), Align2::LEFT_CENTER, m.name(), crate::theme::semibold(12.0), c);
+            if mode_names {
+                crate::icons::paint(ui, m.icon(), Rect::from_center_size(egui::pos2(r.left() + 17.0, r.center().y), Vec2::splat(13.0)), c);
+                ui.painter().text(egui::pos2(r.left() + 30.0, r.center().y), Align2::LEFT_CENTER, m.name(), crate::theme::semibold(12.0), c);
+            } else {
+                crate::icons::paint(ui, m.icon(), Rect::from_center_size(r.center(), Vec2::splat(13.0)), c);
+            }
             if resp.clicked() {
                 pick = Some(*m);
             }
@@ -630,9 +655,10 @@ impl App {
         x = bar.right() + 10.0;
 
         // The Lienzos: a new one and deleting this one; the first, the previous, which one (typed,
-        // or chosen from the list), the next and the last.
-        if let Some((cur, n, names)) = self.tab().map(|t| (t.page, t.pages().len(), t.pages().iter().map(|p| p.name.clone()).collect::<Vec<_>>())) {
-            let lc = capsule(x, 232.0);
+        // or chosen from the list), the next and the last; then the one in view stood upright or
+        // laid on its side.
+        if let Some((cur, n, names, orient)) = self.tab().map(|t| (t.page, t.pages().len(), t.pages().iter().map(|p| p.name.clone()).collect::<Vec<_>>(), t.pages().get(t.page).and_then(crate::actions::orientation_of))) {
+            let lc = capsule(x, LIENZOS_W);
             capsule_track(ui.painter(), lc, &pal);
             let mut go: Option<usize> = None;
             let slot = |i: f32, w: f32| inner(Rect::from_min_size(egui::pos2(lc.left() + 2.0 + i, lc.top()), Vec2::new(w, CH)));
@@ -712,6 +738,27 @@ impl App {
             if button(ui, slot(204.0, 24.0), "last", "Último Lienzo", cur + 1 < n, &chev(Dir::Right, true)) {
                 go = Some(n - 1);
             }
+            // Vertical or horizontal: the Lienzo in view turned that way (the way it is now raised;
+            // a square one has neither).
+            capsule_divider(ui.painter(), lc.left() + 232.0, lc, &pal);
+            let mut turn: Option<bool> = None;
+            for (i, (landscape, icon, tip)) in [(false, "lienzo-vertical", "Vertical\nEste Lienzo, más alto que ancho"), (true, "lienzo-apaisado", "Horizontal\nEste Lienzo, más ancho que alto")].into_iter().enumerate() {
+                let r = slot(234.0 + 26.0 * i as f32, 26.0);
+                let resp = ui.interact(r, ui.scope_id().with(("lienzo-orient", i)), Sense::click());
+                let on = orient == Some(landscape);
+                if on {
+                    capsule_knob(ui.painter(), r, &pal, false);
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same((r.height() / 2.0) as u8), pal.hover);
+                }
+                crate::icons::paint(ui, icon, Rect::from_center_size(r.center(), Vec2::splat(14.0)), if on || resp.hovered() { pal.ink } else { pal.muted });
+                if resp.tip(tip).clicked() && !on {
+                    turn = Some(landscape);
+                }
+            }
+            if let Some(l) = turn {
+                self.turn_lienzo(l);
+            }
             if let Some(i) = go {
                 if let Some(t) = self.tab_mut() {
                     t.page = i.min(n.saturating_sub(1));
@@ -723,12 +770,14 @@ impl App {
 
         // The zoom slider and its chevron.
         if let Some(zoom) = self.tab().map(|t| t.zoom) {
-            let zc = capsule(x, 180.0);
+            let zc = capsule(x, zoom_w);
             capsule_track(ui.painter(), zc, &pal);
             let minus = inner(Rect::from_min_size(zc.min, Vec2::new(24.0, CH)));
-            let slider = Rect::from_min_max(egui::pos2(minus.right(), zc.top()), egui::pos2(zc.right() - 58.0, zc.bottom()));
+            let slider = Rect::from_min_max(egui::pos2(minus.right(), zc.top()), egui::pos2((zc.right() - 58.0).max(minus.right()), zc.bottom()));
             let plus = inner(Rect::from_min_max(egui::pos2(slider.right(), zc.top()), egui::pos2(zc.right() - 32.0, zc.bottom())));
-            for (r, out, tip) in [(minus, true, "Alejar (⌘−)"), (plus, false, "Acercar (⌘+)")] {
+            // − and + (and the slider between them) while there's room for them.
+            let steps = if zoom_w >= 82.0 { vec![(minus, true, "Alejar (⌘−)"), (plus, false, "Acercar (⌘+)")] } else { vec![] };
+            for (r, out, tip) in steps {
                 let resp = ui.interact(r, ui.scope_id().with(("zoom-step", out)), Sense::click());
                 if resp.hovered() {
                     ui.painter().rect_filled(r, CornerRadius::same((r.height() / 2.0) as u8), pal.hover);
@@ -743,13 +792,17 @@ impl App {
                     act = Some(if out { Action::ZoomOut } else { Action::ZoomIn });
                 }
             }
-            if let Some(z) = zoom_slider(ui, &pal, slider, zoom) {
-                if let Some(t) = self.tab_mut() {
-                    crate::canvas::set_zoom_center(t, z);
+            if zoom_w >= 82.0 && slider.width() >= 30.0 {
+                if let Some(z) = zoom_slider(ui, &pal, slider, zoom) {
+                    if let Some(t) = self.tab_mut() {
+                        crate::canvas::set_zoom_center(t, z);
+                    }
                 }
             }
             let split = zc.right() - 30.0;
-            capsule_divider(ui.painter(), split, zc, &pal);
+            if zoom_w >= 82.0 {
+                capsule_divider(ui.painter(), split, zc, &pal);
+            }
             let zr = inner(Rect::from_min_max(egui::pos2(split, zc.top()), zc.max));
             let zresp = ui.interact(zr, ui.scope_id().with("zoom-chevron"), Sense::click());
             let zopen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&zresp));
@@ -844,14 +897,18 @@ impl App {
                 act = Some(Action::Export);
             }
             rx = ac.left() - 10.0;
-            // The views, as icons; their names are in the pop-up help.
+            // The views, as icons; their names are in the pop-up help (in a window too narrow for
+            // them, they are in Visualización only).
             let vc = capsule(rx - 68.0, 68.0);
-            capsule_track(ui.painter(), vc, &pal);
+            if views {
+                capsule_track(ui.painter(), vc, &pal);
+            }
             for (i, (m, icon, tip)) in [
                 (ViewMode::Vector, "view-vector", "Vista Vector: curvas y texto nítidos a cualquier zoom"),
                 (ViewMode::Pixel, "view-pixel", "Vista Píxeles: los píxeles que tendrá la exportación (⌥⌘Y)"),
             ]
             .iter()
+            .take(if views { 2 } else { 0 })
             .enumerate()
             {
                 let r = Rect::from_min_size(egui::pos2(vc.left() + 2.0 + 32.0 * i as f32, vc.top() + 2.0), Vec2::new(32.0, CH - 4.0));
@@ -867,7 +924,9 @@ impl App {
                     act = Some(Action::SetViewMode(*m));
                 }
             }
-            rx = vc.left() - 12.0;
+            if views {
+                rx = vc.left() - 12.0;
+            }
         }
 
         // The document's name.
@@ -883,6 +942,28 @@ impl App {
         if let Some(a) = act {
             self.action(a, &ctx);
         }
+    }
+
+    /// The top bar's «Vertical» / «Horizontal»: the Lienzo in view stood upright or laid on its
+    /// side (its width and height swapped, its content staying centred on it, as Configuración
+    /// del documento turns them all), in one step. A Lienzo with a master keeps its own size from
+    /// then on, as when its size is typed with the Lienzo tool.
+    pub(crate) fn turn_lienzo(&mut self, landscape: bool) {
+        let now = self.tab().and_then(|t| t.pages().get(t.page)).and_then(crate::actions::orientation_of);
+        if now != Some(!landscape) {
+            return;
+        }
+        self.edit(if landscape { "Lienzo horizontal" } else { "Lienzo vertical" }, |t| {
+            let i = t.page;
+            if let Some(p) = t.pages_mut().get_mut(i) {
+                let (w, h) = (p.h, p.w);
+                crate::actions::resize_page_content(p, w, h, false, (1, 1));
+                p.w = w;
+                p.h = h;
+                p.keep_own_setup();
+            }
+            t.need_fit = true;
+        });
     }
 
     /// The tabs of the open documents: shown only with two or more documents,

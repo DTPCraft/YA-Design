@@ -191,32 +191,19 @@ impl App {
     }
 
     /// «Crear selección» (Pixel): a pixel selection the shape of the objects or pictures chosen
-    /// inside the picture being edited (a shape's own outline; a text's, a picture's or a
-    /// group's box).
+    /// inside the picture being edited — a shape's own outline, a text's letters, a picture's
+    /// opaque pixels (with its own layers, however deep), a group's members — cut to the edited
+    /// picture's canvas (src/picture.rs).
     pub fn select_from_objects(&mut self, now: f64) {
         let Some(tab) = self.tab() else { return };
-        let ids: Vec<u64> = tab.sel.iter().copied().filter(|id| tab.open_pic != Some(*id)).collect();
-        let Some(page) = ids.first().and_then(|id| tab.page_of(*id)) else {
+        if !tab.sel.iter().any(|id| tab.open_pic != Some(*id) && tab.page_of(*id).is_some()) {
             self.notify("Elige primero un objeto o una imagen dentro de la imagen.", now);
             return;
-        };
-        let pg = tab.pages()[page].clone();
-        let scale = (tab.doc.dpi / 72.0).min(3000.0 / pg.w.max(pg.h).max(1.0));
-        let mut s = crate::raster::Selection::empty(page, pg.w, pg.h, scale);
-        let mut any = false;
-        for id in &ids {
-            let Some(n) = tab.doc.get(*id) else { continue };
-            let path = crate::booleans::node_outline(n).or_else(|| n.page_bounds().map(|b| kurbo::Shape::to_path(&b, 0.1)));
-            if let Some(path) = path {
-                let shape = s.rasterize(&path);
-                s.combine(&shape, crate::raster::SelOp::Add);
-                any = true;
-            }
         }
-        if !any {
+        let Some(s) = tab.selection_from_objects(&self.fonts) else {
             self.notify("Lo elegido no tiene una forma para la selección.", now);
             return;
-        }
+        };
         if let Some(t) = self.tab_mut() {
             t.psel = Some(s);
         }
@@ -235,6 +222,10 @@ impl App {
     /// `f` on the pixels of picture `id` (inside the pixel selection, when there is one), as one
     /// step to undo.
     pub fn pixel_op_on(&mut self, id: u64, label: &str, f: &dyn Fn(&mut tiny_skia::Pixmap)) {
+        // Only the channels checked in Canales, when they aren't all (src/pixfx.rs).
+        if self.channel_op(id, label, f) {
+            return;
+        }
         self.edit(label, |t| {
             let psel = t.psel.clone();
             if let Some(Node { kind: Kind::Pixel(p), .. }) = t.doc.get_mut(id) {
@@ -447,6 +438,10 @@ impl App {
     }
 
     pub fn open_adjust_dialog(&mut self, i: usize, now: f64) {
+        // A picture keeps it live, to edit, turn off or take away (src/pixfx.rs).
+        if self.live_adjust_dialog(i) {
+            return;
+        }
         let Some(tab) = self.tab() else { return };
         let Some(id) = tab.active_pixel() else {
             self.notify("Selecciona una capa de píxeles, o usa Capa › Nueva capa de ajuste.", now);
@@ -460,6 +455,10 @@ impl App {
     }
 
     pub fn open_filter_dialog(&mut self, k: crate::menus::FilterKind, now: f64) {
+        // A picture keeps it live, to edit, turn off or take away (src/pixfx.rs).
+        if self.live_filter_dialog(crate::dialogs::default_filter(k)) {
+            return;
+        }
         let Some(tab) = self.tab() else { return };
         let Some(id) = tab.active_pixel() else {
             self.notify("Los filtros trabajan sobre una capa de píxeles: selecciónala en el panel Capas.", now);

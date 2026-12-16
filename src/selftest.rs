@@ -58,8 +58,8 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         Ok(t) if t.starts_with("tool:") || t.starts_with("palette:") || matches!(t, "guides" | "seltext" | "widths" | "startform" | "docsetup" | "textframe" | "canvassize" | "imagesize" | "pages" | "tracecurves" | "traceresult" | "traceapply" | "traceplace" | "textpath" | "tabruler" | "fillgizmo" | "gradmove" | "arrowedit" | "strokepanel" | "dashes" | "effects" | "repeat" | "repeatgrid" | "scrollstrips" | "graphkinds" | "graphedit" | "graphtype" | "graphexpand" | "chartkinds" | "chartdata" | "chartsel" | "chartpart" | "chartexpand" | "graphline" | "graphmove" | "tablemode" | "tabledialog" | "tablestyles" | "overflow" | "cornerlines" | "linepatterns" | "fxwarp" | "stylecolor" | "threads" | "gradplus" | "stepper" | "packkinds" | "pack3d" | "stitchsample" | "stitchsim" | "stitchdesign" | "stitchkinds" | "chartframe" | "graphframe" | "arrowmade" | "arrowmenu" | "arrowmenupic" | "objmenu" | "objmenupic" | "cornereditor" | "cornercustom" | "outlinefit") || t.starts_with("pack3d:") || t.starts_with("graphshow:") => return,
         // Math mode reading a picture, and its Fórmula tool: mathui.rs does the steps.
         Ok(t) if t.starts_with("math") => return,
-        // Pixel's pictures with layers send their own events (src/picture.rs).
-        Ok(t) if t.starts_with("pic") => return,
+        // Pixel's pictures with layers send their own events (src/picture.rs, src/nestedtest.rs).
+        Ok(t) if t.starts_with("pic") || t.starts_with("anid") => return,
         // The tab ruler (topbar.rs types in the first text frame): =tabdrag takes the first tab
         // and drags it to the right, still held for the picture; =tabhover rests on the left
         // indent's triangle. YADESIGN_DEBUG_CURSOR=1 prints the pointer the ruler asks for.
@@ -344,6 +344,7 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         // Guides: src/guides.rs sends its own events (=guiderot, =guidemenu...); =fontfamily
         // (src/fontmode.rs) only opens a window.
         Ok("guiderot" | "guidemenu" | "guideeditor" | "guideline" | "guidefont" | "guideobjmenu" | "guidectx" | "guidenames" | "guidedeselect" | "fontfamily") => return,
+        Ok(t) if crate::storyeditor::is_test(t) => return,
         Ok("modes") => {
             let bar = p(396.0, 16.0);
             match frame {
@@ -3155,6 +3156,8 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (name, ok) in crate::guides::self_checks() {
         check(&name, ok, r);
     }
+    for (n, ok) in crate::storyeditor::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::unifytest::selftest_checks(fonts) { check(&n, ok, r); }
     // Generador de formas: regions, joining and taking away, lines and gaps.
     for (name, ok) in crate::shapebuilder::self_checks() {
         check(&name, ok, r);
@@ -3168,6 +3171,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
         check(&name, ok, r);
     }
     pack_stitch_checks(fonts, r);
+    for (n, ok) in crate::filters_more::selftest_checks() { check(&n, ok, r); }
     trace_checks(r);
     trace_subpixel_check(r);
     graph_checks(fonts, r);
@@ -3180,6 +3184,11 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     // Pixel: pictures with layers, their sizes, and Pixel's own commands (src/picture.rs).
     for (name, ok) in crate::picture::self_checks(fonts) {
         check(&name, ok, r);
+    }
+    for (n, ok) in crate::nestedtest::selftest_checks(fonts) { check(&n, ok, r); }
+    // Pixel: live adjustments and filters, channels and colour spaces (src/pixfx.rs).
+    for (n, ok) in crate::pixfx::selftest_checks(fonts) {
+        check(&n, ok, r);
     }
     outline_fit_checks(r);
     cut_fit_checks(r);

@@ -213,6 +213,8 @@ impl App {
             } else if resp.clicked() {
                 select = Some((id, ui.input(|i| i.modifiers.shift || i.modifiers.command)));
             }
+            // A picture's live adjustments and filters, under its row (src/pixfx.rs).
+            self.live_rows(ui, id, depth);
         }
         // The Lienzo's guides: the layer «Guías», always at the bottom.
         if no_picture {
@@ -869,7 +871,8 @@ impl App {
             }
         }
         let mut entries: Vec<(egui::Id, String)> = vec![];
-        crate::theme::combo("font-style").width(sw).selected_text(&cf.style).show_ui(ui, |ui| {
+        // A mode's object without styles of its own (a formula) has the list dimmed (unify.rs).
+        ui.add_enabled_ui(crate::unify::takes("Estilo"), |ui| crate::theme::combo("font-style").width(sw).selected_text(&cf.style).show_ui(ui, |ui| {
             for s in styles {
                 let r = ui.selectable_label(s == cf.style, &s);
                 entries.push((r.id, s.clone()));
@@ -877,7 +880,7 @@ impl App {
                     out = Some((cf.family.clone(), s));
                 }
             }
-        });
+        }));
         if !entries.is_empty() {
             ui.data_mut(|d| d.insert_temp(ids_key, entries));
         }

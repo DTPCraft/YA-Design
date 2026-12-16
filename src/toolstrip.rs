@@ -317,7 +317,8 @@ impl App {
         let a = Rect::from_min_size(egui::pos2(cx - 15.0, area.top() + 7.0), Vec2::splat(s));
         let b = Rect::from_min_size(egui::pos2(cx - 5.0, area.top() + 17.0), Vec2::splat(s));
         let small = |dx: f32| Rect::from_center_size(egui::pos2(cx + dx, area.bottom() - 11.0), Vec2::splat(18.0));
-        let pixel = self.persona == Persona::Pixel;
+        // Pixel's main and secondary colours, but Draw's fill and stroke for its vector objects.
+        let pixel = self.pixel_paints();
         if pixel {
             crate::theme::paint_chip(ui.painter(), b, &Paint::Solid(self.bg), 4.0);
             crate::theme::paint_chip(ui.painter(), a, &Paint::Solid(self.fg), 4.0);

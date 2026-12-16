@@ -376,9 +376,11 @@ pub fn combo_icon(ui: &Ui, rect: Rect, v: &egui::style::WidgetVisuals, _open: bo
     }
 }
 
-/// A drop-down list with the system's pop-up indicator ([`combo_icon`]).
+/// A drop-down list with the system's pop-up indicator ([`combo_icon`]). A chosen item's name too
+/// long for the room left is cut short («…»), as the system's own pop-up buttons do, instead of
+/// running past the card.
 pub fn combo(id: impl std::hash::Hash + std::fmt::Debug) -> egui::ComboBox<'static> {
-    egui::ComboBox::from_id_salt(id).icon(combo_icon)
+    egui::ComboBox::from_id_salt(id).icon(combo_icon).truncate()
 }
 
 /// The track of a group of related controls (the modes, the view options): a capsule a little
@@ -522,7 +524,7 @@ pub fn section<R>(ui: &mut Ui, pal: &Pal, title: &str, switch: Option<&mut bool>
         });
     }
     ui.add_space(3.0);
-    section_frame(pal)
+    in_place(ui, |ui| section_frame(pal)
         .show(ui, |ui| {
             if reveal {
                 ui.scroll_to_cursor(Some(egui::Align::TOP));
@@ -534,7 +536,7 @@ pub fn section<R>(ui: &mut Ui, pal: &Pal, title: &str, switch: Option<&mut bool>
             // section away until it's clicked again.
             let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::click());
             let name_x = if switch.is_some() { r.left() + CHECK_SIZE + 6.0 } else { r.left() };
-            ui.painter().text(Pos2::new(name_x, r.center().y), Align2::LEFT_CENTER, title, semibold(12.0), pal.ink);
+            card_title(ui, title, Pos2::new(name_x, r.center().y), r.right() - 16.0 - name_x, pal.ink);
             chevron(ui.painter(), Pos2::new(r.right() - 6.0, r.center().y), 8.0, if open { Dir::Down } else { Dir::Right }, if resp.hovered() { pal.ink } else { pal.muted });
             let mut on = true;
             let mut on_switch = false;
@@ -563,7 +565,37 @@ pub fn section<R>(ui: &mut Ui, pal: &Pal, title: &str, switch: Option<&mut bool>
             resp.tip(notes_of(ui, notes).unwrap_or_else(|| (if open { "Plegar" } else { "Desplegar" }).to_string()));
             out
         })
-        .inner
+        .inner)
+}
+
+/// A card's title, its left end at `at`, in `room` points (up to its chevron): in 12-point type,
+/// smaller (down to 10 points) when it's too long, and cut short («…») only if even that doesn't
+/// fit.
+fn card_title(ui: &Ui, title: &str, at: Pos2, room: f32, color: Color32) {
+    let room = room.max(10.0);
+    let full = ui.painter().layout_no_wrap(title.to_string(), semibold(12.0), color);
+    let galley = if full.size().x <= room {
+        full
+    } else {
+        let size = (12.0 * room / full.size().x).max(10.0);
+        // Cut short even at 10 points: the overflow check hears of it.
+        note_overflow(&format!("título «{title}»"), full.size().x * size / 12.0 - room);
+        let mut job = egui::text::LayoutJob::simple_singleline(title.to_string(), semibold(size), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        ui.painter().layout_job(job)
+    };
+    ui.painter().galley(Pos2::new(at.x, at.y - galley.size().y / 2.0), galley, color);
+}
+
+/// Lays a card out where the cursor is, taking no more of `ui`'s width than there is: a card
+/// whose content runs past its edge doesn't widen the cards after it.
+fn in_place<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let room = ui.available_rect_before_wrap();
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(*ui.layout()));
+    let out = add(&mut child);
+    let used = child.min_rect();
+    ui.advance_cursor_after_rect(Rect::from_min_max(used.min, Pos2::new(used.max.x.min(room.right()), used.max.y)));
+    out
 }
 
 /// The card every section of the sidebars is drawn in: a shade lighter than the sidebar, with a
@@ -580,12 +612,12 @@ pub fn fold_section<R>(ui: &mut Ui, pal: &Pal, id: &str, title: &str, default_op
     let key = ui.scope_id().with(("fold", id));
     let mut open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(default_open);
     ui.add_space(3.0);
-    section_frame(pal)
+    in_place(ui, |ui| section_frame(pal)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let right = ui.max_rect().right();
             let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::click());
-            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, title, semibold(12.0), pal.ink);
+            card_title(ui, title, r.left_center(), r.width() - 16.0, pal.ink);
             chevron(ui.painter(), Pos2::new(r.right() - 6.0, r.center().y), 8.0, if open { Dir::Down } else { Dir::Right }, if resp.hovered() { pal.ink } else { pal.muted });
             if resp.clicked() {
                 open = !open;
@@ -607,7 +639,7 @@ pub fn fold_section<R>(ui: &mut Ui, pal: &Pal, id: &str, title: &str, default_op
             }
             out
         })
-        .inner
+        .inner)
 }
 
 /// The checkbox drawn in a given place (over a row that answers clicks of its own: a section's
@@ -967,6 +999,71 @@ pub fn stepper_room(ui: &mut Ui) -> Vec2 {
     let pad = ui.spacing().button_padding;
     ui.spacing_mut().button_padding.x = pad.x + STEPPER_W / 2.0;
     pad
+}
+
+// Rows that share the tool options' width: a name, a field or a button laid exactly as wide as
+// its share, so nothing runs past the card (and the cards below don't widen with it).
+
+/// The width of `text` in `size`-point type.
+pub fn text_w(ui: &Ui, text: &str, size: f32) -> f32 {
+    ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(size), Color32::WHITE).size().x
+}
+
+/// A name in 12-point type, `w` points wide (its text at the left).
+pub fn fit_label(ui: &mut Ui, w: f32, text: impl Into<egui::WidgetText>) -> Response {
+    let h = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(Vec2::new(w.max(1.0), h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(w.max(1.0));
+        ui.add(egui::Label::new(text).truncate())
+    })
+    .inner
+}
+
+/// A number field (`add` adds it, as `num_field!` does) exactly `w` points wide: a value too long
+/// for it gets smaller type (down to 9 points) instead of running past its room.
+pub fn fit_num(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    let key = ui.next_auto_id().with("fit-num");
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w.max(1.0), ui.spacing().interact_size.y), Sense::hover());
+    let usual = ui.style().text_styles.get(&egui::TextStyle::Button).map_or(13.0, |f| f.size);
+    let size = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(usual).min(usual);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    child.set_clip_rect(rect.expand(2.0).intersect(ui.clip_rect()));
+    if size < usual {
+        child.style_mut().text_styles.insert(egui::TextStyle::Button, FontId::proportional(size));
+    }
+    let r = add(&mut child);
+    // The type for the next frame: the usual size when the value fits at it, else as large as
+    // fits (the field's margins and stepper stay as they are).
+    if let Some(need) = r.intrinsic_size().map(|s| s.x).filter(|x| x.is_finite() && *x > 0.0) {
+        if !r.has_focus() {
+            let pad = 2.0 * ui.spacing().button_padding.x + STEPPER_W;
+            let per_pt = (need - pad).max(1.0) / size;
+            let fits = (((w - pad) / per_pt).clamp(9.0, usual) * 2.0).floor() / 2.0;
+            if (fits - size).abs() > 0.01 {
+                ui.data_mut(|d| d.insert_temp(key, fits));
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+    r
+}
+
+/// A button exactly `w` points wide whose name gets smaller type (down to 9 points) when it
+/// doesn't fit.
+pub fn fit_button(ui: &mut Ui, w: f32, text: &str) -> Response {
+    let usual = ui.style().text_styles.get(&egui::TextStyle::Button).map_or(13.0, |f| f.size);
+    let pad = 2.0 * ui.spacing().button_padding.x;
+    let tw = text_w(ui, text, usual);
+    let size = if tw + pad <= w { usual } else { (usual * (w - pad) / tw.max(1.0)).max(9.0) };
+    ui.add_sized([w.max(1.0), ui.spacing().interact_size.y], egui::Button::new(egui::RichText::new(text).size(size)))
+}
+
+/// The width each of `n` fields (or buttons) gets on a line that also holds `names` (12-point
+/// type), with `gap` between everything: the room left, shared equally.
+pub fn share_w(ui: &Ui, names: &[&str], n: usize, gap: f32) -> f32 {
+    let labels: f32 = names.iter().map(|t| text_w(ui, t, 12.0)).sum();
+    let items = names.len() + n;
+    ((ui.available_width() - labels - gap * items.saturating_sub(1) as f32) / n.max(1) as f32).floor().max(20.0)
 }
 
 /// The height of the option tiles (Graph's diagrams, Chart's charts, Pack's boxes...).

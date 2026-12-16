@@ -1220,8 +1220,10 @@ impl<'a> Em<'a> {
             Kind::Shape(s) => self.shape(n, s, m, out),
             Kind::Text(t) => self.text(n, t, m, out),
             Kind::Pixel(p) => {
+                // Its pixels with its live adjustments and filters (src/pixfx.rs).
+                let shown = crate::pixfx::shown_raster(n, p);
                 if n.children.is_empty() {
-                    self.picture(out, &p.raster, m * p.xf.a());
+                    self.picture(out, &shown, m * p.xf.a());
                 } else {
                     // Its layers over its own pixels (unless hidden), cut to its canvas.
                     let mut cut = kurbo::Shape::to_path(&p.local_bounds(), 0.1);
@@ -1230,7 +1232,7 @@ impl<'a> Em<'a> {
                     out.path_only(&cut);
                     out.op("W n\n");
                     if n.base_shown() {
-                        self.picture(out, &p.raster, m * p.xf.a());
+                        self.picture(out, &shown, m * p.xf.a());
                     }
                     let mut sc = Scope { root: Root::Node(n, Container::Pixel), path: vec![], m };
                     self.children(&n.children, m, out, &mut sc);
@@ -1366,6 +1368,10 @@ impl<'a> Em<'a> {
                 }
             }
         }
+        // A bevel round its face, over it (as the screen draws it).
+        if let Some(e) = n.vfx.extrude.as_ref() {
+            self.bevel(out, &local, s.fill.main_color(), e, a);
+        }
     }
 
     /// An extrusion's faces as the screen draws them (vfx.rs's `extrusion_faces`): each side
@@ -1402,6 +1408,53 @@ impl<'a> Em<'a> {
             out.path(&b, 0.25);
             out.op("B\nQ\n");
         }
+    }
+
+    /// A bevel's faces round the object's face (vfx.rs's `bevel_faces`), over it.
+    fn bevel(&mut self, out: &mut Ops, local: &BezPath, fill: Option<Rgba>, e: &Extrude, a: Affine) {
+        for (p, c) in crate::vfx::bevel_faces(local, fill, e, (0.1 / avg_scale(a)).max(0.01)) {
+            let mut b = p;
+            b.apply_affine(a);
+            self.solid(out, &b, c, Rule::NonZero);
+        }
+    }
+
+    /// A text's extrusion as the screen draws it (src/textfx.rs): behind its letters (`front`
+    /// false), or in front of them, closed by the letters again at its far face, with its bevel.
+    fn text_extrusion(&mut self, out: &mut Ops, n: &Node, fl: &crate::text::FrameLayout, rect: Rect, fx: Affine, front: bool) {
+        let Some(e) = n.vfx.extrude.as_ref() else { return };
+        let letters = crate::textfx::letters(fl, n, rect);
+        let (colour, opaque) = crate::textfx::letter_colour(n, fl);
+        if e.front != front {
+            if front {
+                self.bevel(out, &letters, colour, e, fx);
+            }
+            return;
+        }
+        self.extrusion(out, &letters, None, colour, opaque, e, fx);
+        if !front {
+            return;
+        }
+        if let Some(f) = crate::vfx::extrusion_far(&letters, None, e, (0.1 / avg_scale(fx)).max(0.01)) {
+            let far = fx * f;
+            if n.vfx.warps() {
+                for g in &fl.glyphs {
+                    let Some(gp) = g.font.glyph_path(g.gid) else { continue };
+                    let mut b = crate::strokes::skia_to_bez(&gp);
+                    b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
+                    let mut bent = n.vfx.warp_path(&b, rect);
+                    bent.apply_affine(far);
+                    self.solid(out, &bent, g.color, Rule::NonZero);
+                }
+            } else {
+                self.letters(out, fl, far);
+            }
+            if !n.appearance.is_empty() {
+                let lb = bbox_of(&letters).unwrap_or(rect);
+                self.appearance(out, &n.appearance, &letters, lb, far);
+            }
+        }
+        self.bevel(out, &letters, colour, e, fx);
     }
 
     /// A chart's (or a package's) pieces: filled shapes, lines and single lines of text.
@@ -1645,6 +1698,7 @@ impl<'a> Em<'a> {
         if n.vfx.warps() {
             // Bent by an envelope or perspective: every letter's outline bent with the box.
             if let Some(fl) = tab.layouts.get(&t.story).and_then(|l| l.frame(n.id)) {
+                self.text_extrusion(out, n, fl, rect, fx, false);
                 for g in &fl.glyphs {
                     let Some(gp) = g.font.glyph_path(g.gid) else { continue };
                     let mut b = crate::strokes::skia_to_bez(&gp);
@@ -1661,6 +1715,13 @@ impl<'a> Em<'a> {
                     warped.apply_affine(fx);
                     self.solid(out, &warped, d.color, Rule::NonZero);
                 }
+                // The letters' own fills (gradients, mesh, patterns...), bent with them.
+                if !n.appearance.is_empty() {
+                    let letters = crate::textfx::letters(fl, n, rect);
+                    let lb = bbox_of(&letters).unwrap_or(rect);
+                    self.appearance(out, &n.appearance, &letters, lb, fx);
+                }
+                self.text_extrusion(out, n, fl, rect, fx, true);
             }
             if t.stroke.visible() {
                 self.stroke(out, &frame_path, &t.stroke, rect, fx, frame_closed);
@@ -1686,6 +1747,7 @@ impl<'a> Em<'a> {
                     }
                 }
             }
+            self.text_extrusion(out, n, fl, rect, fx, false);
             self.letters(out, fl, fx);
             self.letter_strokes(out, fl, fx, None);
             if !n.appearance.is_empty() {
@@ -1700,6 +1762,7 @@ impl<'a> Em<'a> {
                     }
                 }
             }
+            self.text_extrusion(out, n, fl, rect, fx, true);
         }
         if t.stroke.visible() {
             self.stroke(out, &frame_path, &t.stroke, rect, fx, frame_closed);

@@ -95,6 +95,9 @@ pub enum Dialog {
     /// Printing.
     Print(Box<crate::print::PrintState>),
     Filter { layer: u64, filter: Filter, orig: Raster, preview: bool },
+    /// A picture's live adjustment or filter, mixing its channels, converting its colour space
+    /// (src/pixfx.rs).
+    PixFx(Box<crate::pixfx::PixDialog>),
     /// The arrowhead editor (src/arrowedit.rs).
     Arrowhead(Box<crate::arrowedit::ArrowEdit>),
     /// The corner editor (src/corneredit.rs).
@@ -202,6 +205,7 @@ impl Dialog {
             Dialog::SelModify { kind, .. } => ["Desvanecer selección", "Expandir selección", "Contraer selección"][*kind as usize % 3].into(),
             Dialog::Adjust { adj, .. } => adj.name().into(),
             Dialog::Filter { filter, .. } => filter.name().into(),
+            Dialog::PixFx(d) => d.title(),
             Dialog::Arrowhead(_) => "Editar punta de flecha".into(),
             Dialog::Corner(_) => "Editor de esquinas".into(),
             Dialog::CreateTable(_) => "Crear tabla".into(),
@@ -240,6 +244,7 @@ pub fn default_filter(k: FilterKind) -> Filter {
         FilterKind::Minimum => Filter::Minimum(2),
         FilterKind::OilPaint => Filter::OilPaint(3),
         FilterKind::Halftone => Filter::Halftone(8.0),
+        FilterKind::More(i) => crate::filters_more::make(i),
     }
 }
 
@@ -297,6 +302,8 @@ pub fn filter_editor(ui: &mut egui::Ui, f: &mut Filter) -> bool {
         Filter::FindEdges | Filter::Solarize | Filter::Clouds => {
             ui.label(RichText::new("Este filtro no tiene opciones.").color(ui.visuals().weak_text_color()));
         }
+        // The newer filters and the layer styles (src/filters_more.rs).
+        _ => c |= crate::filters_more::editor(ui, f),
     }
     c
 }

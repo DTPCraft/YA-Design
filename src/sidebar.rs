@@ -29,8 +29,10 @@ pub fn palettes(p: Persona) -> Vec<u8> {
         // Color holds Muestras as its second section.
         Persona::Vector => vec![P_COLOR, P_STYLE, P_SYMBOLS, P_EFFECTS, P_TRANSFORM, P_ALIGN, P_GLYPHS, P_NAVIGATOR, P_HISTORY],
         Persona::Layout => vec![P_COLOR, P_STYLE, P_SYMBOLS, P_EFFECTS, P_STYLES, P_WRAP, P_GLYPHS, P_PREFLIGHT, P_HISTORY],
-        Persona::Pixel => vec![P_COLOR, P_BRUSHES, P_ADJUST, P_EFFECTS, P_HISTOGRAM, P_NAVIGATOR, P_INFO, P_TRANSFORM, P_HISTORY],
-        Persona::Trace => vec![P_COLOR, P_HISTOGRAM, P_NAVIGATOR, P_INFO, P_HISTORY],
+        // Estilo in every mode, right after Color: the text, fills and strokes of what's chosen,
+        // as in Draw.
+        Persona::Pixel => vec![P_COLOR, P_STYLE, P_BRUSHES, P_ADJUST, P_EFFECTS, P_HISTOGRAM, P_NAVIGATOR, P_INFO, P_TRANSFORM, P_HISTORY],
+        Persona::Trace => vec![P_COLOR, P_STYLE, P_HISTOGRAM, P_NAVIGATOR, P_INFO, P_HISTORY],
         // Graph: a diagram is an object too (its colour, style, effects, place and size).
         Persona::Graph | Persona::Chart | Persona::Table | Persona::Pack => vec![P_COLOR, P_STYLE, P_EFFECTS, P_TRANSFORM, P_ALIGN, P_NAVIGATOR, P_HISTORY],
         // Stitch: Estilo holds a text's Carácter (its font, any installed or active one).
@@ -96,7 +98,11 @@ impl App {
             if channels {
                 tabs.push((4, "Canales"));
             }
-            tabs.extend([(1u8, "Lienzos"), (2, "Estilos")]);
+            tabs.push((1u8, "Lienzos"));
+            // Estilos (the text's styles) isn't offered while a picture is edited in Pixel.
+            if !self.editing_picture() {
+                tabs.push((2, "Estilos"));
+            }
             if guides {
                 tabs.push((3, "Guías"));
             }
@@ -153,7 +159,10 @@ impl App {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
                 // Visualización ▸ Opciones de herramientas hides them, leaving the grid compact.
                 {
+                    let right = ui.max_rect().right();
                     self.panel_properties(ui);
+                    // What runs past the card outside the option cards (each card notes its own).
+                    crate::theme::note_overflow("Opciones de herramientas", ui.min_rect().right() - right);
                 }
                 // The palettes kept here, each in a card as wide as the others.
                 for id in &docked {

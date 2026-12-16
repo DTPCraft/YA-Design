@@ -67,6 +67,8 @@ pub enum FilterKind {
     Minimum,
     OilPaint,
     Halftone,
+    /// The newer filters and the layer styles: the i-th of `filters_more::all()`.
+    More(u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,6 +245,9 @@ pub enum Action {
     DataMerge,
     /// A table anchored in the text being typed (or the chosen text frame), after its paragraph.
     TableInText,
+    /// Opens or closes the story editor (src/storyeditor.rs) on the text being typed in or the
+    /// chosen text frame's.
+    StoryEditor,
     /// Shows a section of the Selección's options: Duplicación avanzada (0) or Matriz de
     /// repetición (1).
     ShowSection(u8),
@@ -275,6 +280,9 @@ pub enum Action {
     SelectFromObject,
     /// Imagen › Canales (Pixel): the Canales palette, its tab right after Capas.
     ShowChannels,
+    /// Imagen › Mezclar canales… and Convertir espacio de color… (Pixel, src/pixfx.rs).
+    MixChannels,
+    ConvertColorSpace,
     SelectSame(bool),
     Adjust(usize),
     AutoTone,
@@ -384,7 +392,6 @@ impl App {
         let adjust_items = |layer: bool| -> Vec<MItem> {
             Adj::all().iter().enumerate().map(|(i, adj)| a(&format!("{}…", adj.name()), if layer { A::NewAdjustment(i) } else { A::Adjust(i) }, None)).collect()
         };
-        let f = |label: &str, k: FilterKind| a(label, A::Filter(k), None);
         let mut menus = vec![
             (
                 "Archivo".to_string(),
@@ -508,6 +515,8 @@ impl App {
             (
                 "Texto".to_string(),
                 vec![
+                    // ⌘Y in Form, as in page layout (in the other modes it's the outline view's).
+                    ck("Editor de historias", A::StoryEditor, (self.persona == Persona::Layout).then_some("Cmd+Y"), crate::storyeditor::is_open()),
                     a("Insertar tabla en el texto", A::TableInText, None),
                     S(),
                     sub("Tamaño", vec![a("Más grande", A::FontBigger, Some("Shift+Cmd+.")), a("Más pequeño", A::FontSmaller, Some("Shift+Cmd+,"))]),
@@ -800,6 +809,8 @@ impl App {
                 vec![
                     sub("Ajustes", adjust_items(false)),
                     a("Canales", A::ShowChannels, None),
+                    a("Mezclar canales…", A::MixChannels, None),
+                    a("Convertir espacio de color…", A::ConvertColorSpace, None),
                     S(),
                     a("Tono automático", A::AutoTone, Some("Shift+Cmd+L")),
                     a("Contraste automático", A::AutoContrast, Some("Alt+Shift+Cmd+L")),
@@ -815,18 +826,8 @@ impl App {
             ),
             (
                 "Filtro".to_string(),
-                vec![
-                    a("Último filtro", A::LastFilter, Some("Alt+Cmd+F")),
-                    S(),
-                    sub("Desenfocar", vec![f("Desenfoque gaussiano…", FilterKind::Gaussian), f("Desenfoque de rectángulo…", FilterKind::BoxBlur), f("Desenfoque de movimiento…", FilterKind::Motion), f("Desenfoque radial…", FilterKind::Radial)]),
-                    sub("Enfocar", vec![f("Enfocar…", FilterKind::Sharpen), f("Máscara de enfoque…", FilterKind::Unsharp), f("Paso alto…", FilterKind::HighPass)]),
-                    sub("Ruido", vec![f("Añadir ruido…", FilterKind::Noise), f("Mediana…", FilterKind::Median)]),
-                    sub("Distorsionar", vec![f("Molinete…", FilterKind::Twirl), f("Encoger…", FilterKind::Pinch), f("Esferizar…", FilterKind::Spherize), f("Rizo…", FilterKind::Ripple), f("Onda…", FilterKind::Wave), f("Desplazamiento…", FilterKind::Offset)]),
-                    sub("Estilizar", vec![f("Relieve…", FilterKind::Emboss), f("Hallar bordes", FilterKind::Edges), f("Solarizar", FilterKind::Solarize), f("Pintura al óleo…", FilterKind::OilPaint)]),
-                    sub("Pixelizar", vec![f("Mosaico…", FilterKind::Mosaic), f("Semitono de color…", FilterKind::Halftone)]),
-                    sub("Interpretar", vec![f("Nubes", FilterKind::Clouds), f("Viñeta…", FilterKind::Vignette)]),
-                    sub("Otro", vec![f("Máximo…", FilterKind::Maximum), f("Mínimo…", FilterKind::Minimum)]),
-                ],
+                // Its submenus, the filters and «Estilos de capa», are in src/filters_more.rs.
+                std::iter::once(a("Último filtro", A::LastFilter, Some("Alt+Cmd+F"))).chain(std::iter::once(S())).chain(crate::filters_more::menu_items()).collect(),
             ),
             (
                 "Ver".to_string(),
@@ -852,7 +853,7 @@ impl App {
                             ck("Vector", A::SetViewMode(ViewMode::Vector), None, self.view_mode == ViewMode::Vector),
                             ck("Píxeles", A::ToggleViewMode(ViewMode::Pixel), Some("Alt+Cmd+Y"), self.view_mode == ViewMode::Pixel),
                             ck("Píxeles (Retina)", A::ToggleViewMode(ViewMode::Retina), Some("Alt+Shift+Cmd+Y"), self.view_mode == ViewMode::Retina),
-                            ck("Contorno", A::ToggleViewMode(ViewMode::Outline), Some("Cmd+Y"), self.view_mode == ViewMode::Outline),
+                            ck("Contorno", A::ToggleViewMode(ViewMode::Outline), (self.persona != Persona::Layout).then_some("Cmd+Y"), self.view_mode == ViewMode::Outline),
                         ],
                     ),
                     // An HDR document's colours above white: the view's exposure brings them in.

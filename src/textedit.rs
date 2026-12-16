@@ -24,23 +24,179 @@ pub fn story_text(s: &Story, a: Pos, b: Pos) -> String {
     out
 }
 
-/// Deletes a..b; returns where the caret goes.
+/// Whether paragraph `pi` is an object anchored in the text (a table, a picture) rather than
+/// text: it has no letters, and the caret never rests in it.
+pub fn is_object(s: &Story, pi: usize) -> bool {
+    s.paras.get(pi).is_some_and(|p| p.anchor.is_some())
+}
+
+/// The first text paragraph from `pi` on (objects anchored in the text passed over), without
+/// making one.
+pub fn next_text(s: &Story, pi: usize) -> Option<Pos> {
+    (pi..s.paras.len()).find(|&i| !is_object(s, i)).map(|i| (i, 0))
+}
+
+/// The end of the last text paragraph before paragraph `pi` (objects passed over).
+pub fn text_before(s: &Story, pi: usize) -> Option<Pos> {
+    (0..pi.min(s.paras.len())).rev().find(|&i| !is_object(s, i)).map(|i| (i, s.paras[i].len()))
+}
+
+/// The first text paragraph from `pi` on; when the story ends with objects, an empty paragraph is
+/// made after them (there's always somewhere to type after a table).
+pub fn text_from(s: &mut Story, pi: usize) -> Pos {
+    if let Some(p) = next_text(s, pi) {
+        return p;
+    }
+    let p = blank_near(s, pi);
+    s.paras.push(p);
+    (s.paras.len() - 1, 0)
+}
+
+/// Where a caret in an object's paragraph goes: the text after it, else the text before it.
+pub fn settle(s: &Story, at: Pos) -> Pos {
+    if s.paras.is_empty() {
+        return (0, 0);
+    }
+    let at = (at.0.min(s.paras.len() - 1), at.1.min(s.paras[at.0.min(s.paras.len() - 1)].len()));
+    if !is_object(s, at.0) {
+        return at;
+    }
+    next_text(s, at.0).or_else(|| text_before(s, at.0)).unwrap_or(at)
+}
+
+/// An empty text paragraph in the format of the text nearest to paragraph `pi`.
+fn blank_near(s: &Story, pi: usize) -> Para {
+    let last = s.paras.len().saturating_sub(1);
+    let src = (0..=pi.min(last)).rev().find(|&i| !is_object(s, i)).or_else(|| (pi..s.paras.len()).find(|&i| !is_object(s, i)));
+    let mut p = match src.or(s.paras.get(pi.min(last)).map(|_| pi.min(last))) {
+        Some(i) => s.paras[i].clone(),
+        None => Para::new("", "[Párrafo básico]", CharFmt::default(), ParaFmt::default()),
+    };
+    let f = p.fmt_at(0).clone();
+    p.text.clear();
+    p.runs = vec![Run { len: 0, fmt: f }];
+    p.anchor = None;
+    p
+}
+
+/// Deletes a..b; returns where the caret goes. Objects anchored in the text (tables, pictures)
+/// are never deleted with the letters: they stay in the flow where the deleted text was, so they
+/// move up with the text and go on flowing through columns and frames. A paragraph is never
+/// merged into an object's either.
 pub fn delete_range(s: &mut Story, a: Pos, b: Pos) -> Pos {
     let (a, b) = if a <= b { (a, b) } else { (b, a) };
     if a == b || s.paras.is_empty() {
         return a;
     }
-    if a.0 == b.0 {
-        s.paras[a.0].delete(a.1, b.1);
+    let b = if b.0 >= s.paras.len() { (s.paras.len() - 1, s.paras[s.paras.len() - 1].len()) } else { b };
+    if a.0 >= b.0 {
+        if a.0 == b.0 && !is_object(s, a.0) {
+            s.paras[a.0].delete(a.1, b.1);
+        }
         return a;
     }
-    let len_a = s.paras[a.0].len();
-    s.paras[a.0].delete(a.1, len_a);
-    let mut tail = s.paras[b.0].clone();
-    tail.delete(0, b.1);
-    s.paras.drain(a.0 + 1..=b.0);
-    s.paras[a.0].append(tail);
+    let kept: Vec<Para> = (a.0..=b.0).filter(|&i| is_object(s, i)).map(|i| s.paras[i].clone()).collect();
+    if kept.is_empty() {
+        let len_a = s.paras[a.0].len();
+        s.paras[a.0].delete(a.1, len_a);
+        let mut tail = s.paras[b.0].clone();
+        tail.delete(0, b.1);
+        s.paras.drain(a.0 + 1..=b.0);
+        s.paras[a.0].append(tail);
+        return a;
+    }
+    // The text left before a (in a's paragraph) and after b (in b's), with the objects that were
+    // between them in their place.
+    let head = (!is_object(s, a.0)).then(|| {
+        let mut p = s.paras[a.0].clone();
+        let n = p.len();
+        p.delete(a.1, n);
+        p
+    });
+    let tail = (!is_object(s, b.0)).then(|| {
+        let mut p = s.paras[b.0].clone();
+        p.delete(0, b.1);
+        p
+    });
+    let mut repl: Vec<Para> = vec![];
+    let mut caret = None;
+    // The first paragraph stays while it keeps some text; emptied from its start (its mark taken
+    // too), it goes, and the object comes up in its place.
+    if let Some(h) = head.filter(|h| h.len() > 0) {
+        caret = Some((a.0, h.len()));
+        repl.push(h);
+    }
+    repl.extend(kept);
+    let after = a.0 + repl.len();
+    if let Some(t) = tail {
+        repl.push(t);
+    }
+    s.paras.splice(a.0..=b.0, repl);
+    caret.unwrap_or_else(|| text_from(s, after))
+}
+
+/// ⌫ with nothing chosen: the letter before the caret (`word`, ⌥: the word; `line`, ⌘: back to
+/// the paragraph's start), or the paragraph's mark. An object before the paragraph stays (the
+/// caret goes on to the text before it); an empty first line before one goes, so the object
+/// comes up to the top. Returns where the caret goes.
+pub fn backspace(s: &mut Story, a: Pos, word: bool, line: bool) -> Pos {
+    if s.paras.is_empty() {
+        return a;
+    }
+    let a = (a.0.min(s.paras.len() - 1), a.1.min(s.paras[a.0.min(s.paras.len() - 1)].len()));
+    if a.1 > 0 {
+        let from = if word {
+            let c: Vec<char> = s.paras[a.0].text.chars().collect();
+            let mut i = a.1;
+            while i > 0 && !is_word(c[i - 1]) {
+                i -= 1;
+            }
+            while i > 0 && is_word(c[i - 1]) {
+                i -= 1;
+            }
+            i
+        } else if line {
+            0
+        } else {
+            a.1 - 1
+        };
+        return delete_range(s, (a.0, from), a);
+    }
+    if a.0 > 0 {
+        if is_object(s, a.0 - 1) {
+            return text_before(s, a.0).unwrap_or(a);
+        }
+        let prev_len = s.paras[a.0 - 1].len();
+        return delete_range(s, (a.0 - 1, prev_len), a);
+    }
+    if s.paras[0].len() == 0 && !is_object(s, 0) && is_object(s, 1) {
+        s.paras.remove(0);
+        return text_from(s, 0);
+    }
     a
+}
+
+/// ⌦ with nothing chosen: the letter after the caret, or the paragraph's mark. An object after
+/// the paragraph stays (the caret goes on past it); an empty line before it goes, so it comes up.
+pub fn delete_forward(s: &mut Story, a: Pos) -> Pos {
+    if s.paras.is_empty() {
+        return a;
+    }
+    let a = (a.0.min(s.paras.len() - 1), a.1);
+    if a.1 < s.paras[a.0].len() {
+        return delete_range(s, a, (a.0, a.1 + 1));
+    }
+    if a.0 + 1 >= s.paras.len() {
+        return a;
+    }
+    if is_object(s, a.0 + 1) {
+        if s.paras[a.0].len() == 0 && !is_object(s, a.0) {
+            s.paras.remove(a.0);
+            return text_before(s, a.0).unwrap_or_else(|| text_from(s, a.0));
+        }
+        return text_from(s, a.0 + 1);
+    }
+    delete_range(s, a, (a.0 + 1, 0))
 }
 
 /// Inserts text (newlines start paragraphs); returns the caret after it.
@@ -49,6 +205,13 @@ pub fn insert_text(s: &mut Story, at: Pos, text: &str, fmt: &CharFmt) -> Pos {
         s.paras.push(Para::new("", "[Párrafo básico]", fmt.clone(), ParaFmt::default()));
     }
     let mut pos = (at.0.min(s.paras.len() - 1), at.1);
+    // Never into an object anchored in the text: the letters go in a paragraph of their own
+    // after it.
+    if is_object(s, pos.0) && !text.is_empty() {
+        let p = blank_near(s, pos.0);
+        s.paras.insert(pos.0 + 1, p);
+        pos = (pos.0 + 1, 0);
+    }
     let parts: Vec<&str> = text.split('\n').collect();
     for (i, part) in parts.iter().enumerate() {
         let part = part.trim_end_matches('\r');
@@ -252,8 +415,9 @@ impl App {
                     } else {
                         caret.1 -= 1;
                     }
-                } else if caret.0 > 0 {
-                    caret = (caret.0 - 1, plen(caret.0 - 1));
+                } else if let Some(p) = text_before(&story, caret.0) {
+                    // Tables in the text are passed over.
+                    caret = p;
                 }
             }
             Key::ArrowRight => {
@@ -275,14 +439,14 @@ impl App {
                     } else {
                         caret.1 += 1;
                     }
-                } else if caret.0 + 1 < story.paras.len() {
-                    caret = (caret.0 + 1, 0);
+                } else if let Some(p) = next_text(&story, caret.0 + 1) {
+                    caret = p;
                 }
             }
             Key::ArrowUp | Key::ArrowDown => {
                 let up = key == Key::ArrowUp;
                 if m.command {
-                    caret = if up { (0, 0) } else { (story.paras.len() - 1, plen(story.paras.len() - 1)) };
+                    caret = if up { next_text(&story, 0).unwrap_or((0, 0)) } else { text_before(&story, story.paras.len()).unwrap_or((story.paras.len() - 1, plen(story.paras.len() - 1))) };
                 } else if let Some(l) = tab.layouts.get(&te.story) {
                     if let Some((fid, x, top, bottom)) = l.caret(caret.0, caret.1) {
                         let probe = kurbo::Point::new(x, if up { top - 2.0 } else { bottom + 2.0 });
@@ -292,9 +456,12 @@ impl App {
                                 caret = c;
                             }
                         } else if up {
-                            caret = if caret.0 > 0 { (caret.0 - 1, plen(caret.0 - 1).min(caret.1)) } else { (0, 0) };
-                        } else if caret.0 + 1 < story.paras.len() {
-                            caret = (caret.0 + 1, plen(caret.0 + 1).min(caret.1));
+                            caret = match text_before(&story, caret.0) {
+                                Some((p, len)) => (p, len.min(caret.1)),
+                                None => (caret.0, 0),
+                            };
+                        } else if let Some((p, _)) = next_text(&story, caret.0 + 1) {
+                            caret = (p, plen(p).min(caret.1));
                         } else {
                             caret.1 = plen(caret.0);
                         }
@@ -330,38 +497,13 @@ impl App {
                 let tab = self.tab_mut().unwrap();
                 let Some(s) = tab.doc.story_mut(te.story) else { return };
                 let (a, b) = te.range();
+                // Tables anchored in the text stay in the flow (textedit's delete_range).
                 let at = if a != b {
                     delete_range(s, a, b)
                 } else if key == Key::Backspace {
-                    if a.1 > 0 {
-                        let from = if m.alt {
-                            let c: Vec<char> = s.paras[a.0].text.chars().collect();
-                            let mut i = a.1;
-                            while i > 0 && !is_word(c[i - 1]) {
-                                i -= 1;
-                            }
-                            while i > 0 && is_word(c[i - 1]) {
-                                i -= 1;
-                            }
-                            i
-                        } else if m.command {
-                            0
-                        } else {
-                            a.1 - 1
-                        };
-                        delete_range(s, (a.0, from), a)
-                    } else if a.0 > 0 {
-                        let prev_len = s.paras[a.0 - 1].len();
-                        delete_range(s, (a.0 - 1, prev_len), a)
-                    } else {
-                        a
-                    }
-                } else if a.1 < s.paras[a.0].len() {
-                    delete_range(s, a, (a.0, a.1 + 1))
-                } else if a.0 + 1 < s.paras.len() {
-                    delete_range(s, a, (a.0 + 1, 0))
+                    backspace(s, a, m.alt, m.command)
                 } else {
-                    a
+                    delete_forward(s, a)
                 };
                 if let Some(e) = tab.text.as_mut() {
                     e.caret = at;
@@ -418,7 +560,7 @@ impl App {
         }
     }
 
-    fn toggle_style_word(&mut self, word: &str) {
+    pub(crate) fn toggle_style_word(&mut self, word: &str) {
         let Some(tab) = self.tab() else { return };
         let cur = tab.text.as_ref().and_then(|e| tab.doc.story(e.story).and_then(|s| s.paras.get(e.caret.0)).map(|p| p.typing_fmt(e.caret.1).style)).unwrap_or_default();
         let has = cur.to_lowercase().contains(&word.to_lowercase());

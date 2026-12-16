@@ -83,6 +83,7 @@ impl App {
                 _ => true,
             },
             A::TableInText => text_on,
+            A::StoryEditor => crate::storyeditor::available(self),
             A::TextOnPath => s.texts >= 1 && s.shapes >= 1,
             A::TextOffPath => tab.selected().iter().any(|n| matches!(&n.kind, Kind::Text(t) if t.opts.path.is_some())),
             A::Unthread => s.texts >= 1,
@@ -90,6 +91,8 @@ impl App {
             A::LastFilter => pixel && self.last_filter.is_some(),
             // Something chosen inside the picture being edited (not the picture itself).
             A::SelectFromObject => tab.open_pic.is_some_and(|p| tab.sel.iter().any(|id| *id != p)),
+            // The text styles' palette isn't there while a picture is edited in Pixel.
+            A::ShowTab(_, crate::studio::P_STYLES) => !self.editing_picture(),
             A::SelectInverse | A::Feather | A::Grow | A::Shrink | A::FillSelection | A::StrokeSelection | A::CropToSelection | A::MaskFromSelection => psel,
             A::CopyMerged => psel || any,
             A::ApplyMask | A::DeleteMask => tab.selected().iter().any(|n| n.mask.is_some()),

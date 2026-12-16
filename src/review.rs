@@ -51,7 +51,7 @@ impl Review {
         self.thesauri.get(&code).and_then(|t| t.as_ref())
     }
     /// The words found wrong in a paragraph, as char ranges (checked again when it changes).
-    fn wrong_in(&mut self, story: u64, para: usize, p: &Para) -> Vec<(usize, usize)> {
+    pub(crate) fn wrong_in(&mut self, story: u64, para: usize, p: &Para) -> Vec<(usize, usize)> {
         let lang = lang_of(p);
         let digest = digest(&p.text);
         if let Some((d, l, w)) = self.wrong.get(&(story, para)) {
@@ -69,7 +69,7 @@ impl Review {
         chars
     }
     /// After the dictionaries changed (a word added or ignored): everything checked again.
-    fn forget(&mut self) {
+    pub(crate) fn forget(&mut self) {
         self.wrong.clear();
     }
 }
@@ -82,7 +82,7 @@ fn digest(s: &str) -> u64 {
 }
 
 /// A paragraph's language: its first letters' (empty: the default one).
-fn lang_of(p: &Para) -> String {
+pub(crate) fn lang_of(p: &Para) -> String {
     p.runs.iter().map(|r| r.fmt.lang.trim()).find(|l| !l.is_empty()).map(|l| l.replace('-', "_")).unwrap_or_else(|| DEFAULT_LANG.to_string())
 }
 
@@ -237,7 +237,7 @@ fn word_at_caret(app: &App) -> Option<(u64, usize, (usize, usize), String, Strin
 }
 
 /// Replaces chars `range` of a paragraph with `with` (in the format of its first letter).
-fn replace_word(app: &mut App, story: u64, para: usize, range: (usize, usize), with: &str, label: &str) {
+pub(crate) fn replace_word(app: &mut App, story: u64, para: usize, range: (usize, usize), with: &str, label: &str) {
     let with = with.to_string();
     app.edit(label, |t| {
         if let Some(p) = t.doc.story_mut(story).and_then(|s| s.paras.get_mut(para)) {

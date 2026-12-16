@@ -718,7 +718,11 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
             }
             if n.vfx.warps() {
                 if let Some(fl) = ctx.layouts.get(&tdata.story).and_then(|l| l.frame(n.id)) {
+                    // Its extrusion and its letters' own fills, bent with them (src/textfx.rs).
+                    crate::textfx::draw_behind(target, n, fl, rect, fx, clip);
                     crate::vfx::draw_warped_glyphs(target, fl, &n.vfx, rect, fx, clip);
+                    crate::textfx::draw_bent_fills(target, n, fl, rect, fx, clip);
+                    crate::textfx::draw_front(target, n, fl, rect, fx, clip);
                 }
                 if tdata.stroke.visible() {
                     crate::strokes::draw(target, &frame_path, &tdata.stroke, rect, fx, clip, frame_closed);
@@ -738,6 +742,8 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
                 if let Some(c) = &n.vfx.contour {
                     crate::contour::draw_text(target, fl, c, fx, clip, true);
                 }
+                // An extrusion behind the letters (src/textfx.rs).
+                crate::textfx::draw_behind(target, n, fl, rect, fx, clip);
                 draw_glyphs(target, fl, fx, clip);
                 // A picture placed in the text: seen through its letters.
                 if !n.children.is_empty() {
@@ -765,6 +771,8 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
                 if let Some(c) = &n.vfx.contour {
                     crate::contour::draw_text(target, fl, c, fx, clip, false);
                 }
+                // An extrusion in front of the letters, and a bevel round them.
+                crate::textfx::draw_front(target, n, fl, rect, fx, clip);
             }
             if tdata.stroke.visible() {
                 crate::strokes::draw(target, &frame_path, &tdata.stroke, rect, fx, clip, frame_closed);
@@ -788,13 +796,15 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
             let a = xf * p.xf.a();
             let scale = avg_scale(a);
             let quality = if ctx.draft || scale >= 2.0 { tiny_skia::FilterQuality::Nearest } else { tiny_skia::FilterQuality::Bilinear };
+            // Its pixels with its live adjustments and filters (src/pixfx.rs).
+            let shown = crate::pixfx::shown(n, p);
             let base = |target: &mut Pixmap, clip: Option<&Mask>, a: Affine| {
                 if crate::spot::spot_plate() {
                     // A picture holds no spot ink: on a spot plate it knocks the ink out (white).
-                    let white = tinted_alpha(p.raster.0.as_ref(), Rgba::WHITE, 1.0);
+                    let white = tinted_alpha(shown.as_ref(), Rgba::WHITE, 1.0);
                     target.draw_pixmap(0, 0, white.as_ref(), &PixmapPaint { quality, ..Default::default() }, skia_xf(a), clip);
                 } else {
-                    target.draw_pixmap(0, 0, p.raster.0.as_ref().as_ref(), &PixmapPaint { quality, ..Default::default() }, skia_xf(a), clip);
+                    target.draw_pixmap(0, 0, shown.as_ref().as_ref(), &PixmapPaint { quality, ..Default::default() }, skia_xf(a), clip);
                 }
             };
             if n.children.is_empty() {
@@ -926,7 +936,7 @@ fn draw_appearance_mixed(target: &mut Pixmap, n: &Node, local: &kurbo::BezPath, 
 }
 
 /// An object's other fills and strokes (its appearance), in order, over its own.
-fn draw_appearance(target: &mut Pixmap, list: &[crate::model::Appearance], local: &kurbo::BezPath, bbox: Rect, a: Affine, clip: Option<&Mask>) {
+pub(crate) fn draw_appearance(target: &mut Pixmap, list: &[crate::model::Appearance], local: &kurbo::BezPath, bbox: Rect, a: Affine, clip: Option<&Mask>) {
     if list.is_empty() {
         return;
     }

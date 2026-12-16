@@ -192,6 +192,8 @@ impl App {
                 crate::theme::note(ui, "Para ponerlo sobre un trazado, haz clic con Texto en el borde de una forma, o elige el texto y la forma y usa Texto › Colocar texto en el trazado.");
             }
         }
+        // A chart's, a diagram's, a table's or a formula's text (src/unify.rs).
+        self.host_style_cards(ui);
         if sel.first().is_some_and(|n| matches!(n.kind, Kind::Shape(_) | Kind::Text(_))) {
             section(ui, &pal, if text_kind.is_some() { "Relleno y trazado de las letras y el marco" } else { "Relleno y trazado" }, None, |ui| self.panel_appearance(ui));
             fold_section(ui, &pal, "style-fx", "Efectos", false, |ui| self.panel_effects(ui));

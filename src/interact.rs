@@ -64,6 +64,8 @@ impl App {
                 // Inside an opened picture (Pixel): its layers, not the picture itself.
                 match tab.open_hit(page, pt, tol) {
                     Some(h) => (tab.open_pic != Some(h)).then_some(h),
+                    // (On the handles of what's chosen in it, nothing behind lights up.)
+                    None if tab.open_pic.is_some() && self.sel_grab_at(p) => None,
                     None => tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, mods.command)),
                 }
             } else {
@@ -239,9 +241,10 @@ impl App {
         self.grad_stop = None;
         // Pixel: a click outside the opened picture closes it (back to object editing); brushes,
         // pixel selections and the view's tools leave it open. Its layers' handles just outside
-        // its edge still count as inside.
+        // its edge still count as inside, and so do the boxes and handles of its layers that
+        // reach out of it.
         let tab = &self.docs[self.active];
-        if tab.open_pic.is_some() && !crate::picture::keeps_open(tool) && !tab.in_open(page, pt, 14.0 / tab.zoom) {
+        if tab.open_pic.is_some() && !crate::picture::keeps_open(tool) && !tab.in_open(page, pt, 14.0 / tab.zoom) && !self.reaches_open(tool, page, pt, pos) {
             self.close_picture();
         }
         // A click outside the text being edited ends editing (except with the text tools).
@@ -1909,6 +1912,8 @@ impl App {
             }
         }
         self.stroke_buf = Some(sb);
+        // Only the channels checked in Canales, when they aren't all (src/pixfx.rs).
+        self.channel_stroke_begin(lid);
         self.drag = Drag::Paint { layer: lid };
         let (brush, fg) = (self.brush, self.fg);
         self.paint_to(lid, pt, brush, fg);
@@ -1947,7 +1952,8 @@ impl App {
             }
         };
         if let Some(sb) = self.stroke_buf.as_mut() {
-            crate::raster::stroke_to(p.raster.make_mut(), sb, x, y, &bp, &cover);
+            // On the channels checked in Canales (src/pixfx.rs).
+            crate::pixfx::stroke_to(&mut self.channels, n, sb, x, y, &bp, &cover);
         }
         tab.touch();
     }

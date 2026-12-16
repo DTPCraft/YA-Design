@@ -141,7 +141,8 @@ impl App {
 
     /// The colour being edited: fill or stroke (Layout, Vector) or main (Pixel).
     pub(crate) fn edit_color(&self) -> Rgba {
-        if self.persona == Persona::Pixel {
+        // Pixel's main colour, but for the vector objects made there (src/unify.rs).
+        if self.pixel_paints() {
             return self.fg;
         }
         // The chosen object's own colour, when its fill (or stroke) is one uniform colour.
@@ -179,7 +180,7 @@ impl App {
     }
 
     pub fn set_edit_color(&mut self, c: Rgba) {
-        if self.persona == Persona::Pixel {
+        if self.pixel_paints() {
             self.fg = c;
             return;
         }
@@ -280,7 +281,7 @@ impl App {
             return;
         }
         ui.horizontal(|ui| {
-            if self.persona == Persona::Pixel {
+            if self.pixel_paints() {
                 self.fg_bg_chips(ui);
                 ui.label(RichText::new("Principal / secundario").size(11.0).color(pal.muted));
             } else {
@@ -1047,6 +1048,10 @@ impl App {
                 let f = tab.doc.dpi / 72.0 / s.scale;
                 item(ui, "Píxeles seleccionados", format!("{:.0} × {:.0} px", (x1 - x0) as f64 * f, (y1 - y0) as f64 * f));
             }
+        }
+        // The picture chosen: its size and colour space (src/pixfx.rs).
+        if let Some(s) = self.picture_info() {
+            item(ui, "Imagen", s);
         }
         item(ui, "Documento", format!("{} Lienzo{} · {:.0} ppp", tab.doc.pages.len(), if tab.doc.pages.len() == 1 { "" } else { "s" }, tab.doc.dpi));
         let mut counts = (0, 0, 0, 0);

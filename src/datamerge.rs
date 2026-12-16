@@ -123,6 +123,62 @@ fn fill_story(st: &mut Story, fields: &[String], row: &[String]) {
     }
 }
 
+/// Puts table `tb` in story `story` of text frame `frame` as a paragraph of its own: at `caret`
+/// (before its paragraph when the caret is at its start — an empty paragraph, as in an empty
+/// frame, is taken by the table, which goes on the first line with no space before it —, after
+/// it at its end, or between its two halves), else at the end of the story (in place of an empty
+/// last paragraph). As wide as the frame's column, it goes on row by row in the next column or
+/// linked frame. Returns the table's id and where the caret goes on after it (a paragraph to type
+/// in, made when needed).
+pub(crate) fn place_table_in_text(t: &mut crate::app::DocTab, mut tb: TableData, label: &str, frame: u64, story: u64, caret: Option<(usize, usize)>) -> Option<(u64, (usize, usize))> {
+    let Some(Kind::Text(td)) = t.doc.get(frame).map(|n| n.kind.clone()) else { return None };
+    t.doc.story(story)?;
+    let page = t.doc.find(frame).map(|p| p.page).unwrap_or(t.page);
+    let style = t.doc.story(story).and_then(|s| s.paras.get(caret.map(|c| c.0).unwrap_or(0)).filter(|p| p.anchor.is_none()).or(s.paras.iter().find(|p| p.anchor.is_none()))).map(|p| (p.style.clone(), p.fmt.clone(), p.runs.first().map(|r| r.fmt.clone()).unwrap_or_default()));
+    // As wide as the column it's made in (less its paragraph's indents), never wider: the
+    // frame's columns are all as wide.
+    let cols = crate::compose::frame_columns(&td);
+    let col_w = cols.first().map(|c| c.1 - c.0).unwrap_or(td.w);
+    let indents = style.as_ref().map(|(_, pf, _)| pf.left_indent.max(0.0) + pf.right_indent.max(0.0)).unwrap_or(0.0);
+    // Its columns keep their proportions (col_w holds shares of the width).
+    tb.w = (col_w - indents).max(40.0);
+    // It goes on row by row in the next column or linked frame when it doesn't fit.
+    tb.keep_whole = false;
+    let id = t.doc.new_id();
+    let node = Node::new(id, label, Kind::Shape(ShapeData { geom: Geom::Table(Box::new(tb)), fill: Paint::None, stroke: StrokeStyle::default(), xf: td.xf, frame: false }));
+    t.insert(page, node);
+    let st = t.doc.stories.iter_mut().find(|s| s.id == story)?;
+    let (pstyle, pf, cf) = style.clone().unwrap_or_default();
+    let pstyle = if pstyle.is_empty() { "[Párrafo básico]".to_string() } else { pstyle };
+    let mut p = Para::new("", &pstyle, cf.clone(), ParaFmt { space_before: 4.0, space_after: 6.0, ..pf.clone() });
+    p.anchor = Some(id);
+    let at = match caret {
+        Some((pi, ch)) if pi < st.paras.len() => {
+            let len = st.paras[pi].len();
+            if ch == 0 {
+                pi
+            } else if ch >= len {
+                pi + 1
+            } else {
+                let rest = st.paras[pi].split(ch);
+                st.paras.insert(pi + 1, rest);
+                pi + 1
+            }
+        }
+        _ => match st.paras.last() {
+            Some(q) if q.len() == 0 && q.anchor.is_none() => st.paras.len() - 1,
+            _ => st.paras.len(),
+        },
+    };
+    st.paras.insert(at, p);
+    if st.paras.get(at + 1).is_none_or(|q| q.anchor.is_some()) {
+        let mut q = Para::new("", &pstyle, cf, pf);
+        q.anchor = None;
+        st.paras.insert(at + 1, q);
+    }
+    Some((id, (at + 1, 0)))
+}
+
 impl App {
     /// A table anchored in a text: where the text is being typed (or at the end of the chosen
     /// text frame's story), as wide as the frame's column; it moves with the text and flows on to
@@ -137,7 +193,7 @@ impl App {
     /// Anchors `tb` in the text frame being typed in, at the caret: a paragraph of its own (the
     /// one the caret is in is split there), as wide as the frame's column. The text goes on
     /// being typed after it. False when no text frame is being typed in or chosen.
-    pub(crate) fn anchor_table_in_text(&mut self, mut tb: TableData, label: &str) -> bool {
+    pub(crate) fn anchor_table_in_text(&mut self, tb: TableData, label: &str) -> bool {
         let Some(tab) = self.tab() else { return false };
         let (frame, story, caret) = match &tab.text {
             Some(te) => (te.node, te.story, Some(te.caret)),
@@ -150,67 +206,18 @@ impl App {
                 }
             },
         };
-        let Some(Kind::Text(td)) = tab.doc.get(frame).map(|n| n.kind.clone()) else { return false };
-        let page = tab.doc.find(frame).map(|p| p.page).unwrap_or(tab.page);
-        let style = tab.doc.story(story).and_then(|s| s.paras.get(caret.map(|c| c.0).unwrap_or(0)).or(s.paras.first())).map(|p| (p.style.clone(), p.fmt.clone(), p.runs.first().map(|r| r.fmt.clone()).unwrap_or_default()));
-        // As wide as the column it's made in (less its paragraph's indents), never wider: the
-        // frame's columns are all as wide.
-        let cols = crate::compose::frame_columns(&td);
-        let col_w = cols.first().map(|c| c.1 - c.0).unwrap_or(td.w);
-        let indents = style.as_ref().map(|(_, pf, _)| pf.left_indent.max(0.0) + pf.right_indent.max(0.0)).unwrap_or(0.0);
-        let width = (col_w - indents).max(40.0);
-        // Its columns keep their proportions (col_w holds shares of the width).
-        tb.w = width;
-        // It goes on row by row in the next column or linked frame when it doesn't fit.
-        tb.keep_whole = false;
+        if !matches!(tab.doc.get(frame).map(|n| &n.kind), Some(Kind::Text(_))) {
+            return false;
+        }
         let editing = caret.is_some();
         let mut made = 0u64;
-        let mut caret_after = None;
         self.edit(label, |t| {
-            let id = t.doc.new_id();
+            let Some((id, caret_after)) = place_table_in_text(t, tb, label, frame, story, caret) else { return };
             made = id;
-            let node = Node::new(id, label, Kind::Shape(ShapeData { geom: Geom::Table(Box::new(tb)), fill: Paint::None, stroke: StrokeStyle::default(), xf: td.xf, frame: false }));
-            t.insert(page, node);
-            if let Some(st) = t.doc.stories.iter_mut().find(|s| s.id == story) {
-                let (pstyle, pf, cf) = style.clone().unwrap_or_default();
-                let mut p = Para::new("", if pstyle.is_empty() { "[Párrafo básico]" } else { &pstyle }, cf, ParaFmt { space_before: 4.0, space_after: 6.0, ..pf });
-                p.anchor = Some(id);
-                let at = match caret {
-                    // At the caret: before its paragraph, after it, or between its two halves.
-                    Some((pi, ch)) if pi < st.paras.len() => {
-                        let len = st.paras[pi].len();
-                        if ch == 0 && len > 0 {
-                            pi
-                        } else if ch >= len {
-                            pi + 1
-                        } else {
-                            let rest = st.paras[pi].split(ch);
-                            st.paras.insert(pi + 1, rest);
-                            pi + 1
-                        }
-                    }
-                    _ => st.paras.len(),
-                };
-                st.paras.insert(at, p);
-                // The caret goes on after the table (a paragraph to type in, made when needed).
-                if st.paras.get(at + 1).is_none_or(|q| q.anchor.is_some()) {
-                    let mut q = st.paras[at.saturating_sub(1).min(st.paras.len() - 1)].clone();
-                    q.text.clear();
-                    q.runs.truncate(1);
-                    if let Some(r) = q.runs.first_mut() {
-                        r.len = 0;
-                    }
-                    q.anchor = None;
-                    let (pstyle, pf, cf) = style.clone().unwrap_or_default();
-                    let q = if q.runs.is_empty() { Para::new("", if pstyle.is_empty() { "[Párrafo básico]" } else { &pstyle }, cf, pf) } else { q };
-                    st.paras.insert(at + 1, q);
-                }
-                caret_after = Some((at + 1, 0));
-            }
             if editing {
-                if let (Some(te), Some(c)) = (t.text.as_mut(), caret_after) {
-                    te.caret = c;
-                    te.anchor = c;
+                if let Some(te) = t.text.as_mut() {
+                    te.caret = caret_after;
+                    te.anchor = caret_after;
                 }
             } else {
                 t.sel = vec![id];

@@ -104,6 +104,20 @@ pub fn shape_outline(g: &Geom) -> kurbo::BezPath {
 /// (Silueta) a group of the paths of its steps round its own (outside ones behind it); a blend
 /// (Mezcla, or anything inside one: `in_blend`) a group of the paths of its objects and steps.
 fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
+    // An extrusion (a shape's or a text's): a group of its faces' paths round the object's own
+    // outlines (src/textfx.rs).
+    let extruded = n.vfx.extrude.is_some()
+        && match &n.kind {
+            Kind::Shape(s) => !matches!(s.geom, Geom::Table(_) | Geom::Chart(_) | Geom::Diagram(_) | Geom::Pack(_)),
+            Kind::Text(_) => true,
+            _ => false,
+        };
+    if extruded {
+        let mut plain = n.clone();
+        plain.vfx.extrude = None;
+        let own = outlined(tab, &plain, in_blend).unwrap_or(plain);
+        return crate::textfx::extrusion_outlined(tab, n, own);
+    }
     let own: Node = match &n.kind {
         Kind::Text(t) => {
             let bez = text_outline(tab, n)?;

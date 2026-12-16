@@ -300,9 +300,13 @@ pub fn group_of(doc: &Document, id: u64) -> Option<u64> {
 }
 
 /// A path the chosen objects can go along under `p`: a shape or a line (inside a group too) that
-/// isn't chosen, nor part of a blend or of other objects on a path.
+/// isn't chosen, nor part of a blend or of other objects on a path. Inside a picture being edited
+/// (Pixel): one of its layers (src/picture.rs).
 fn path_at(tab: &DocTab, page: usize, p: Point, tol: f64) -> Option<u64> {
-    let id = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, p, tol, true))?;
+    let id = match tab.open_picture() {
+        Some(pic) => tab.open_hit_deep(page, p, tol).filter(|id| *id != pic)?,
+        None => tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, p, tol, true))?,
+    };
     let n = tab.doc.get(id)?;
     let shape = matches!(&n.kind, Kind::Shape(s) if !s.frame && n.children.is_empty() && !matches!(s.geom, Geom::Table(_) | Geom::Chart(_) | Geom::Diagram(_) | Geom::Pack(_) | Geom::Code(_) | Geom::Math(_) | Geom::Dim(_)));
     let held = tab.doc.find(id).filter(|q| q.idx.len() >= 2).and_then(|q| tab.doc.node(&NodePath { master: q.master, page: q.page, idx: q.idx[..q.idx.len() - 1].to_vec() })).is_some_and(|g| g.on_path.is_some() || g.blend_spec.is_some());
@@ -426,7 +430,11 @@ impl App {
     /// begins; on a path, the chosen objects go along it.
     pub(crate) fn onpath_press(&mut self, page: usize, p: Point, tol: f64) -> bool {
         let Some(tab) = self.tab() else { return false };
-        let hit = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, p, tol, false));
+        // Inside a picture being edited (Pixel): its layers.
+        let hit = match tab.open_picture() {
+            Some(pic) => tab.open_hit(page, p, tol).filter(|id| *id != pic),
+            None => tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, p, tol, false)),
+        };
         if hit.is_some_and(|id| crate::cutting::within_chosen(tab, id)) {
             self.drag = Drag::OnPathDraw { page, start: p, cur: p };
             return true;

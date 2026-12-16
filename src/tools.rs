@@ -358,37 +358,55 @@ pub fn groups_for(p: Persona) -> Vec<Option<&'static Group>> {
         ]
     };
     let view = [None, Some(&VIEW), None, Some(&PAGES)];
+    // Every other mode: the selection, its own tools first, then Draw's text, shapes and colour
+    // tools in Draw's order (the person asked for them in every mode, 2026-12-16), the view.
+    let own = |mine: &[&'static Group]| -> Vec<Option<&'static Group>> {
+        let mut v = vec![Some(&MOVE)];
+        if !mine.is_empty() {
+            v.push(None);
+            v.extend(mine.iter().map(|g| Some(*g)));
+        }
+        v.extend(shared_groups());
+        v.extend([None, Some(&VIEW)]);
+        v
+    };
     match p {
         Persona::Vector => common(false).into_iter().chain(view).collect(),
         Persona::Layout => common(true).into_iter().chain(view).collect(),
         Persona::Pixel => common(false).into_iter().chain([None, Some(&MARQUEE), Some(&LASSO), Some(&WAND), Some(&BRUSH), Some(&CLONE), Some(&RETOUCH), Some(&TONE), Some(&FILL_PIXEL)]).chain(view).collect(),
-        Persona::Trace => vec![Some(&MOVE), None, Some(&TRACE), None, Some(&VIEW)],
-        // Graph: the selection (whole diagrams, as in Draw), the diagram and link tools, text for
-        // notes beside them, and the view.
-        Persona::Graph => vec![Some(&MOVE), None, Some(&DIAGRAM), Some(&LINK), None, Some(&ART_TEXT), None, Some(&VIEW)],
-        // Chart: the selection, the chart tool, text for notes beside them, the view.
-        Persona::Chart => vec![Some(&MOVE), None, Some(&CHART), None, Some(&ART_TEXT), None, Some(&VIEW)],
-        // Tabla: the selection (whole tables), the cells, text for notes beside them, the view.
-        Persona::Table => vec![Some(&MOVE), None, Some(&CELLS), None, Some(&ART_TEXT), None, Some(&VIEW)],
-        // Pack: the selection, the package tool, and what designs its faces (text, pictures,
-        // shapes), the view.
-        Persona::Pack => vec![Some(&MOVE), None, Some(&PACK), None, Some(&ART_TEXT), Some(&*FORMS), None, Some(&VIEW)],
-        // Stitch: the selection, the stitch tool, and what draws what's embroidered (text in any
-        // font, shapes, the pen and pencil), the view.
-        Persona::Stitch => vec![Some(&MOVE), None, Some(&STITCH), None, Some(&ART_TEXT), Some(&*FORMS), Some(&DRAW), None, Some(&VIEW)],
-        // Code: the selection, the code tool (codes of every kind, with a preview), text for
-        // notes beside them, the view.
-        Persona::Code => vec![Some(&MOVE), None, Some(&CODE), None, Some(&ART_TEXT), None, Some(&VIEW)],
-        // Math: the selection, the formula tool, text, the view.
-        Persona::Math => vec![Some(&MOVE), None, Some(&FORMULA), None, Some(&ART_TEXT), None, Some(&VIEW)],
-        Persona::Ai => vec![Some(&MOVE), None, Some(&ART_TEXT), None, Some(&VIEW)],
-        // Font: the selection, the pen and the shapes that draw the glyphs, cutting, the view and
-        // the Lienzo (a glyph's advance).
-        Persona::Font => vec![Some(&MOVE), None, Some(&DRAW), Some(&*FORMS), None, Some(&CUT), Some(&DIMENSION), None, Some(&VIEW), None, Some(&PAGES)],
-        // Deck: the selection, what makes the content (text, shapes, the pen, fills and strokes),
-        // the views, and the view.
-        Persona::Deck => vec![Some(&MOVE), None, Some(&ART_TEXT), Some(&*FORMS), Some(&DRAW), None, Some(&FILLS), Some(&OUTLINE), None, Some(&DECK), None, Some(&VIEW)],
+        Persona::Trace => own(&[&TRACE]),
+        // Graph: the diagram and link tools (whole diagrams chosen with the selection, as in Draw).
+        Persona::Graph => own(&[&DIAGRAM, &LINK]),
+        Persona::Chart => own(&[&CHART]),
+        // Tabla: the cells (whole tables chosen with the selection).
+        Persona::Table => own(&[&CELLS]),
+        // Pack: the package tool; the shared tools design its faces.
+        Persona::Pack => own(&[&PACK]),
+        // Stitch: the stitch tool; the shared tools draw what's embroidered.
+        Persona::Stitch => own(&[&STITCH]),
+        // Code: codes of every kind, with a preview.
+        Persona::Code => own(&[&CODE]),
+        Persona::Math => own(&[&FORMULA]),
+        Persona::Ai => own(&[]),
+        // Font: Draw's own tools, cutting and dimensions included, and the Lienzo (a glyph's
+        // advance).
+        Persona::Font => common(false).into_iter().chain(view).collect(),
+        // Deck: the views first, then what makes the content.
+        Persona::Deck => own(&[&DECK]),
     }
+}
+
+/// Draw's text, shapes and colour tools in Draw's order, as the modes with tools of their own
+/// have them after those: Texto; Formas y figuras and Dibujo (the line, the pen); Relleno,
+/// Trazado and the Cuentagotas.
+pub fn shared_groups() -> [Option<&'static Group>; 9] {
+    [None, Some(&ART_TEXT), None, Some(&*FORMS), Some(&DRAW), None, Some(&FILLS), Some(&OUTLINE), Some(&EYEDROPPER)]
+}
+
+/// One of Draw's text, shapes and colour tools that every mode has (`shared_groups`), or the
+/// text frame and the Relleno tool's other ways.
+pub fn is_shared_tool(t: Tool) -> bool {
+    matches!(t, Tool::FrameText | Tool::Fill | Tool::Mesh) || shared_groups().into_iter().flatten().any(|g| g.tools.contains(&t))
 }
 
 /// Every tool a studio has, in the order of its buttons.
@@ -1022,7 +1040,7 @@ pub fn hits_at(page: &Page, pt: Point, tol: f64) -> Vec<u64> {
     out
 }
 
-fn deepest(n: &Node, pt: Point, tol: f64) -> u64 {
+pub(crate) fn deepest(n: &Node, pt: Point, tol: f64) -> u64 {
     // A blend: into its ends; its steps belong to the whole blend.
     if n.blend_spec.is_some() {
         return crate::blends::end_at(n, pt, tol).map(|e| deepest(e, pt, tol)).unwrap_or(n.id);

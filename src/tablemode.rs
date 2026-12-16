@@ -814,6 +814,8 @@ impl App {
         // The chosen cells' properties: their own fill, alignment and type, merging, what the
         // first one holds and the size of their rows and columns (dimmed with no cell chosen).
         self.cell_props_card(ui, id, &t0, range);
+        // Draw's Carácter and Párrafo on the chosen cells, or the whole table (src/unify.rs).
+        self.host_text_cards(ui);
         // The chosen cell's picture or graphic: its fit, size, turn, slant, flips, place and mask.
         if let Some((r, c, _, _)) = range {
             let (r, c) = t0.anchor(r, c);
@@ -911,7 +913,8 @@ impl App {
         let mut set: Option<Set> = None;
         crate::theme::section(ui, &pal, "Propiedades de celda", None, |ui| {
             ui.add_enabled_ui(chosen, |ui| {
-                // Fill, text colour and size in one row; the wells as small as Muestras' swatches.
+                // Fill and text colour, and the text's size at the end of the line (no name: its
+                // pop-up help says it); the wells as small as Muestras' swatches.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     ui.label(RichText::new("Relleno").size(12.0));
@@ -927,10 +930,10 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut sz = size;
-                        if crate::theme::num_field!(ui, &mut sz, 4.0..=400.0, ui.add(crate::units::Num::new(&mut sz).range(4.0..=400.0).suffix(" pt"))).tip("Tamaño del texto de las celdas elegidas").changed() {
+                        let fw = ui.available_width().min(80.0);
+                        if crate::theme::fit_num(ui, fw, |ui| crate::theme::num_field!(ui, &mut sz, 4.0..=400.0, ui.add(crate::units::Num::new(&mut sz).range(4.0..=400.0).suffix(" pt")))).tip("Tamaño del texto de las celdas elegidas").changed() {
                             set = Some(Set::Size(sz));
                         }
-                        ui.label(RichText::new("Tamaño").size(12.0));
                     });
                 });
                 ui.label(RichText::new("Tipografía").size(11.0).color(pal.muted));
@@ -1038,11 +1041,12 @@ impl App {
                 let mut w = ws.get(ca).copied().unwrap_or(60.0) / k;
                 let (hmin, hmax) = (1.0 / k, (600.0 / k).max(1.0));
                 let (wmin, wmax) = (1.0 / k, (1200.0 / k).max(1.0));
-                // Height and width side by side, as numbers (no sliders).
+                // Height and width side by side, as numbers (no sliders), sharing the line.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(RichText::new("Altura").size(12.0));
-                    if crate::theme::num_field!(ui, &mut h, hmin..=hmax, ui.add(crate::units::Num::new(&mut h).range(hmin..=hmax).suffix(&u))).tip("La altura de las filas elegidas").changed() {
+                    let fw = crate::theme::share_w(ui, &["Alto", "Ancho"], 2, 4.0) - 2.0;
+                    ui.label(RichText::new("Alto").size(12.0));
+                    if crate::theme::fit_num(ui, fw, |ui| crate::theme::num_field!(ui, &mut h, hmin..=hmax, ui.add(crate::units::Num::new(&mut h).range(hmin..=hmax).suffix(&u)))).tip("La altura de las filas elegidas").changed() {
                         let mut nh = hs.clone();
                         for v in nh.iter_mut().take(rb + 1).skip(ra) {
                             *v = h * k;
@@ -1051,7 +1055,7 @@ impl App {
                     }
                     ui.add_space(4.0);
                     ui.label(RichText::new("Ancho").size(12.0));
-                    if crate::theme::num_field!(ui, &mut w, wmin..=wmax, ui.add(crate::units::Num::new(&mut w).range(wmin..=wmax).suffix(&u))).tip("El ancho de las columnas elegidas").changed() {
+                    if crate::theme::fit_num(ui, fw, |ui| crate::theme::num_field!(ui, &mut w, wmin..=wmax, ui.add(crate::units::Num::new(&mut w).range(wmin..=wmax).suffix(&u)))).tip("El ancho de las columnas elegidas").changed() {
                         let mut nw = ws.clone();
                         for v in nw.iter_mut().take(cb + 1).skip(ca) {
                             *v = w * k;
@@ -1059,18 +1063,18 @@ impl App {
                         self.table_live(id, "Ancho de las columnas", |tb| tb.set_col_widths(&nw));
                     }
                 });
-                let half = ((ui.available_width() - 4.0) / 2.0).floor();
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    if ui.add_sized([half, 22.0], egui::Button::new("Altura óptima")).tip("Cada fila elegida tan alta como su texto necesita").clicked() {
+                    let half = crate::theme::share_w(ui, &[], 2, 4.0);
+                    if crate::theme::fit_button(ui, half, "Alto óptimo").tip("Cada fila elegida tan alta como su texto necesita").clicked() {
                         let best = self.optimal_heights(t0);
                         let mut nh = hs.clone();
                         for i in ra..=rb {
                             nh[i] = best[i];
                         }
-                        self.table_edit(id, "Altura óptima", |tb| tb.set_row_heights(&nh));
+                        self.table_edit(id, "Alto óptimo", |tb| tb.set_row_heights(&nh));
                     }
-                    if ui.add_sized([half, 22.0], egui::Button::new("Ancho óptimo")).tip("Cada columna elegida tan ancha como su texto más largo").clicked() {
+                    if crate::theme::fit_button(ui, half, "Ancho óptimo").tip("Cada columna elegida tan ancha como su texto más largo").clicked() {
                         let best = self.optimal_widths(t0);
                         let mut nw = ws.clone();
                         for i in ca..=cb {
@@ -1082,13 +1086,13 @@ impl App {
                 // Rows or columns all alike: the chosen ones (or all of them).
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
+                    let bw = crate::theme::share_w(ui, &["Distribuir"], 2, 4.0);
                     ui.label(RichText::new("Distribuir").size(12.0));
-                    let bw = ((ui.available_width() - 4.0) / 2.0).floor();
-                    if ui.add_sized([bw, 22.0], egui::Button::new("Filas")).tip("Las filas elegidas (o todas) con la misma altura").clicked() {
+                    if crate::theme::fit_button(ui, bw, "Filas").tip("Las filas elegidas (o todas) con la misma altura").clicked() {
                         let (a, b) = if n_rows > 1 { (ra, rb) } else { (0, t0.rows - 1) };
                         self.table_edit(id, "Distribuir filas", |tb| tb.distribute_rows(a, b));
                     }
-                    if ui.add_sized([bw, 22.0], egui::Button::new("Columnas")).tip("Las columnas elegidas (o todas) con el mismo ancho").clicked() {
+                    if crate::theme::fit_button(ui, bw, "Columnas").tip("Las columnas elegidas (o todas) con el mismo ancho").clicked() {
                         let (a, b) = if n_cols > 1 { (ca, cb) } else { (0, t0.cols - 1) };
                         self.table_edit(id, "Distribuir columnas", |tb| tb.distribute_cols(a, b));
                     }
@@ -1238,13 +1242,14 @@ impl App {
                 label = "Línea de celda";
             }
             let _ = resp;
-            // The line: style, colour and width; a change also goes to the lines shown.
+            // The line: its style over the whole width, then its width (a number) and colour; a
+            // change also goes to the lines shown.
             ui.add_space(4.0);
             ui.label(RichText::new("Línea").size(11.0).color(pal.muted));
             let mut nl = line;
             ui.horizontal(|ui| {
                 egui::ComboBox::from_id_salt(("table-line-style", id))
-                    .width((ui.available_width() - 44.0).max(90.0))
+                    .width(ui.available_width())
                     .selected_text(nl.style.name())
                     .show_ui(ui, |ui| {
                         for k in LineKind::ALL {
@@ -1259,12 +1264,19 @@ impl App {
                             }
                         }
                     });
-                crate::colorui::edit(ui, &mut nl.color);
             });
-            let mut wv = nl.width as f32;
-            if crate::theme::pslider(ui, "Anchura", &mut wv, 0.05..=9.0, " pt", 2, false).tip("El grosor de la línea").changed() {
-                nl.width = wv as f64;
-            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(RichText::new("Anchura").size(12.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    crate::colorui::edit(ui, &mut nl.color);
+                    let mut wv = nl.width;
+                    let fw = ui.available_width().min(80.0);
+                    if crate::theme::fit_num(ui, fw, |ui| crate::theme::num_field!(ui, &mut wv, 0.05..=9.0, ui.add(crate::units::Num::new(&mut wv).range(0.05..=9.0).speed(0.02).max_decimals(2).suffix(" pt")))).tip("El grosor de la línea").changed() {
+                        nl.width = wv;
+                    }
+                });
+            });
             if nl != line {
                 line = nl;
                 ui.data_mut(|d| d.insert_temp(line_id, line));
@@ -1304,16 +1316,29 @@ impl App {
                     }
                 });
             });
+            // As numbers (no sliders): left and right on one line, top and bottom on the next,
+            // their fields lined up and sharing the line.
             let mut np = pads;
-            for (k, name) in [(0usize, "Izquierda"), (2, "Derecha"), (1, "Arriba"), (3, "Abajo")] {
-                let mut v = np[k] as f32;
-                if crate::theme::pslider(ui, name, &mut v, 0.0..=36.0, " pt", 1, false).changed() {
-                    if sync {
-                        np = [v as f64; 4];
-                    } else {
-                        np[k] = v as f64;
+            let lw = [("Izquierda", "Arriba"), ("Derecha", "Abajo")].map(|(a, b)| crate::theme::text_w(ui, a, 12.0).max(crate::theme::text_w(ui, b, 12.0)).ceil());
+            let fw = ((ui.available_width() - lw[0] - lw[1] - 16.0) / 2.0).floor();
+            for row in [[(0usize, "Izquierda"), (2, "Derecha")], [(1, "Arriba"), (3, "Abajo")]] {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for (j, (k, name)) in row.into_iter().enumerate() {
+                        if j == 1 {
+                            ui.add_space(4.0);
+                        }
+                        crate::theme::fit_label(ui, lw[j], RichText::new(name).size(12.0));
+                        let mut v = np[k];
+                        if crate::theme::fit_num(ui, fw, |ui| crate::theme::num_field!(ui, &mut v, 0.0..=36.0, ui.add(crate::units::Num::new(&mut v).range(0.0..=36.0).speed(0.1).max_decimals(1).suffix(" pt")))).changed() {
+                            if sync {
+                                np = [v; 4];
+                            } else {
+                                np[k] = v;
+                            }
+                        }
                     }
-                }
+                });
             }
             if np != pads {
                 change = Some(Box::new(move |tb: &mut TableData| {
