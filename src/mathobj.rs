@@ -28,6 +28,12 @@ pub struct Formula {
     pub size: f64,
     /// The family its letters are set in.
     pub family: String,
+    /// Its equation number (set in brackets at its right; empty: none) and the width of line it
+    /// is set to the right of (0: right behind the formula).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tag: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tag_at: f64,
     #[serde(skip)]
     pub built: Option<Arc<FormulaBuilt>>,
     /// While it's edited on the Lienzo: its source with the editing marks (mathedit.rs), drawn
@@ -38,7 +44,23 @@ pub struct Formula {
 
 impl Default for Formula {
     fn default() -> Self {
-        Formula { src: "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}".into(), size: 24.0, family: String::new(), built: None, edit_src: None }
+        Formula { src: "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}".into(), size: 24.0, family: String::new(), tag: String::new(), tag_at: 0.0, built: None, edit_src: None }
+    }
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// A piece of a laid-out formula moved `dx` to the right.
+fn shifted(it: MathItem, dx: f64) -> MathItem {
+    match it {
+        MathItem::Glyph { ch, x, y, size, style } => MathItem::Glyph { ch, x: x + dx, y, size, style },
+        MathItem::Rule { rect } => MathItem::Rule { rect: rect + kurbo::Vec2::new(dx, 0.0) },
+        MathItem::Fill { mut path } => {
+            path.apply_affine(Affine::translate((dx, 0.0)));
+            MathItem::Fill { path }
+        }
     }
 }
 
@@ -111,7 +133,7 @@ impl MathFont for Faces<'_> {
 
 impl Formula {
     pub fn new(src: &str, size: f64, fonts: &FontDb) -> Formula {
-        Formula { src: src.to_string(), size, family: default_family(fonts), built: None, edit_src: None }
+        Formula { src: src.to_string(), size, family: default_family(fonts), tag: String::new(), tag_at: 0.0, built: None, edit_src: None }
     }
 
     /// Makes its outline again when it changed (returns whether it did).
@@ -182,7 +204,7 @@ impl Formula {
         let faces = Faces { db: fonts, family: &family, cache: RefCell::new(HashMap::new()) };
         let size = if self.size.is_finite() && self.size > 0.0 { self.size } else { 24.0 };
         let src = self.edit_src.as_deref().unwrap_or(&self.src);
-        let (bx, error) = match crate::mathlayout::layout(src, size, &faces) {
+        let (mut bx, error) = match crate::mathlayout::layout(src, size, &faces) {
             Ok(b) => (b, None),
             Err(e) => {
                 // What comes before the mistake, so the formula doesn't vanish while it's typed.
@@ -195,6 +217,17 @@ impl Formula {
                 (best.unwrap_or_default(), Some(e))
             }
         };
+        // Its equation number, in brackets and upright, at the right of the formula.
+        let tag: String = self.tag.chars().filter(|c| !matches!(c, '\\' | '{' | '}' | '$' | '%' | '#' | '&' | '_' | '^' | '~')).collect();
+        if !tag.trim().is_empty() {
+            if let Ok(t) = crate::mathlayout::layout(&format!("\\text{{({})}}", tag.trim()), size, &faces) {
+                let at = if self.tag_at > 0.0 { (self.tag_at - t.width).max(bx.width + size * 0.8) } else { bx.width + size * 2.0 };
+                bx.items.extend(t.items.into_iter().map(|it| shifted(it, at)));
+                bx.width = at + t.width;
+                bx.ascent = bx.ascent.max(t.ascent);
+                bx.descent = bx.descent.max(t.descent);
+            }
+        }
         let down = bx.ascent.max(0.0);
         let to = Affine::translate((0.0, down));
         let mut path = BezPath::new();

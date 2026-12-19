@@ -313,7 +313,8 @@ fn word_after(p: &Para, ci: usize) -> String {
 /// (when asked).
 pub fn index_lines(doc: &Document, layouts: &std::collections::HashMap<u64, crate::compose::StoryLayout>, spec: &TocSpec) -> Vec<IndexLine> {
     if spec.kind != IndexKind::Alphabetical {
-        return toc_entries(doc, layouts, spec).into_iter().map(|(_, _, _, level, text, num)| IndexLine { level, text, pages: num.to_string(), letter: false }).collect();
+        // Lienzo numbers as their sections show them (src/formpages.rs).
+        return toc_entries(doc, layouts, spec).into_iter().map(|(_, _, _, level, text, num)| IndexLine { level, text, pages: crate::formpages::number_text_for(doc, num), letter: false }).collect();
     }
     // (keys and entry, Lienzo number, main entry)
     let mut found: Vec<(Vec<String>, u32, bool)> = vec![];
@@ -374,7 +375,7 @@ pub fn index_lines(doc: &Document, layouts: &std::collections::HashMap<u64, crat
             }
         }
         shown.truncate(path.len() - 1);
-        let pages: Vec<String> = pages.iter().map(|p| p.to_string()).collect();
+        let pages: Vec<String> = pages.iter().map(|p| crate::formpages::number_text_for(doc, *p)).collect();
         out.push(IndexLine { level: path.len() as u32, text: path[path.len() - 1].clone(), pages: pages.join(", "), letter: false });
     }
     out

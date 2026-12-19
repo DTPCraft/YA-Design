@@ -117,7 +117,9 @@ impl App {
             // Shapes and texts (with their contours), and blends.
             A::CreateOutlines => s.shapes + s.texts >= 1 || tab.selected().iter().any(|n| n.blend_spec.is_some()),
             A::TextFrameOptions => s.texts >= 1,
-            A::FitContent(_) => s.frames || s.clipped,
+            // A text frame fits itself to its text too.
+            A::FitContent(f) => s.frames || s.clipped || (*f == crate::menus::Fit::FrameToContent && s.texts >= 1),
+            A::FormCmd(k) => crate::formpages::cmd_enabled(self, *k),
             A::UnlockAll | A::ShowAll => {
                 let unlock = *a == A::UnlockAll;
                 let mut found = false;

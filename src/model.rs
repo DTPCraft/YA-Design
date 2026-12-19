@@ -2385,6 +2385,8 @@ pub const FIELD_PAGE: char = '\u{E010}';
 pub const FIELD_PAGES: char = '\u{E011}';
 pub const FIELD_DATE: char = '\u{E012}';
 pub const FIELD_TITLE: char = '\u{E013}';
+/// The marker of the section the Lienzo is in (src/formpages.rs).
+pub const FIELD_SECTION: char = '\u{E014}';
 
 impl Story {
     pub fn new(id: u64, paras: Vec<Para>, frames: Vec<u64>) -> Story {
@@ -3932,11 +3934,22 @@ pub struct Page {
     /// its setup to the page and every change to it.
     #[serde(default)]
     pub own_setup: bool,
+    /// Form: a section starts on this page (how its Lienzos are numbered, its marker); see
+    /// src/formpages.rs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<crate::formpages::Section>,
+    /// Form: master items shown by a copy of their own on this page (overridden), as (master
+    /// item, copy) pairs; the master's item isn't drawn here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<(u64, u64)>,
+    /// Form: the master's items aren't shown on this page (its setup still applies).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_master: bool,
 }
 
 impl Page {
     pub fn new(id: u64, name: &str, w: f64, h: f64) -> Page {
-        Page { id, name: name.into(), w, h, layers: vec![], master: None, bg: Some(Rgba::WHITE), margins: [36.0; 4], columns: 1, gutter: 12.0, guides: vec![], origin: None, own_setup: false }
+        Page { id, name: name.into(), w, h, layers: vec![], master: None, bg: Some(Rgba::WHITE), margins: [36.0; 4], columns: 1, gutter: 12.0, guides: vec![], origin: None, own_setup: false, section: None, overrides: vec![], hide_master: false }
     }
     /// The page's own setup was changed by hand: with a master, it keeps it from now on
     /// (an override) instead of taking the master's again.
@@ -4534,25 +4547,23 @@ impl Document {
         let mut out = vec![];
         match self.kind {
             DocKind::Layout if self.facing => {
-                // Page 1 alone on the right, then spreads of two.
+                // Spreads as the Lienzos' numbers lay them out (odd ones on the right, page 1
+                // alone): a left-hand Lienzo at the left, a right-hand one beside it.
                 let mut y = 0.0;
-                let w0 = self.pages.first().map(|p| p.w).unwrap_or(0.0);
-                let mut i = 0;
-                while i < self.pages.len() {
-                    if i == 0 {
-                        out.push(Point::new(w0, y));
-                        y += self.pages[0].h + gap;
-                        i += 1;
-                    } else {
-                        out.push(Point::new(0.0, y));
-                        let mut h = self.pages[i].h;
-                        if i + 1 < self.pages.len() {
-                            out.push(Point::new(self.pages[i].w, y));
-                            h = h.max(self.pages[i + 1].h);
+                out = vec![Point::ZERO; self.pages.len()];
+                for spread in crate::formpages::spreads(self) {
+                    let mut h: f64 = 0.0;
+                    let mut x = 0.0;
+                    for (k, &i) in spread.iter().enumerate() {
+                        let p = &self.pages[i];
+                        if k == 0 && !self.is_left_page(i) {
+                            x = p.w;
                         }
-                        y += h + gap;
-                        i += 2;
+                        out[i] = Point::new(x, y);
+                        x += p.w;
+                        h = h.max(p.h);
                     }
+                    y += h + gap;
                 }
             }
             DocKind::Layout => {
@@ -4573,11 +4584,12 @@ impl Document {
         }
         out
     }
-    /// Is the page on the left of its spread (facing pages)?
+    /// Is the page on the left of its spread (facing pages)? Lienzos with even numbers are.
     pub fn is_left_page(&self, i: usize) -> bool {
-        self.facing && i % 2 == 1
+        self.facing && crate::formpages::number_value(self, i) % 2 == 0
     }
-    /// The page number shown for page `i`.
+    /// Page `i`'s key number: the document's start plus its place (one per Lienzo). What a
+    /// Lienzo shows (its section's style, prefix and start) is `crate::formpages::number_text`.
     pub fn page_number(&self, i: usize) -> u32 {
         self.start_number + i as u32
     }

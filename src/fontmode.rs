@@ -48,6 +48,9 @@ pub struct FontProject {
     pub weight: u16,
     pub italic: bool,
     pub italic_angle: f64,
+    /// The OpenType features' rules: the feature's tag («liga», «smcp», «ss01»…), the glyphs it
+    /// replaces (by name) and the glyph that takes their place (src/fontmore.rs).
+    pub features: Vec<(String, Vec<String>, String)>,
 }
 
 impl Default for FontProject {
@@ -72,6 +75,7 @@ impl Default for FontProject {
             weight: 0,
             italic: false,
             italic_angle: 0.0,
+            features: vec![],
         }
     }
 }
@@ -81,7 +85,7 @@ impl FontProject {
     /// height, the x-height, the baseline and the descender (its bottom edge). Each height once:
     /// two metrics at one height share a guide, named after the first of the baseline, the
     /// ascender, the descender, the cap height and the x-height.
-    fn guides(&self) -> Vec<Guide> {
+    pub(crate) fn guides(&self) -> Vec<Guide> {
         let base = self.ascender;
         let metric = [
             (METRIC_GUIDES[3], base),
@@ -101,7 +105,7 @@ impl FontProject {
         v.sort_by(|a, b| a.pos.total_cmp(&b.pos));
         v
     }
-    fn height(&self) -> f64 {
+    pub(crate) fn height(&self) -> f64 {
         (self.ascender - self.descender).max(10.0)
     }
 }
@@ -242,7 +246,7 @@ fn glyph_label(c: char) -> String {
 
 /// A glyph's outline in font units (y up, the baseline at 0): the filled shapes of its Lienzo,
 /// joined.
-fn glyph_outline(doc: &Document, page: usize, fp: &FontProject) -> kurbo::BezPath {
+pub(crate) fn glyph_outline(doc: &Document, page: usize, fp: &FontProject) -> kurbo::BezPath {
     let Some(pg) = doc.pages.get(page) else { return kurbo::BezPath::new() };
     let mut items: Vec<Vec<Vec<[f64; 2]>>> = vec![];
     let mut single: Option<kurbo::BezPath> = None;
@@ -304,7 +308,10 @@ pub fn font_data(doc: &Document) -> Option<crate::fontfile::FontData> {
         glyphs.push(crate::fontfile::Glyph { name: g.name.clone(), unicodes: g.unicodes.clone(), advance: doc.pages[page].w.round().clamp(0.0, 65535.0) as u16, outline });
     }
     let kerning = fp.kerning.iter().map(|(a, b, v)| (a.clone(), b.clone(), v.round().clamp(-32768.0, 32767.0) as i16)).collect();
-    Some(crate::fontfile::FontData { info, glyphs, kerning, ligatures: vec![] })
+    // The features' rules: those that join letters (ligatures) and those that swap one glyph.
+    let ligatures = fp.features.iter().filter(|(t, from, _)| t == "liga" && from.len() >= 2).map(|(_, from, to)| (from.clone(), to.clone())).collect();
+    let features = fp.features.iter().filter(|(t, from, _)| !(t == "liga" && from.len() >= 2)).cloned().collect();
+    Some(crate::fontfile::FontData { info, glyphs, kerning, ligatures, features })
 }
 
 /// The formats a font is exported in: name, extension and what it's for.
@@ -375,6 +382,8 @@ pub fn font_document(fd: crate::fontfile::FontData, title: &str) -> Result<Docum
         weight: fd.info.weight,
         italic: fd.info.italic,
         italic_angle: fd.info.italic_angle as f64,
+        // The font's ligatures and the other features it has, as rules to keep and add to.
+        features: fd.ligatures.iter().map(|(from, to)| ("liga".to_string(), from.clone(), to.clone())).chain(fd.features.iter().cloned()).collect(),
     };
     doc.font = Some(Box::new(fp.clone()));
     for g in fd.glyphs.iter().filter(|g| g.name != ".notdef").take(1500) {
@@ -404,7 +413,7 @@ pub fn font_document(fd: crate::fontfile::FontData, title: &str) -> Result<Docum
 
 impl App {
     /// The font of the document in view, if it is one.
-    fn font_project(&self) -> Option<FontProject> {
+    pub(crate) fn font_project(&self) -> Option<FontProject> {
         self.tab().and_then(|t| t.doc.font.as_deref().cloned())
     }
 
@@ -508,29 +517,16 @@ impl App {
                 });
             }
         });
-        fold_section(ui, &pal, "font-kerning", "Interletrado", false, |ui| {
-            crate::theme::note(ui, "Pares de letras que se acercan (negativo) o se separan: escribe las dos letras y el valor en unidades de la fuente.");
-            let mut remove = None;
-            for (i, (a, b, v)) in fp.kerning.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(a).desired_width(54.0));
-                    ui.add(egui::TextEdit::singleline(b).desired_width(54.0));
-                    crate::theme::num_field!(ui, v, -2000.0..=2000.0, ui.add(crate::units::Num::new(v).range(-2000.0..=2000.0).speed(1.0).max_decimals(0)));
-                    if ui.small_button("−").clicked() {
-                        remove = Some(i);
-                    }
-                });
-            }
-            if let Some(i) = remove {
-                fp.kerning.remove(i);
-            }
-            if ui.button("+ Par").tip("Un par nuevo (A y V, con −60)").clicked() {
-                fp.kerning.push(("A".into(), "V".into(), -60.0));
-            }
-        });
+        // Spacing, kerning, the OpenType features, accented letters and SVG drawings (src/fontmore.rs
+        // and src/fontmoreui.rs): what changes the Lienzos is asked for and done once all are drawn.
+        let mut acts: Vec<crate::fontmoreui::FontAct> = vec![];
+        self.font_spacing_card(ui, &fp, &mut acts);
+        self.font_kerning_card(ui, &mut fp);
+        self.font_features_card(ui, &mut fp, &mut acts);
+        self.font_accents_card(ui, &fp, &mut acts);
+        self.font_svg_card(ui, &fp, &mut acts);
         section(ui, &pal, "Vista previa", None, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut fp.preview).desired_width(f32::INFINITY));
-            self.font_preview(ui, &fp);
+            self.font_preview_card(ui, &mut fp);
         });
         section(ui, &pal, "Exportar", None, |ui| {
             // The format, then its own options (each format's, as font editors offer them).
@@ -642,58 +638,9 @@ impl App {
                 }
             });
         }
-    }
-
-    /// The preview: the text set in the font as it is now.
-    fn font_preview(&mut self, ui: &mut egui::Ui, fp: &FontProject) {
-        let w = ui.available_width();
-        let (r, _) = ui.allocate_exact_size(Vec2::new(w, 64.0), egui::Sense::hover());
-        ui.painter().rect_filled(r, 8.0, egui::Color32::WHITE);
-        let Some(tab) = self.tab() else { return };
-        let doc = &tab.doc;
-        let key = (fp.preview.clone(), tab.rev, (w * 2.0) as u32);
-        let tex_id = egui::Id::unique("font-preview-tex");
-        let cached: Option<((String, u64, u32), egui::TextureHandle)> = ui.data(|d| d.get_temp(tex_id));
-        let tex = match cached {
-            Some((k, t)) if k == key => t,
-            _ => {
-                // Each glyph's outline at the size that fits, side by side, kerned.
-                let (pw, ph) = ((w * 2.0) as u32, 128u32);
-                let Some(mut pm) = tiny_skia::Pixmap::new(pw.max(2), ph) else { return };
-                let scale = ph as f64 * 0.62 / fp.upm.max(1.0);
-                let base = ph as f64 * 0.74;
-                let mut x = 8.0;
-                let mut prev: Option<String> = None;
-                for c in fp.preview.chars() {
-                    let Some(g) = fp.glyphs.iter().find(|g| g.unicodes.contains(&(c as u32))) else {
-                        x += fp.upm * 0.3 * scale;
-                        continue;
-                    };
-                    if let Some(p) = &prev {
-                        if let Some((_, _, v)) = fp.kerning.iter().find(|(a, b, _)| a == p && *b == g.name) {
-                            x += v * scale;
-                        }
-                    }
-                    let Some(pi) = doc.pages.iter().position(|p| p.id == g.page) else { continue };
-                    let out = glyph_outline(doc, pi, fp);
-                    let a = kurbo::Affine::new([scale, 0.0, 0.0, -scale, x, base]);
-                    let path = a * out;
-                    if let Some(sp) = crate::render::to_skia_path(&path) {
-                        crate::paints::fill_path(&mut pm, &sp, &path, &Paint::Solid(Rgba::BLACK), kurbo::Shape::bounding_box(&path), kurbo::Affine::IDENTITY, None);
-                    }
-                    x += doc.pages[pi].w * scale;
-                    prev = Some(g.name.clone());
-                    if x > pw as f64 {
-                        break;
-                    }
-                }
-                let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
-                let t = ui.ctx().load_texture("font-preview", img, egui::TextureOptions::LINEAR);
-                ui.data_mut(|d| d.insert_temp(tex_id, (key, t.clone())));
-                t
-            }
-        };
-        ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        for a in acts {
+            self.font_act(a);
+        }
     }
 
     /// Writes the font as `ext` (ttf, otf or woff) where the person chooses.
@@ -881,6 +828,7 @@ impl App {
     /// format, and «Exportar…», which asks for the folder the files go to.
     pub(crate) fn font_family_window(&mut self, ctx: &egui::Context) {
         self.font_family_test(ctx);
+        self.font_preview_window(ctx);
         let Some(mut st) = ctx.data(|d| d.get_temp::<Option<FamilyExport>>(family_key())).flatten() else { return };
         let pal = self.pal;
         let titles: Vec<String> = st.members.iter().map(|m| self.docs.get(m.doc).map(|t| t.title()).unwrap_or_default()).collect();

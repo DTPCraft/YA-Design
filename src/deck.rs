@@ -103,11 +103,23 @@ pub struct Deck {
     pub mouse_nav: bool,
     /// Behind the Lienzo.
     pub background: Rgba,
+    /// Seconds each view stays before moving on by itself, for the views without a time of their
+    /// own (0: they wait for a key or a click).
+    pub auto_default: f64,
+    /// A thin progress line along the bottom, shown and in the web page.
+    pub progress: bool,
+    /// The web page carries the views' notes (N shows them).
+    pub html_notes: bool,
+    /// The time planned for the whole presentation, in minutes (0: none): the presenter's clock
+    /// shows it and turns amber and red as it runs out.
+    pub plan_minutes: f64,
+    /// The PDF's slides, pixels wide.
+    pub pdf_width: u32,
 }
 
 impl Default for Deck {
     fn default() -> Self {
-        Deck { frames: vec![], aspect: 16.0 / 9.0, loops: false, default_transition: Transition::Flight, default_duration: 1.0, default_ease: 1, nav_bar: true, frame_list: true, mouse_nav: true, background: Rgba::hex(0x111111) }
+        Deck { frames: vec![], aspect: 16.0 / 9.0, loops: false, default_transition: Transition::Flight, default_duration: 1.0, default_ease: 1, nav_bar: true, frame_list: true, mouse_nav: true, background: Rgba::hex(0x111111), auto_default: 0.0, progress: true, html_notes: false, plan_minutes: 0.0, pdf_width: 1920 }
     }
 }
 
@@ -149,7 +161,7 @@ pub struct Cam {
 }
 
 impl Cam {
-    fn of(f: &DeckFrame) -> Cam {
+    pub(crate) fn of(f: &DeckFrame) -> Cam {
         Cam { cx: f.cx, cy: f.cy, w: f.w.max(1.0), angle: f.angle }
     }
     /// Between two cameras: the zoom by its logarithm, so the flight feels even (and goes out
@@ -168,7 +180,7 @@ impl Cam {
         Cam { cx: a.cx + (b.cx - a.cx) * t, cy: a.cy + (b.cy - a.cy) * t, w: (a.w.ln() + (b.w.ln() - a.w.ln()) * t).exp() * lift, angle: a.angle + da * t }
     }
     /// From the Lienzo to a screen rectangle `r` (the view filling it, its proportions kept).
-    fn to_screen(&self, r: Rect, aspect: f64) -> kurbo::Affine {
+    pub(crate) fn to_screen(&self, r: Rect, aspect: f64) -> kurbo::Affine {
         let h = self.w / aspect.max(0.1);
         let s = (r.width() as f64 / self.w).min(r.height() as f64 / h);
         kurbo::Affine::translate((r.center().x as f64, r.center().y as f64)) * kurbo::Affine::scale(s) * kurbo::Affine::rotate(-self.angle.to_radians()) * kurbo::Affine::translate((-self.cx, -self.cy))
@@ -183,6 +195,8 @@ pub struct Show {
     /// The Lienzos drawn once (the flights), and the view at rest drawn sharp.
     pages: Vec<Option<(egui::TextureHandle, f64)>>,
     sharp: Option<(usize, egui::TextureHandle)>,
+    /// The presenter's console, the black screen, the overview and the clock (src/deckmore.rs).
+    pub more: crate::deckmore::ShowMore,
 }
 
 /// The four corners of a frame on its Lienzo.
@@ -202,7 +216,12 @@ pub fn html(tab: &crate::app::DocTab, deck: &Deck) -> String {
         .frames
         .iter()
         .filter(|f| f.page == page)
-        .map(|f| format!("{{cx:{:.3},cy:{:.3},w:{:.3},a:{:.3},d:{:.3},e:{},auto:{:.3},n:{},t:{},z:{:.1},l:{}}}", f.cx, f.cy, f.w.max(1.0), f.angle, f.duration.max(0.0), f.ease, f.auto.max(0.0), serde_json::to_string(&f.name).unwrap_or_default(), f.transition.code(), f.zoom, f.in_list))
+        .map(|f| {
+            // The notes only go in when the person asks (the audience could read them with N).
+            let js = |s: &str| serde_json::to_string(s).unwrap_or_default().replace('<', "\\u003c");
+            let notes = if deck.html_notes { js(&f.notes) } else { "\"\"".to_string() };
+            format!("{{cx:{:.3},cy:{:.3},w:{:.3},a:{:.3},d:{:.3},e:{},auto:{:.3},n:{},t:{},z:{:.1},l:{},o:{}}}", f.cx, f.cy, f.w.max(1.0), f.angle, f.duration.max(0.0), f.ease, f.auto.max(0.0), js(&f.name), f.transition.code(), f.zoom, f.in_list, notes)
+        })
         .collect();
     let bg = format!("#{:02x}{:02x}{:02x}", (deck.background.r * 255.0).round() as u8, (deck.background.g * 255.0).round() as u8, (deck.background.b * 255.0).round() as u8);
     let (vw, vh) = (1600.0, 1600.0 / deck.aspect.max(0.1));
@@ -220,23 +239,29 @@ svg{{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}}
 #bar{{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:6px;align-items:center;padding:6px 10px;border-radius:14px;background:rgba(30,30,32,.72);color:#eee;font-size:13px;opacity:0;transition:opacity .3s}}
 body:hover #bar{{opacity:1}}
 #bar button{{background:none;border:0;color:#eee;font-size:16px;cursor:pointer;padding:2px 8px}}
+#prog{{position:fixed;left:0;bottom:0;height:3px;width:0;background:#0a84ff;transition:width .3s;pointer-events:none}}
+#notes{{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);max-width:72%;padding:10px 16px;border-radius:12px;background:rgba(30,30,32,.9);color:#eee;font-size:15px;line-height:1.4;white-space:pre-wrap;display:none}}
 </style></head>
 <body>
 <svg id="s" viewBox="0 0 {vw:.0} {vh:.0}" preserveAspectRatio="xMidYMid meet"><g id="cam">{inner}</g></svg>
-<div id="veil"></div><div id="list"></div>
-<div id="bar"><button id="m" title="Vistas">☰</button><button id="p" title="Anterior">‹</button><span id="n"></span><button id="x" title="Siguiente">›</button><button id="f" title="Pantalla completa">⤢</button></div>
+<div id="veil"></div><div id="list"></div><div id="prog"></div><div id="notes"></div>
+<div id="bar"><button id="m" title="Vistas">☰</button><button id="p" title="Anterior">‹</button><span id="n"></span><button id="x" title="Siguiente">›</button><button id="o" title="Notas (N)">✎</button><button id="f" title="Pantalla completa">⤢</button></div>
 <script>
-const F=[{frames}], W={vw:.3}, H={vh:.3}, LOOP={loops}, BAR={bar}, LIST={list}, MOUSE={mouse};
-const cam=document.getElementById('cam'), n=document.getElementById('n'), veil=document.getElementById('veil'), svg=document.getElementById('s');
-let at=0, cur=F.length?Object.assign({{}},F[0]):{{cx:W/2,cy:H/2,w:W,a:0}}, timer=null, anim=0;
+const F=[{frames}], W={vw:.3}, H={vh:.3}, LOOP={loops}, BAR={bar}, LIST={list}, MOUSE={mouse}, AUTO={auto:.3}, PROG={prog}, NOTES={notes};
+const cam=document.getElementById('cam'), n=document.getElementById('n'), veil=document.getElementById('veil'), svg=document.getElementById('s'), prog=document.getElementById('prog'), notes=document.getElementById('notes');
+let at=0, cur=F.length?Object.assign({{}},F[0]):{{cx:W/2,cy:H/2,w:W,a:0}}, timer=null, anim=0, wantNotes=false, swiped=false, drag=null;
 if(!BAR)document.getElementById('bar').style.display='none';
 if(!LIST)document.getElementById('m').style.display='none';
+if(!NOTES)document.getElementById('o').style.display='none';
+function show(i){{const b=F[i];n.textContent=(i+1)+' / '+F.length+(b.n?' · '+b.n:'');if(PROG)prog.style.width=((i+1)/F.length*100)+'%';notes.textContent=b.o||'';notes.style.display=(wantNotes&&b.o)?'block':'none';try{{history.replaceState(null,'','#'+(i+1));}}catch(e){{}}}}
+function toggleNotes(){{if(!NOTES)return;wantNotes=!wantNotes;notes.style.display=(wantNotes&&F[at]&&F[at].o)?'block':'none';}}
+function later(b){{const a=b.auto>0?b.auto:AUTO;if(a>0&&(at+1<F.length||LOOP))timer=setTimeout(()=>go(at+1),a*1000);}}
 function ease(k,t){{t=Math.max(0,Math.min(1,t));if(k==0)return t;if(k==2){{const c=1.6;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2);}}if(k==3)return t*t*t;if(k==4)return 1-Math.pow(1-t,3);if(k==5)return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;return t*t*(3-2*t);}}
 function put(c){{const s=Math.min(W/c.w,H/(c.w*H/W));cam.setAttribute('transform','translate('+W/2+' '+H/2+') scale('+s+') rotate('+(-c.a)+') translate('+(-c.cx)+' '+(-c.cy)+')');}}
 function go(i){{if(!F.length)return;if(i<0)i=0;if(i>=F.length)i=LOOP?0:F.length-1;const a=Object.assign({{}},cur),b=F[i],d=Math.max(.01,b.d)*1000,t0=performance.now(),run=++anim;
 let da=b.a-a.a;while(da>180)da-=360;while(da<-180)da+=360;const dist=Math.hypot(b.cx-a.cx,b.cy-a.cy),far=b.t==0?Math.min(dist/Math.max(a.w,b.w),2)*Math.max(-.9,Math.min(2,b.z/100)):0;
-at=i;n.textContent=(i+1)+' / '+F.length+(b.n?' · '+b.n:'');clearTimeout(timer);svg.style.opacity=1;veil.style.opacity=0;
-function done(){{cur=Object.assign({{}},b);put(cur);svg.style.opacity=1;veil.style.opacity=0;if(b.auto>0)timer=setTimeout(()=>go(at+1),b.auto*1000);}}
+at=i;show(i);clearTimeout(timer);svg.style.opacity=1;veil.style.opacity=0;
+function done(){{cur=Object.assign({{}},b);put(cur);svg.style.opacity=1;veil.style.opacity=0;later(b);}}
 if(b.t==4||b.d<=0){{done();return;}}
 function step(now){{if(run!=anim)return;const k=Math.min(1,(now-t0)/d),t=ease(b.e,k);
 if(b.t==2){{if(k<.5){{svg.style.opacity=1-2*k;}}else{{put(b);svg.style.opacity=2*k-1;}}}}
@@ -248,18 +273,25 @@ const list=document.getElementById('list');
 F.forEach((f,i)=>{{if(!f.l)return;const d=document.createElement('div');d.textContent=(i+1)+'. '+(f.n||'Vista '+(i+1));d.onclick=e=>{{e.stopPropagation();list.style.display='none';go(i);}};list.appendChild(d);}});
 document.getElementById('m').onclick=e=>{{e.stopPropagation();list.style.display=list.style.display=='block'?'none':'block';}};
 if(MOUSE){{svg.addEventListener('wheel',e=>{{e.preventDefault();anim++;cur.w*=Math.exp(e.deltaY*.0015);put(cur);}},{{passive:false}});
-let drag=null;svg.addEventListener('mousedown',e=>{{drag={{x:e.clientX,y:e.clientY,c:Object.assign({{}},cur),moved:false}};}});
+svg.addEventListener('mousedown',e=>{{drag={{x:e.clientX,y:e.clientY,c:Object.assign({{}},cur),moved:false}};}});
 window.addEventListener('mousemove',e=>{{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>4)drag.moved=true;if(!drag.moved)return;anim++;const r=svg.getBoundingClientRect(),s=Math.min(r.width/W,r.height/H)*Math.min(W/drag.c.w,H/(drag.c.w*H/W)),ang=drag.c.a*Math.PI/180;
 cur.cx=drag.c.cx-(dx*Math.cos(ang)-dy*Math.sin(ang))/s;cur.cy=drag.c.cy-(dx*Math.sin(ang)+dy*Math.cos(ang))/s;put(cur);}});
 window.addEventListener('mouseup',e=>{{setTimeout(()=>{{drag=null;}},0);}});}}
-document.addEventListener('keydown',e=>{{if(['ArrowRight','ArrowDown','PageDown',' ','Enter'].includes(e.key)){{go(at+1);e.preventDefault();}}else if(['ArrowLeft','ArrowUp','PageUp','Backspace'].includes(e.key)){{go(at-1);e.preventDefault();}}else if(e.key=='Home')go(0);else if(e.key=='End')go(F.length-1);else if(e.key=='f')full();}});
-document.getElementById('s').addEventListener('click',e=>{{if(drag&&drag.moved)return;go(e.shiftKey?at-1:at+1);}});
-var drag=null;
+document.addEventListener('keydown',e=>{{if(['ArrowRight','ArrowDown','PageDown',' ','Enter'].includes(e.key)){{go(at+1);e.preventDefault();}}else if(['ArrowLeft','ArrowUp','PageUp','Backspace'].includes(e.key)){{go(at-1);e.preventDefault();}}else if(e.key=='Home')go(0);else if(e.key=='End')go(F.length-1);else if(e.key=='f')full();else if(e.key=='n'||e.key=='N')toggleNotes();}});
+document.getElementById('s').addEventListener('click',e=>{{if(swiped||(drag&&drag.moved))return;go(e.shiftKey?at-1:at+1);}});
+// A swipe moves on (to the left) or back (to the right), on a touch screen.
+let tx=null,ty=null;
+svg.addEventListener('touchstart',e=>{{if(e.touches.length!=1){{tx=null;return;}}tx=e.touches[0].clientX;ty=e.touches[0].clientY;}},{{passive:true}});
+svg.addEventListener('touchend',e=>{{if(tx===null)return;const t=e.changedTouches[0],dx=t.clientX-tx,dy=t.clientY-ty;tx=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.4){{swiped=true;setTimeout(()=>{{swiped=false;}},400);go(dx<0?at+1:at-1);}}}},{{passive:true}});
 document.getElementById('p').onclick=e=>{{e.stopPropagation();go(at-1);}};
 document.getElementById('x').onclick=e=>{{e.stopPropagation();go(at+1);}};
+document.getElementById('o').onclick=e=>{{e.stopPropagation();toggleNotes();}};
 function full(){{if(!document.fullscreenElement)document.documentElement.requestFullscreen();else document.exitFullscreen();}}
 document.getElementById('f').onclick=e=>{{e.stopPropagation();full();}};
-put(cur);n.textContent=F.length?('1 / '+F.length+(F[0].n?' · '+F[0].n:'')):'';if(F.length&&F[0].auto>0)timer=setTimeout(()=>go(1),F[0].auto*1000);
+// A link ending in #3 opens at the third view.
+let s0=(parseInt(location.hash.slice(1))||1)-1;if(s0<0||s0>=F.length)s0=0;
+if(F.length){{at=s0;cur=Object.assign({{}},F[s0]);}}
+put(cur);if(F.length){{show(at);later(F[at]);}}else n.textContent='';
 </script></body></html>
 "#,
         loops = deck.loops,
@@ -267,6 +299,9 @@ put(cur);n.textContent=F.length?('1 / '+F.length+(F[0].n?' · '+F[0].n:'')):'';i
         bar = deck.nav_bar,
         list = deck.frame_list,
         mouse = deck.mouse_nav,
+        auto = deck.auto_default.max(0.0),
+        prog = deck.progress,
+        notes = deck.html_notes,
     )
 }
 
@@ -391,7 +426,12 @@ impl App {
         let before = d.clone();
         let page = self.tab().map(|t| t.page).unwrap_or(0);
         let mut present = false;
+        let mut present_notes = false;
+        let mut present_from: Option<usize> = None;
         let mut export = false;
+        let mut export_pdf = false;
+        let mut dup_sel = false;
+        let mut remove_sel = false;
         let mut add_view = false;
         section(ui, &pal, "Presentación", None, |ui| {
             crate::theme::note(ui, "Pon el contenido en el Lienzo y marca vistas: la cámara vuela de una a otra acercándose, girando y desplazándose. Con la herramienta Vistas, arrastra en el Lienzo para marcar una.");
@@ -399,8 +439,16 @@ impl App {
                 if crate::dialogs_ui::primary(ui, &pal, "Presentar") {
                     present = true;
                 }
-                if ui.button("Exportar página web…").tip("Un archivo HTML que cualquier navegador muestra igual: teclas, clic o la barra para avanzar").clicked() {
+                if ui.button("Con notas").tip("Presenta con la consola del presentador: la vista de ahora, la siguiente, las notas y el reloj (tecla P)").clicked() {
+                    present_notes = true;
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Página web…").tip("Un archivo HTML que cualquier navegador muestra igual: teclas, deslizar con el dedo, clic o la barra para avanzar").clicked() {
                     export = true;
+                }
+                if ui.button("PDF…").tip("Un PDF con una diapositiva por vista, en la proporción de la presentación").clicked() {
+                    export_pdf = true;
                 }
             });
             // The presentation's proportions (every view keeps them).
@@ -422,6 +470,9 @@ impl App {
                 d.aspect = ratio as f64;
             }
             crate::theme::checkbox(ui, &mut d.loops, "Al terminar, volver al principio");
+            pslider(ui, "Avanzar sola cada", &mut d.auto_default, 0.0..=60.0, " s", 0, false).tip("Las vistas pasan solas a la siguiente tras este tiempo (cada vista puede tener el suyo). 0: esperan una tecla o un clic. La tecla A lo pausa al presentar");
+            pslider(ui, "Tiempo previsto", &mut d.plan_minutes, 0.0..=180.0, " min", 0, false).tip("El reloj del presentador se pone ámbar y rojo al acercarse y pasar este tiempo. 0: sin plan");
+            ui.label(RichText::new(crate::deckmore::total_text(&d)).size(11.0).color(pal.muted));
         });
         // The defaults for new views and the player's options.
         crate::theme::fold_section(ui, &pal, "deck-defaults", "Transición por omisión", false, |ui| {
@@ -451,7 +502,13 @@ impl App {
             }
         });
         crate::theme::fold_section(ui, &pal, "deck-player", "Reproductor", false, |ui| {
-            for (label, v, tip) in [("Barra de navegación", &mut d.nav_bar, "Anterior, siguiente y pantalla completa al pasar el puntero"), ("Lista de vistas", &mut d.frame_list, "Un menú con las vistas para saltar a cualquiera"), ("Zoom y desplazamiento con el ratón", &mut d.mouse_nav, "La rueda acerca y aleja; arrastrar mueve la vista")] {
+            for (label, v, tip) in [
+                ("Barra de navegación", &mut d.nav_bar, "Anterior, siguiente y pantalla completa al pasar el puntero"),
+                ("Lista de vistas", &mut d.frame_list, "Un menú con las vistas para saltar a cualquiera"),
+                ("Zoom y desplazamiento con el ratón", &mut d.mouse_nav, "La rueda acerca y aleja; arrastrar mueve la vista"),
+                ("Barra de progreso", &mut d.progress, "Una línea fina abajo que avanza con las vistas, al presentar y en la página web"),
+                ("Notas en la página web", &mut d.html_notes, "La página lleva las notas de cada vista y la tecla N (o su botón) las muestra. Quien reciba el archivo podrá leerlas"),
+            ] {
                 crate::theme::checkbox(ui, v, label).on_hover_text(tip);
             }
             ui.horizontal(|ui| {
@@ -460,37 +517,11 @@ impl App {
             });
         });
         section(ui, &pal, "Vistas", None, |ui| {
-            let mut swap: Option<(usize, usize)> = None;
-            let mut remove = None;
-            let n = d.frames.len();
-            for (i, f) in d.frames.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    let on = self.deck_sel == Some(i);
-                    if ui.selectable_label(on, format!("{}", i + 1)).clicked() {
-                        self.deck_sel = Some(i);
-                    }
-                    ui.add(egui::TextEdit::singleline(&mut f.name).desired_width((ui.available_width() - 132.0).max(40.0)));
-                    if ui.add_enabled(i > 0, egui::Button::new("↑").small()).tip("Antes").clicked() {
-                        swap = Some((i, i - 1));
-                    }
-                    if ui.add_enabled(i + 1 < n, egui::Button::new("↓").small()).tip("Después").clicked() {
-                        swap = Some((i, i + 1));
-                    }
-                    if ui.small_button("−").tip("Quitar la vista").clicked() {
-                        remove = Some(i);
-                    }
-                });
-            }
-            if let Some((a, b)) = swap {
-                d.frames.swap(a, b);
-                self.deck_sel = Some(b);
-            }
-            if let Some(i) = remove {
-                d.frames.remove(i);
-                self.deck_sel = None;
-            }
+            crate::theme::note(ui, "Cada miniatura es una vista, en el orden en que se presentan. Un clic la elige, arrástrala para cambiarla de lugar y el botón derecho la duplica, la sube, la baja o la quita.");
             if d.frames.is_empty() {
                 crate::theme::empty_state(ui, &pal, "Ninguna vista todavía", "Arrastra con la herramienta Vistas en el Lienzo, o añade la parte que se ve ahora.");
+            } else {
+                present_from = self.deck_strip_card(ui, &mut d);
             }
             if ui.button("+ Vista de lo que se ve").tip("Una vista con la parte del Lienzo que se ve ahora").clicked() {
                 add_view = true;
@@ -499,6 +530,10 @@ impl App {
         if let Some(i) = self.deck_sel.filter(|i| *i < d.frames.len()) {
             section(ui, &pal, "Vista elegida", None, |ui| {
                 let f = &mut d.frames[i];
+                ui.horizontal(|ui| {
+                    crate::theme::fit_label(ui, 48.0, "Nombre");
+                    ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(ui.available_width()).hint_text(format!("Vista {}", i + 1)));
+                });
                 egui::Grid::new("deck-frame").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                     for (label, v) in [("X", &mut f.cx), ("Y", &mut f.cy), ("Ancho", &mut f.w)] {
                         ui.label(label);
@@ -546,7 +581,29 @@ impl App {
                         f.page = page;
                     }
                 }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Duplicar").tip("Una copia de esta vista justo después").clicked() {
+                        dup_sel = true;
+                    }
+                    if ui.button("Quitar").tip("Quita esta vista de la presentación").clicked() {
+                        remove_sel = true;
+                    }
+                    if ui.button("Presentar desde aquí").tip("Empieza la presentación en esta vista").clicked() {
+                        present_from = Some(i);
+                    }
+                });
             });
+        }
+        if dup_sel {
+            if let Some(i) = self.deck_sel {
+                self.deck_sel = crate::deckmore::duplicate_frame(&mut d.frames, i);
+            }
+        }
+        if remove_sel {
+            if let Some(i) = self.deck_sel.filter(|i| *i < d.frames.len()) {
+                d.frames.remove(i);
+                self.deck_sel = None;
+            }
         }
         if d != before {
             self.deck_set("Vistas", d.clone());
@@ -557,8 +614,20 @@ impl App {
         if present {
             self.deck_start(0);
         }
+        if present_notes {
+            self.deck_start(0);
+            if let Some(s) = self.deck_show.as_mut() {
+                s.more.presenter = true;
+            }
+        }
+        if let Some(i) = present_from {
+            self.deck_start(i);
+        }
         if export {
             self.deck_export();
+        }
+        if export_pdf {
+            self.deck_export_pdf();
         }
     }
 
@@ -571,7 +640,7 @@ impl App {
             return;
         }
         let f = &d.frames[at.min(d.frames.len() - 1)];
-        self.deck_show = Some(Show { at: at.min(d.frames.len() - 1), from: Cam::of(f), started: now - 10.0, pages: vec![], sharp: None });
+        self.deck_show = Some(Show { at: at.min(d.frames.len() - 1), from: Cam::of(f), started: now - 10.0, pages: vec![], sharp: None, more: crate::deckmore::ShowMore::default() });
     }
 
     fn deck_export(&mut self) {
@@ -618,65 +687,107 @@ impl App {
             _ => 0.0,
         };
         let resting = k >= 1.0;
-        // The keys and clicks.
+        let n_frames = d.frames.len();
+        // The clock starts with the first view shown.
+        if show.more.t0 < 0.0 {
+            show.more.t0 = now;
+        }
+        // The keys and clicks. Besides moving on: P the presenter's console, B a black screen, G
+        // (or Tab) all the views, A pauses moving on by itself, R sets the clock to zero.
         let mut next: Option<isize> = None;
+        let mut jump: Option<usize> = None;
         let mut close = false;
+        let (mut toggle_p, mut toggle_b, mut toggle_o, mut toggle_pause, mut reset_clock, mut clicked) = (false, false, false, false, false, false);
         ctx.input(|i| {
             for e in &i.events {
-                if let egui::Event::Key { key, pressed: true, .. } = e {
+                if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {
                     use egui::Key as K;
+                    if modifiers.command || modifiers.ctrl || modifiers.alt {
+                        continue;
+                    }
                     match key {
                         K::ArrowRight | K::ArrowDown | K::Space | K::PageDown | K::Enter => next = Some(1),
                         K::ArrowLeft | K::ArrowUp | K::PageUp | K::Backspace => next = Some(-1),
                         K::Home => next = Some(-(show.at as isize)),
-                        K::End => next = Some(d.frames.len() as isize - 1 - show.at as isize),
+                        K::End => next = Some(n_frames as isize - 1 - show.at as isize),
+                        K::Escape if show.more.overview => toggle_o = true,
                         K::Escape => close = true,
+                        K::P => toggle_p = true,
+                        K::B => toggle_b = true,
+                        K::G | K::Tab => toggle_o = true,
+                        K::A => toggle_pause = true,
+                        K::R => reset_clock = true,
                         _ => {}
                     }
                 }
             }
-            if i.pointer.primary_clicked() {
+            // A click moves on, except where the console or the overview take it.
+            if i.pointer.primary_clicked() && !show.more.presenter && !show.more.overview {
                 next = Some(if i.modifiers.shift { -1 } else { 1 });
+                clicked = true;
             }
         });
-        if resting && target.auto > 0.0 && now - show.started >= target.duration + target.auto {
+        // The time each view waits (its own, else the presentation's), and how long is left.
+        let wait = if target.auto > 0.0 { target.auto } else { d.auto_default };
+        let next_in = (resting && wait > 0.0 && (show.at + 1 < n_frames || d.loops)).then(|| (target.duration + wait - (now - show.started)).max(0.0));
+        if resting && wait > 0.0 && !show.more.paused && !show.more.black && now - show.started >= target.duration + wait && (show.at + 1 < n_frames || d.loops) {
             next = next.or(Some(1));
         }
         if close {
             return;
         }
-        if let Some(step) = next {
-            let n = d.frames.len() as isize;
-            let mut to = show.at as isize + step;
-            if to >= n {
-                to = if d.loops { 0 } else { n - 1 };
-            }
-            let to = to.max(0) as usize;
-            if to != show.at {
-                show.from = cam;
-                show.at = to;
-                show.started = now;
-                show.sharp = None;
+        if toggle_p {
+            show.more.presenter = !show.more.presenter;
+            show.more.overview = false;
+        }
+        if toggle_o {
+            show.more.overview = !show.more.overview;
+            show.more.presenter = false;
+        }
+        if toggle_b {
+            show.more.black = !show.more.black;
+        }
+        if toggle_pause {
+            show.more.paused = !show.more.paused;
+        }
+        if reset_clock {
+            show.more.t0 = now;
+        }
+        // Over a black screen a click only brings the view back; a key does what it says too.
+        if show.more.black && next.is_some() && !toggle_b {
+            show.more.black = false;
+            if clicked {
+                next = None;
             }
         }
         let page = target.page.min(self.tab().map(|t| t.doc.pages.len().saturating_sub(1)).unwrap_or(0));
-        // The Lienzo drawn once, for the flights (as sharp as a large texture allows).
-        if show.pages.len() <= page {
-            show.pages.resize_with(page + 1, || None);
+        // The Lienzo drawn once, for the flights (as sharp as a large texture allows); with the
+        // console or the overview, every Lienzo the views are on.
+        let mut needed = vec![page];
+        if show.more.presenter || show.more.overview {
+            let last = self.tab().map(|t| t.doc.pages.len().saturating_sub(1)).unwrap_or(0);
+            needed.extend(d.frames.iter().map(|f| f.page.min(last)));
         }
-        if show.pages[page].is_none() {
-            if let Some(tab) = self.tab() {
-                let pg = &tab.doc.pages[page];
-                let scale = (4096.0 / pg.w.max(pg.h).max(1.0)).min(4.0);
-                let ctxr = crate::render::Ctx { doc: &tab.doc, fonts: &self.fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(page as u32 + 1)), grid: None, stitches: false };
-                if let Some(pm) = crate::render::render_page_image(&ctxr, pg, scale, false) {
-                    let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
-                    show.pages[page] = Some((ctx.load_texture(format!("deck-page-{page}"), img, egui::TextureOptions::LINEAR), scale));
+        for page in needed {
+            if show.pages.len() <= page {
+                show.pages.resize_with(page + 1, || None);
+            }
+            if show.pages[page].is_none() {
+                if let Some(tab) = self.tab() {
+                    let pg = &tab.doc.pages[page];
+                    let scale = (4096.0 / pg.w.max(pg.h).max(1.0)).min(4.0);
+                    let ctxr = crate::render::Ctx { doc: &tab.doc, fonts: &self.fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(page as u32 + 1)), grid: None, stitches: false };
+                    if let Some(pm) = crate::render::render_page_image(&ctxr, pg, scale, false) {
+                        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+                        show.pages[page] = Some((ctx.load_texture(format!("deck-page-{page}"), img, egui::TextureOptions::LINEAR), scale));
+                    }
                 }
             }
         }
-        // At rest, the view drawn sharp at the screen's size.
-        if resting && show.sharp.as_ref().is_none_or(|(i, _)| *i != show.at) {
+        // At rest, the view drawn sharp at the screen's size (unless the console or a black
+        // screen cover it).
+        let showing_slide = !show.more.presenter && !show.more.black;
+        if showing_slide && resting && show.sharp.as_ref().is_none_or(|(i, _)| *i != show.at) {
             if let Some(tab) = self.tab() {
                 let pg = &tab.doc.pages[page];
                 let ppp = ctx.pixels_per_point() as f64;
@@ -694,8 +805,9 @@ impl App {
         }
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("deck-show"));
         let painter = ctx.layer_painter(layer);
-        painter.rect_filled(screen, 0.0, Color32::from_rgb((d.background.r * 255.0) as u8, (d.background.g * 255.0) as u8, (d.background.b * 255.0) as u8));
+        painter.rect_filled(screen, 0.0, if show.more.black { Color32::BLACK } else { Color32::from_rgb((d.background.r * 255.0) as u8, (d.background.g * 255.0) as u8, (d.background.b * 255.0) as u8) });
         match (&show.sharp, resting) {
+            _ if !showing_slide => {}
             (Some((i, tex)), true) if *i == show.at => {
                 painter.image(tex.id(), screen, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             }
@@ -720,17 +832,72 @@ impl App {
             }
         }
         // A fade: the view goes dim (to black, or behind the next one) halfway.
-        if fade > 0.0 {
+        if fade > 0.0 && showing_slide {
             let bg = if target.transition == Transition::FadeBlack { Color32::BLACK } else { Color32::from_rgb((d.background.r * 255.0) as u8, (d.background.g * 255.0) as u8, (d.background.b * 255.0) as u8) };
             painter.rect_filled(screen, 0.0, bg.gamma_multiply(fade.clamp(0.0, 1.0)));
         }
-        // Where it is, faintly, at the bottom.
-        let label = format!("{} / {}{}", show.at + 1, d.frames.len(), if target.name.is_empty() { String::new() } else { format!(" · {}", target.name) });
-        painter.text(Pos2::new(screen.center().x, screen.bottom() - 18.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.0), Color32::from_white_alpha(90));
+        // Where it is, faintly, at the bottom, and the thin line of how far it has gone.
+        if showing_slide {
+            let paused = if show.more.paused && wait > 0.0 { " · avance en pausa" } else { "" };
+            let label = format!("{} / {}{}{}", show.at + 1, d.frames.len(), if target.name.is_empty() { String::new() } else { format!(" · {}", target.name) }, paused);
+            painter.text(Pos2::new(screen.center().x, screen.bottom() - 18.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.0), Color32::from_white_alpha(90));
+            if d.progress {
+                let w = screen.width() * (show.at as f32 + 1.0) / d.frames.len().max(1) as f32;
+                painter.rect_filled(Rect::from_min_size(Pos2::new(screen.left(), screen.bottom() - 3.0), Vec2::new(w, 3.0)), 0.0, Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 200));
+            }
+        }
         // The presentation takes the keys and the pointer while it's shown.
         egui::Area::new(egui::Id::unique("deck-show-catch")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
             ui.allocate_exact_size(screen.size(), egui::Sense::click());
         });
+        // The presenter's console or the overview of all the views, over everything.
+        let acts = if show.more.black {
+            vec![]
+        } else if show.more.presenter {
+            crate::deckmore::console(ctx, screen, &self.pal, &d, show.at.min(n_frames - 1), &cam, &show.pages, &show.more, now - show.more.t0, next_in)
+        } else if show.more.overview {
+            crate::deckmore::overview(ctx, screen, &d, show.at.min(n_frames - 1), &show.pages)
+        } else {
+            vec![]
+        };
+        for a in acts {
+            use crate::deckmore::ShowAct as A;
+            match a {
+                A::Next => next = Some(1),
+                A::Jump(i) => {
+                    jump = Some(i);
+                    show.more.overview = false;
+                }
+                A::Close => show.more.presenter = false,
+                A::CloseOverview => show.more.overview = false,
+                A::End => return,
+                A::TogglePause => show.more.paused = !show.more.paused,
+                A::ResetTimer => show.more.t0 = now,
+                A::NotesBigger => show.more.notes_size = (show.more.notes_size + 2.0).min(48.0),
+                A::NotesSmaller => show.more.notes_size = (show.more.notes_size - 2.0).max(10.0),
+            }
+        }
+        // Moving on (after drawing, so a view never shows a frame ahead of its flight).
+        if let Some(step) = next {
+            let n = n_frames as isize;
+            let mut to = show.at as isize + step;
+            if to >= n {
+                to = if d.loops { 0 } else { n - 1 };
+            }
+            let to = to.max(0) as usize;
+            if to != show.at {
+                show.from = cam;
+                show.at = to;
+                show.started = now;
+                show.sharp = None;
+            }
+        }
+        if let Some(j) = jump.filter(|j| *j < n_frames && *j != show.at) {
+            show.from = cam;
+            show.at = j;
+            show.started = now;
+            show.sharp = None;
+        }
         ctx.request_repaint();
         self.deck_show = Some(show);
     }

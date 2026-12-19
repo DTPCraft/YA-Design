@@ -29,11 +29,13 @@ pub struct PackState {
     /// The options panel scrolls to the 3D view once (the checks' pictures).
     pub reveal: bool,
     pub now: f64,
+    /// The production sheet, the dieline's layers and the faces' colour (src/packmore.rs).
+    pub more: crate::packmore::PackMore,
 }
 
 impl Default for PackState {
     fn default() -> Self {
-        PackState { kind: PackKind::TuckReverse, fold: 1.0, yaw: -34.0, pitch: 22.0, anim: None, tex: None, view: None, reveal: false, now: 0.0 }
+        PackState { kind: PackKind::TuckReverse, fold: 1.0, yaw: -34.0, pitch: 22.0, anim: None, tex: None, view: None, reveal: false, now: 0.0, more: Default::default() }
     }
 }
 
@@ -210,33 +212,6 @@ impl App {
         });
         let now = self.pack.now;
         self.notify("El troquel es ahora un grupo de trazados (corte, hendido y pegado) que se editan en Draw y Form.", now);
-    }
-
-    /// Saves the dieline alone: «pdf» (vector, spot inks), «dxf» or «svg».
-    pub(crate) fn pack_export(&mut self, id: u64, ext: &str) {
-        let Some((p, _, _)) = self.pack_of(id) else { return };
-        let net = p.net(&self.fonts);
-        let p = p.clone();
-        let name = format!("{} (troquel)", p.kind.name());
-        let now = self.pack.now;
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        {
-            let Some(path) = crate::fileio::pick_save(&name, ext) else { return };
-            let res = match ext {
-                "dxf" => std::fs::write(&path, pack::dxf(&net)),
-                "svg" => std::fs::write(&path, pack::svg_file(&net, &p)),
-                _ => std::fs::write(&path, pack::pdf(&net, &p)),
-            };
-            match res {
-                Ok(()) => self.notify(format!("Troquel guardado: {}", path.display()), now),
-                Err(e) => self.notify(format!("No se pudo guardar el troquel: {e}"), now),
-            }
-        }
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        {
-            let _ = (net, name);
-            self.notify("Exportar el troquel llegará pronto a esta plataforma.", now);
-        }
     }
 
     /// The artwork on the package's printed side: the page under and over it (all but the
@@ -421,6 +396,12 @@ impl App {
                     p.thickness = mm * MM;
                 }
             });
+            // The board's thickness is allowed for in the measurements, and thick board gets
+            // two lines for each crease.
+            if !p.exact() && p.thickness > 0.0 {
+                ui.label(egui::RichText::new(format!("Compensación: las medidas {} {} mm", if p.inside { "interiores suman" } else { "exteriores restan" }, pack::mm_text(p.thickness))).size(11.0).color(pal.muted)).tip("Con medidas interiores el troquel suma el grosor del material a cada medida; con exteriores lo resta. Se cambia en Medidas.");
+            }
+            crate::theme::checkbox(ui, &mut p.double_crease, "Hendido doble").on_hover_text("Cada hendido recto con dos líneas separadas por el grosor del material, para cartón grueso o microcanal que se rompería con una sola");
             if p != p0 {
                 self.pack_live(id, "Material del envase", |q| *q = p);
             }
@@ -458,18 +439,10 @@ impl App {
         });
         // The package folded.
         section(ui, &pal, "Vista 3D", None, |ui| self.pack_view(ui, id, &p0));
-        section(ui, &pal, "Exportar troquel", None, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (label, ext, tip) in [("PDF", "pdf", "PDF vectorial con las tintas planas Corte y Hendido"), ("DXF", "dxf", "Para mesas de corte y plotters (capas CORTE, HENDIDO y SANGRADO)"), ("SVG", "svg", "Para cortadoras y editores vectoriales")] {
-                    if ui.button(label).tip(tip).clicked() {
-                        self.pack_export(id, ext);
-                    }
-                }
-            });
-            if ui.button("Convertir en objetos").tip("El troquel como trazados editables en Draw y Form").clicked() {
-                self.pack_expand(id);
-            }
-        });
+        // The faces' art, the dieline's layers for the cutter, and the production sheet.
+        self.pack_faces_card(ui, id);
+        self.pack_export_card(ui, id);
+        self.pack_sheet_card(ui, id);
     }
 
     /// The «Vista 3D» card: the package folded, with the artwork on its faces.

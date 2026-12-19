@@ -1068,6 +1068,9 @@ pub struct App {
     pub dock_focus: Option<u8>,
     /// The Layers sidebar's tab (Form: 0 layers, 1 pages).
     pub left_tab: u8,
+    /// The pen of a tablet or a stylus: its pressure now, and each drawing tool's options for it
+    /// (src/pressure.rs).
+    pub pressure: crate::pressure::Pressure,
 }
 
 impl App {
@@ -1237,6 +1240,7 @@ impl App {
             rail_rect: Rect::NOTHING,
             dock_focus: None,
             left_tab: 0,
+            pressure: Default::default(),
         };
         let mut opened = false;
         for p in open {
@@ -1721,6 +1725,8 @@ impl eframe::App for App {
         self.tool_test_step(&ctx);
         // YADESIGN_TEST=mezclar…, =orient… and =pagedrag… (src/blends.rs, src/pagemove.rs).
         self.blend_test();
+        // Form: the live check's requests, Vínculos' file window, YADESIGN_TEST=formrev:… (src/formtest.rs).
+        self.form_step(&ctx);
         // YADESIGN_TEST=corte… (src/cutting.rs).
         self.cut_test(&ctx);
         self.filters_test_step(&ctx);
@@ -1729,9 +1735,14 @@ impl eframe::App for App {
         self.text_stroke_test();
         self.page_drag_test();
         self.pen_test_step();
+        // The pen's pressure read for this frame's tools (and YADESIGN_TEST=pluma:presion…).
+        crate::pressure::frame(self, &ctx);
         self.overflow_test_step(&ctx);
         self.opciones_test_step(&ctx);
+        self.pulido_test(&ctx);
         self.unify_test(&ctx);
+        // Graph, Board, Code, Math and Trace's later additions: file windows and YADESIGN_TEST=m1:…
+        self.modulos1_test(&ctx);
         // Pixel: an opened picture closes when it's gone, on another Lienzo or in another mode
         // (and YADESIGN_TEST=pic…, src/picture.rs).
         self.picture_step(&ctx);
@@ -1740,8 +1751,13 @@ impl eframe::App for App {
         self.pixfx_test(&ctx);
         self.guide_watch();
         self.guide_test_step(&ctx);
+        self.chart_look_test(&ctx);
+        self.chart_step(&ctx);
         self.font_family_window(&ctx);
+        self.modulos2_test_step(&ctx);
         self.stitch_frame(&ctx);
+        self.stitch_test_step(&ctx);
+        self.motif_test(&ctx); // YADESIGN_TEST=motivos… (src/motifedit.rs)
         // Trace: the picture to trace, the trace being made in the background and the finished
         // one shown over the picture.
         self.trace_step(&ctx);

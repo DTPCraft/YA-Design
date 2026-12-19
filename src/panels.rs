@@ -438,6 +438,12 @@ impl App {
     }
 
     pub(crate) fn pages_panel(&mut self, ui: &mut egui::Ui) {
+        // Form's documents: spreads, masters to drag, sections and Lienzos dragged into another
+        // order (src/formpages.rs).
+        if self.tab().is_some_and(|t| t.doc.kind == crate::model::DocKind::Layout && !t.masters_view) {
+            self.form_pages_panel(ui);
+            return;
+        }
         let pal = self.pal;
         let ctx = ui.ctx().clone();
         let mut act: Option<Action> = None;
@@ -527,7 +533,7 @@ impl App {
                             }
                             ui.separator();
                             let masters: Vec<String> = self.docs[ai].doc.masters.iter().map(|m| m.name.clone()).collect();
-                            if ui.button("Aplicar [Ninguna]").clicked() {
+                            if ui.button("Aplicar [Ninguno]").clicked() {
                                 self.docs[ai].page = pi;
                                 act = Some(Action::ApplyMaster(None));
                                 ui.close();

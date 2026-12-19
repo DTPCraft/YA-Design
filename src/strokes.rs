@@ -1107,6 +1107,12 @@ pub fn stroke_bounds(path: &BezPath, st: &StrokeStyle) -> Rect {
     } else {
         w / 2.0
     };
+    // Motifs along the line reach as far as they go (src/motifkinds.rs).
+    let reach = match &st.motif {
+        Some(m) if m.keep_line || matches!(m.kit, Some(crate::motifkinds::MotifKit::Pen(_))) => reach.max(crate::motifkinds::reach(m, st, path)),
+        Some(m) => crate::motifkinds::reach(m, st, path),
+        None => reach,
+    };
     let mut b = g.inflate(reach, reach);
     if reach <= 0.0 {
         return b;

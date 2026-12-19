@@ -16,15 +16,16 @@ pub enum Val {
 }
 
 impl Val {
-    fn num(&self) -> Result<f64, String> {
+    pub(crate) fn num(&self) -> Result<f64, String> {
         match self {
             Val::Num(v) => Ok(*v),
             Val::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
             Val::Text(t) if t.trim().is_empty() => Ok(0.0),
-            Val::Text(t) => crate::chart::parse_number(t).ok_or_else(|| "#VALOR!".to_string()),
+            // A date typed in a cell counts as its number of days (so dates subtract).
+            Val::Text(t) => crate::chart::parse_number(t).or_else(|| crate::boardfmt::parse_date(t)).ok_or_else(|| "#VALOR!".to_string()),
         }
     }
-    fn truth(&self) -> Result<bool, String> {
+    pub(crate) fn truth(&self) -> Result<bool, String> {
         match self {
             Val::Bool(b) => Ok(*b),
             Val::Num(v) => Ok(*v != 0.0),
@@ -35,7 +36,7 @@ impl Val {
             },
         }
     }
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         match self {
             Val::Num(v) => fmt_num(*v),
             Val::Text(t) => t.clone(),
@@ -225,9 +226,24 @@ pub fn col_name(c: usize) -> String {
     s.iter().rev().collect()
 }
 
-/// What a cell shows: its text, or what its formula computes.
+/// What a cell holds: its number, its text or truth (a formula's result), or its error.
+pub(crate) fn value(t: &TableData, r: usize, c: usize) -> Result<Val, String> {
+    let mut stack = vec![];
+    eval_cell(t, r, c, &mut stack)
+}
+
+/// What a cell shows: its text, or what its formula computes; a number in the cell's own format
+/// (money, percentage, date…) when it has one.
 pub fn display(t: &TableData, r: usize, c: usize) -> String {
     let raw = t.cell(r, c);
+    // Its own format, or the date a formula like HOY() or FECHA() makes.
+    let own = crate::boardfmt::format_of(t, r, c);
+    let auto = if own.is_none() && raw.starts_with('=') { crate::boardfmt::auto_format(raw) } else { None };
+    if let Some(f) = own.or(auto.as_ref()) {
+        if let Some(s) = crate::boardfmt::formatted(t, r, c, f) {
+            return s;
+        }
+    }
     if !raw.starts_with('=') {
         return raw.to_string();
     }
@@ -275,10 +291,10 @@ struct Parser<'a> {
     stack: &'a mut Vec<(usize, usize)>,
 }
 
-/// An argument: one value, or the values of a range.
-enum Arg {
+/// An argument: one value, or the values of a range (row by row) and how many columns it has.
+pub(crate) enum Arg {
     One(Val),
-    Many(Vec<Val>),
+    Many(Vec<Val>, usize),
 }
 
 impl Parser<'_> {
@@ -400,7 +416,7 @@ impl Parser<'_> {
     fn primary(&mut self) -> Result<Val, String> {
         match self.arg()? {
             Arg::One(v) => Ok(v),
-            Arg::Many(_) => Err("#VALOR!".into()),
+            Arg::Many(..) => Err("#VALOR!".into()),
         }
     }
     /// A cell reference at the cursor (A1, $B$12): its row and column.
@@ -439,8 +455,8 @@ impl Parser<'_> {
                 break;
             }
         }
-        // A function name follows with «(», not digits.
-        if digits == 0 || row == 0 || self.s.get(j).is_some_and(|c| c.is_alphanumeric()) {
+        // A function name follows with «(», not digits (LOG10 is a function, not a cell).
+        if digits == 0 || row == 0 || self.s.get(j).is_some_and(|c| c.is_alphanumeric() || *c == '(') {
             self.i = start;
             return None;
         }
@@ -449,6 +465,27 @@ impl Parser<'_> {
     }
     fn value_at(&mut self, r: usize, c: usize) -> Result<Val, String> {
         eval_cell(self.t, r, c, self.stack)
+    }
+    /// After an argument that failed: on to the next «;», «,» or «)» outside brackets and quotes.
+    fn skip_to_delimiter(&mut self) {
+        let (mut depth, mut quoted) = (0i32, false);
+        while let Some(ch) = self.s.get(self.i).copied() {
+            if quoted {
+                quoted = ch != '"';
+            } else if ch == '"' {
+                quoted = true;
+            } else if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                if depth == 0 {
+                    return;
+                }
+                depth -= 1;
+            } else if (ch == ';' || ch == ',') && depth == 0 {
+                return;
+            }
+            self.i += 1;
+        }
     }
     fn arg(&mut self) -> Result<Arg, String> {
         self.skip();
@@ -523,10 +560,13 @@ impl Parser<'_> {
                     let mut out = vec![];
                     for r in r0.min(r1)..=r0.max(r1) {
                         for c in c0.min(c1)..=c0.max(c1) {
-                            out.push(self.value_at(r, c)?);
+                            let v = self.value_at(r, c)?;
+                            // An empty cell in a range is nothing (not a zero): it isn't counted,
+                            // averaged or taken as a smallest value.
+                            out.push(if r < self.t.rows && c < self.t.cols && self.t.cell(r, c).trim().is_empty() { Val::Text(String::new()) } else { v });
                         }
                     }
-                    return Ok(Arg::Many(out));
+                    return Ok(Arg::Many(out, c0.max(c1) - c0.min(c1) + 1));
                 }
                 return self.value_at(r0, c0).map(Arg::One);
             }
@@ -544,11 +584,17 @@ impl Parser<'_> {
                 };
             }
             let mut args: Vec<Arg> = vec![];
+            // Those that look at an error (SI.ERROR, ESERROR) take it as their argument.
+            let tolerant = matches!(name.as_str(), "SI.ERROR" | "IFERROR" | "ESERROR" | "ISERROR");
             if !self.eat(')') {
                 loop {
-                    let a = match self.arg_full()? {
-                        Arg::One(v) => Arg::One(v),
-                        many => many,
+                    let a = match self.arg_full() {
+                        Ok(a) => a,
+                        Err(e) if tolerant => {
+                            self.skip_to_delimiter();
+                            Arg::One(Val::Text(e))
+                        }
+                        Err(e) => return Err(e),
                     };
                     args.push(a);
                     if self.eat(';') || self.eat(',') {
@@ -581,7 +627,7 @@ impl Parser<'_> {
     }
 }
 
-fn nums(args: &[Arg]) -> Vec<f64> {
+pub(crate) fn nums(args: &[Arg]) -> Vec<f64> {
     let mut out = vec![];
     for a in args {
         match a {
@@ -591,7 +637,7 @@ fn nums(args: &[Arg]) -> Vec<f64> {
                 }
             }
             // In a range, only the numbers count (as in spreadsheets).
-            Arg::Many(vs) => {
+            Arg::Many(vs, _) => {
                 for v in vs {
                     if let Val::Num(x) = v {
                         out.push(*x);
@@ -603,7 +649,7 @@ fn nums(args: &[Arg]) -> Vec<f64> {
     out
 }
 
-fn one(args: &[Arg], i: usize) -> Result<&Val, String> {
+pub(crate) fn one(args: &[Arg], i: usize) -> Result<&Val, String> {
     match args.get(i) {
         Some(Arg::One(v)) => Ok(v),
         _ => Err("#VALOR!".into()),
@@ -630,7 +676,7 @@ fn call(name: &str, args: Vec<Arg>) -> Result<Val, String> {
             for a in &args {
                 match a {
                     Arg::One(v) => k += (!v.text().is_empty()) as usize,
-                    Arg::Many(vs) => k += vs.iter().filter(|v| !matches!(v, Val::Num(x) if *x == 0.0) && !v.text().is_empty()).count(),
+                    Arg::Many(vs, _) => k += vs.iter().filter(|v| !v.text().is_empty()).count(),
                 }
             }
             n(k as f64)
@@ -693,7 +739,7 @@ fn call(name: &str, args: Vec<Arg>) -> Result<Val, String> {
             for a in &args {
                 match a {
                     Arg::One(v) => s.push_str(&v.text()),
-                    Arg::Many(vs) => {
+                    Arg::Many(vs, _) => {
                         for v in vs {
                             s.push_str(&v.text());
                         }
@@ -702,7 +748,8 @@ fn call(name: &str, args: Vec<Arg>) -> Result<Val, String> {
             }
             Ok(Val::Text(s))
         }
-        _ => Err("#NOMBRE?".into()),
+        // The later functions (lookups, criteria sums, text, dates, statistics…).
+        _ => crate::formulas2::call(name, args),
     }
 }
 

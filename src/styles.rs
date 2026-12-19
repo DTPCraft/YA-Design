@@ -530,19 +530,6 @@ impl App {
         self.notify(format!("«{name}» guardado en el documento: elígelo en Estilo ▸ Relleno ▸ Patrón."), now);
     }
 
-    /// The selection as a motif for lines kept in the document (Estilo ▸ Trazado ▸ Motivo).
-    pub fn motif_from_selection(&mut self, now: f64) {
-        let Some((shapes, image, bb)) = self.motif_source() else {
-            self.notify("Elige formas o una imagen para hacer el motivo.", now);
-            return;
-        };
-        let n = self.tab().map(|t| t.doc.library.motifs.len()).unwrap_or(0) + 1;
-        let name = format!("Motivo {n}");
-        let m = Motif { name: name.clone(), shapes: moved(shapes, bb.origin().to_vec2()), image, w: bb.width().max(1e-3), h: bb.height().max(1e-3), tint: false, size: 4.0, ..Default::default() };
-        self.edit("Crear motivo", |t| t.doc.library.motifs.push(m));
-        self.notify(format!("«{name}» guardado: elígelo en Estilo ▸ Trazado ▸ Motivo para ponerlo a lo largo de un trazado."), now);
-    }
-
     /// The selection's shapes (and a picture, when one is chosen alone) with their box.
     fn motif_source(&self) -> Option<(Vec<MotifShape>, Option<Raster>, kurbo::Rect)> {
         let tab = self.tab()?;

@@ -42,10 +42,14 @@ pub enum ChartKind {
     BoxPlot,
     Stock,
     Treemap,
+    /// Rings of a hierarchy (src/chartmore.rs).
+    Sunburst,
+    /// A dial for each value (src/chartmore.rs).
+    Gauge,
 }
 
 impl ChartKind {
-    pub const ALL: [ChartKind; 16] = [
+    pub const ALL: [ChartKind; 18] = [
         ChartKind::Column,
         ChartKind::Bar,
         ChartKind::Line,
@@ -62,6 +66,8 @@ impl ChartKind {
         ChartKind::BoxPlot,
         ChartKind::Stock,
         ChartKind::Treemap,
+        ChartKind::Sunburst,
+        ChartKind::Gauge,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -81,6 +87,8 @@ impl ChartKind {
             ChartKind::BoxPlot => "Gráfico de cajas",
             ChartKind::Stock => "Gráfico de cotizaciones",
             ChartKind::Treemap => "Gráfico de rectángulos",
+            ChartKind::Sunburst => "Gráfico de rayos de sol",
+            ChartKind::Gauge => "Medidor",
         }
     }
     pub fn short(self) -> &'static str {
@@ -101,6 +109,8 @@ impl ChartKind {
             ChartKind::BoxPlot => "Cajas",
             ChartKind::Stock => "Bolsa",
             ChartKind::Treemap => "Rectángulos",
+            ChartKind::Sunburst => "Rayos de sol",
+            ChartKind::Gauge => "Medidor",
         }
     }
     pub fn icon(self) -> &'static str {
@@ -121,6 +131,8 @@ impl ChartKind {
             ChartKind::BoxPlot => "chart-box",
             ChartKind::Stock => "chart-stock",
             ChartKind::Treemap => "chart-treemap",
+            ChartKind::Sunburst => "chart-sunburst",
+            ChartKind::Gauge => "chart-gauge",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -141,11 +153,13 @@ impl ChartKind {
             ChartKind::BoxPlot => "La mediana, los cuartiles y los extremos de cada serie, con su media y valores atípicos.",
             ChartKind::Stock => "Velas de apertura, máximo, mínimo y cierre: cuatro series en ese orden (o tres sin la apertura).",
             ChartKind::Treemap => "Rectángulos del tamaño de cada valor, de mayor a menor.",
+            ChartKind::Sunburst => "Anillos de un todo y sus partes: escribe las categorías «Grupo/Parte», o cada serie con sus categorías.",
+            ChartKind::Gauge => "Un indicador por cada valor de la primera serie, entre el mínimo y el máximo.",
         }
     }
     /// Drawn on axes (a value axis, and categories or a second value axis across).
     pub fn cartesian(self) -> bool {
-        !matches!(self, ChartKind::Pie | ChartKind::Donut | ChartKind::Radar | ChartKind::Funnel | ChartKind::Treemap)
+        !matches!(self, ChartKind::Pie | ChartKind::Donut | ChartKind::Radar | ChartKind::Funnel | ChartKind::Treemap | ChartKind::Sunburst | ChartKind::Gauge)
     }
     /// Its series can go side by side, stacked or stacked to 100 %.
     pub fn groups(self) -> bool {
@@ -227,8 +241,10 @@ pub enum LabelPos {
     InsideEnd,
     Center,
     InsideBase,
+    /// In a bubble pointing at its value (src/chartmore.rs).
+    Callout,
 }
-named!(LabelPos { Auto => "Automática", Outside => "Fuera", InsideEnd => "Dentro, al final", Center => "En el centro", InsideBase => "Dentro, en la base" });
+named!(LabelPos { Auto => "Automática", Outside => "Fuera", InsideEnd => "Dentro, al final", Center => "En el centro", InsideBase => "Dentro, en la base", Callout => "Llamada" });
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NumKind {
@@ -526,11 +542,14 @@ pub struct Series {
     pub arrow_start: crate::model::ArrowHead,
     #[serde(default)]
     pub arrow_end: crate::model::ArrowHead,
+    /// A picture filling its bars, slices and areas (and its markers): src/chartmore.rs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pic: Option<chartmore::PicFill>,
 }
 
 impl Default for Series {
     fn default() -> Self {
-        Series { name: "Serie".into(), values: vec![], sizes: vec![], color: None, shape: SeriesAs::Auto, axis2: false, trend: TrendKind::None, trend_n: 2, trend_eq: false, trend_r2: false, errors: ErrKind::None, err_value: 5.0, symbol: None, dash: vec![], arrow_start: crate::model::ArrowHead::None, arrow_end: crate::model::ArrowHead::None }
+        Series { name: "Serie".into(), values: vec![], sizes: vec![], color: None, shape: SeriesAs::Auto, axis2: false, trend: TrendKind::None, trend_n: 2, trend_eq: false, trend_r2: false, errors: ErrKind::None, err_value: 5.0, symbol: None, dash: vec![], arrow_start: crate::model::ArrowHead::None, arrow_end: crate::model::ArrowHead::None, pic: None }
     }
 }
 
@@ -546,7 +565,7 @@ pub struct Palette {
     pub colors: [u32; 8],
 }
 
-pub const PALETTES: [Palette; 10] = [
+pub const PALETTES: [Palette; 16] = [
     Palette { name: "Sistema", colors: [0x007AFF, 0x34C759, 0xFF9500, 0xFF3B30, 0xAF52DE, 0x5AC8FA, 0xFFCC00, 0xFF2D55] },
     Palette { name: "Suave", colors: [0x7FB2F0, 0x8FD9A8, 0xFFC685, 0xF59E9E, 0xC6A4EA, 0x92DDE3, 0xFFDE85, 0xF4AECD] },
     Palette { name: "Océano", colors: [0x0B3C5D, 0x1D6A96, 0x328CC1, 0x5FB3D9, 0x8FD1E8, 0x0E9AA7, 0x3DA5A0, 0x86C5C2] },
@@ -557,6 +576,12 @@ pub const PALETTES: [Palette; 10] = [
     Palette { name: "Vivo", colors: [0x5E2BFF, 0xC04CFD, 0xFC6DAB, 0x00D2FC, 0x00C48C, 0xFFB800, 0xFF5E5B, 0x2B2D42] },
     Palette { name: "Grises", colors: [0x1D1D1F, 0x48484A, 0x636366, 0x8E8E93, 0xAEAEB2, 0xC7C7CC, 0xD1D1D6, 0x3A3A3C] },
     Palette { name: "Noche", colors: [0x64D2FF, 0x30D158, 0xFF9F0A, 0xFF453A, 0xBF5AF2, 0xFFD60A, 0xFF375F, 0x5E5CE6] },
+    Palette { name: "Pastel", colors: [0x9DB9F2, 0xB8ABEB, 0xF2B5D4, 0xF5A9A9, 0xF7CC9A, 0xEFE39A, 0xB5E3AE, 0x9EDCE6] },
+    Palette { name: "Contraste (fácil de distinguir)", colors: [0x0072B2, 0xE69F00, 0x009E73, 0xCC79A7, 0x56B4E9, 0xD55E00, 0xF0E442, 0x1D1D1F] },
+    Palette { name: "Cálido", colors: [0xD62828, 0xF77F00, 0xFCBF49, 0x9D0208, 0xE85D04, 0xFAA307, 0x6A040F, 0xEAD7A4] },
+    Palette { name: "Frío", colors: [0x023E8A, 0x0077B6, 0x00B4D8, 0x48CAE4, 0x90E0EF, 0x03045E, 0x0096C7, 0xADE8F4] },
+    Palette { name: "Lavanda", colors: [0x5A189A, 0x7B2CBF, 0x9D4EDD, 0xC77DFF, 0xE0AAFF, 0x3C096C, 0xB185DB, 0x240046] },
+    Palette { name: "Corporativo", colors: [0x1F3A5F, 0x3E7CB1, 0x81A4CD, 0xF17300, 0x6C757D, 0x054A91, 0xADB5BD, 0xFFB563] },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -649,6 +674,22 @@ pub struct Chart {
     /// Its pieces' own looks (a title larger, a legend moved, the axis numbers hidden...).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub looks: Vec<(Part, PartLook)>,
+    /// Its 3D view (src/chart3d.rs).
+    #[serde(default)]
+    pub view3d: chart3d::View3D,
+    /// Its finish: gradients, soft shadows, labels on a backing, the title's place
+    /// (src/chartfinish.rs).
+    #[serde(default)]
+    pub finish: chartfinish::Finish,
+    /// The whole chart's type beyond its family, size and ink, and each piece's own type and
+    /// paragraph (src/charttext.rs).
+    #[serde(default, skip_serializing_if = "charttext::TextFmt::is_empty")]
+    pub text: charttext::TextFmt,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fmts: Vec<(Part, charttext::TextFmt)>,
+    /// What it adds (src/chartmore.rs): notes, the data table, lines across, images, the gauge.
+    #[serde(default, skip_serializing_if = "chartmore::More::is_plain")]
+    pub more: chartmore::More,
     #[serde(skip)]
     pub built: Option<Arc<Built>>,
 }
@@ -717,6 +758,11 @@ impl Default for Chart {
             bubble_scale: 1.0,
             colors: vec![],
             looks: vec![],
+            view3d: chart3d::View3D::default(),
+            finish: chartfinish::Finish::default(),
+            text: charttext::TextFmt::default(),
+            fmts: vec![],
+            more: chartmore::More::default(),
             built: None,
         }
     }
@@ -735,10 +781,12 @@ impl std::io::Write for HashOut<'_> {
 }
 
 impl Chart {
-    /// A chart of this kind with example data, at 420 × 280 points.
+    /// A chart of this kind with example data, at 420 × 280 points, in the «Moderno» style (the
+    /// defaults, «Clásico», are what charts made before the styles keep).
     pub fn new(kind: ChartKind) -> Chart {
         let mut c = Chart::default();
         c.set_example(kind);
+        chartfinish::STYLES[1].apply(&mut c);
         c
     }
     /// How many categories (rows of data) it has.
@@ -772,7 +820,9 @@ impl Chart {
     }
     /// Changes its kind; what the new kind needs on (markers, percentages, values) comes on.
     pub fn set_kind(&mut self, k: ChartKind) {
+        let old = self.kind;
         self.kind = k;
+        self.view3d.kind_changed(old, k);
         if k.xy() && self.marker == Marker::None {
             self.marker = Marker::Circle;
         }
@@ -781,6 +831,12 @@ impl Chart {
         }
         if matches!(k, ChartKind::Funnel | ChartKind::Waterfall | ChartKind::Treemap) && !(self.show_values || self.show_percent) {
             self.show_values = true;
+        }
+        if k == ChartKind::Sunburst && !(self.show_values || self.show_percent || self.show_category || self.show_series) {
+            self.show_category = true;
+        }
+        if k == ChartKind::Gauge && old != k {
+            self.legend = LegendPos::None;
         }
     }
     /// Its data replaced by the example for its kind (or the one given).
@@ -865,6 +921,16 @@ impl Chart {
                 self.categories = cats(&["Ropa", "Hogar", "Deportes", "Libros", "Juguetes", "Música", "Jardín", "Otros"]);
                 self.series = vec![s("Ventas", &[320.0, 210.0, 180.0, 120.0, 95.0, 60.0, 45.0, 30.0])];
             }
+            ChartKind::Sunburst => {
+                self.title = "Ventas por región".into();
+                self.categories = cats(&["Europa/España", "Europa/Francia", "Europa/Italia", "América/México", "América/Colombia", "América/Argentina", "Asia/Japón", "Asia/Corea"]);
+                self.series = vec![s("Ventas", &[48.0, 30.0, 22.0, 41.0, 27.0, 19.0, 24.0, 13.0])];
+            }
+            ChartKind::Gauge => {
+                self.title = "Objetivos del trimestre".into();
+                self.categories = cats(&["Ventas", "Satisfacción", "Entregas"]);
+                self.series = vec![s("Logrado (%)", &[72.0, 88.0, 54.0])];
+            }
             ChartKind::Combo => {
                 self.title = "Ventas y margen".into();
                 self.categories = cats(&["Ene", "Feb", "Mar", "Abr", "May", "Jun"]);
@@ -892,7 +958,10 @@ impl Chart {
     /// A number that changes with everything its drawing depends on.
     pub fn content_key(&self) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        let _ = serde_json::to_writer(HashOut(&mut h), self);
+        // Its pictures by their numbers (not written out as PNG each time).
+        chartmore::weighing(|| {
+            let _ = serde_json::to_writer(HashOut(&mut h), self);
+        });
         h.finish()
     }
     /// Its pieces, when they are up to date.
@@ -918,7 +987,8 @@ impl Chart {
             self.looks.push((p, l));
         }
     }
-    /// The text piece under a point (chart units): the smallest there, with its legend entry.
+    /// The text piece under a point (chart units): the smallest there (the most precise piece:
+    /// a legend's entry, a value's label), with its legend entry.
     pub fn pick_part(&self, p: Point) -> Option<(Part, Option<usize>)> {
         let b = self.built.as_ref()?;
         b.regions.iter().filter(|r| r.rect.inflate(2.0, 2.0).contains(p)).min_by(|a, b| a.rect.area().total_cmp(&b.rect.area())).map(|r| (r.part, r.index))
@@ -929,7 +999,9 @@ impl Chart {
             ChartKind::Pie | ChartKind::Donut | ChartKind::Treemap => Some((Some(0), Some(i))),
             ChartKind::Funnel if self.vary => Some((Some(0), Some(i))),
             ChartKind::Column | ChartKind::Bar if self.vary && self.series.len() == 1 => Some((Some(0), Some(i))),
-            ChartKind::Waterfall | ChartKind::Histogram | ChartKind::BoxPlot | ChartKind::Stock | ChartKind::Funnel => None,
+            ChartKind::Waterfall | ChartKind::Histogram | ChartKind::BoxPlot | ChartKind::Stock | ChartKind::Funnel | ChartKind::Gauge => None,
+            // Each series is a group of the rings when the categories aren't «Grupo/Parte».
+            ChartKind::Sunburst => (self.series.len() > 1 && !self.categories.iter().any(|t| t.contains('/')) && i < self.series.len()).then_some((Some(i), None)),
             _ => (i < self.series.len()).then_some((Some(i), None)),
         }
     }
@@ -1096,8 +1168,13 @@ impl Chart {
 
     /// The chart as pieces to draw (chart units, 0..w × 0..h).
     pub fn build(&self, fonts: &FontDb) -> Built {
-        let mut b = B { c: self, f: Faces::new(fonts, &self.font), prims: vec![], marks: vec![], symbols: vec![], pal: self.palette_colors(), regions: vec![] };
+        let mut b = B { c: self, db: fonts, f: Faces::new(fonts, &self.font), prims: vec![], marks: vec![], symbols: vec![], pal: self.palette_colors(), regions: vec![], pics: vec![] };
         let (w, h) = (self.w.max(20.0), self.h.max(20.0));
+        // A picture behind everything (src/chartmore.rs), in the background's corners.
+        if let Some(bg) = self.more.bg.as_ref().filter(|p| p.pic.is_some()) {
+            let r = kurbo::RoundedRect::new(0.0, 0.0, w, h, self.corner.max(0.0).min(w.min(h) / 2.0)).to_path(0.1);
+            b.pic_fill(&r, bg);
+        }
         let pad = (self.size * 1.1).clamp(4.0, 28.0);
         let mut area = Rect::new(pad, pad, (w - pad).max(pad + 10.0), (h - pad).max(pad + 10.0));
         b.titles(&mut area, pad);
@@ -1107,6 +1184,8 @@ impl Chart {
         if !has_data {
             let m = b.muted();
             b.text("Sin datos: escríbelos en «Datos del gráfico»", Point::new(area.center().x, base(area.center().y, self.size)), self.size, m, false, 0.5, 0.0);
+        } else if self.view3d.on && chart3d::has_3d(self.kind) {
+            b.build3d(area);
         } else {
             match self.kind {
                 ChartKind::Pie => b.pie(area, false),
@@ -1114,11 +1193,17 @@ impl Chart {
                 ChartKind::Radar => b.radar(area),
                 ChartKind::Funnel => b.funnel(area),
                 ChartKind::Treemap => b.treemap(area),
+                ChartKind::Sunburst => b.sunburst(area),
+                ChartKind::Gauge => b.gauge(area),
                 _ => b.cartesian(area),
             }
         }
-        let content = prims_bounds(&b.prims).unwrap_or(Rect::new(0.0, 0.0, w, h));
-        Built { key: self.content_key(), prims: b.prims, marks: b.marks, symbols: b.symbols, plot: area, content, regions: b.regions }
+        b.notes();
+        let mut content = prims_bounds(&b.prims).unwrap_or(Rect::new(0.0, 0.0, w, h));
+        for (_, p, _) in &b.pics {
+            content = content.union(p.bounding_box());
+        }
+        Built { key: self.content_key(), prims: b.prims, marks: b.marks, symbols: b.symbols, plot: area, content, regions: b.regions, pics: b.pics }
     }
 }
 
@@ -1144,6 +1229,9 @@ pub struct TextPrim {
     pub align: f64,
     pub angle: f64,
     pub width: f64,
+    /// Its own type in full when it has more than the chart's family in regular or bold
+    /// (src/charttext.rs lays it out).
+    pub fmt: Option<Arc<crate::model::CharFmt>>,
 }
 
 /// Where a value is drawn (to pick it on the Lienzo): its series, its category and its shape.
@@ -1167,9 +1255,13 @@ pub struct Built {
     pub content: Rect,
     /// Where each of its texts went (to pick them on the Lienzo).
     pub regions: Vec<Region>,
+    /// Shapes filled with a picture (src/chartmore.rs), each drawn before the piece at its index.
+    pub pics: Vec<(usize, BezPath, crate::model::Paint)>,
 }
 
-/// A piece of a chart the person can pick on the Lienzo and change on its own.
+/// A piece of a chart the person can pick on the Lienzo and change on its own: its texts (some
+/// holding others: the legend its entries, the data labels each series' and those each value's;
+/// src/charttext.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Part {
     Title,
@@ -1180,6 +1272,22 @@ pub enum Part {
     XTitle,
     YTitle,
     Values,
+    /// The second value axis's numbers and title.
+    Y2Labels,
+    Y2Title,
+    /// One entry of the legend.
+    LegendEntry(u32),
+    /// The data labels of one series, and of one value (series, category).
+    SeriesValues(u32),
+    PointValue(u32, u32),
+    /// The total in a ring's hole.
+    Total,
+    /// A trend line's equation and R² (its series).
+    Equation(u32),
+    /// A note on the chart.
+    Note(u32),
+    /// The data table under the chart.
+    Table,
 }
 
 impl Part {
@@ -1193,11 +1301,20 @@ impl Part {
             Part::XTitle => "Título del eje de categorías",
             Part::YTitle => "Título del eje de valores",
             Part::Values => "Etiquetas de datos",
+            Part::Y2Labels => "Números del segundo eje",
+            Part::Y2Title => "Título del segundo eje",
+            Part::LegendEntry(_) => "Entrada de la leyenda",
+            Part::SeriesValues(_) => "Etiquetas de una serie",
+            Part::PointValue(..) => "Etiqueta de un dato",
+            Part::Total => "Total del centro",
+            Part::Equation(_) => "Ecuación de la tendencia",
+            Part::Note(_) => "Nota",
+            Part::Table => "Tabla de datos",
         }
     }
     /// Pieces that go where they're dragged (the others keep to their axes and values).
     pub fn movable(self) -> bool {
-        matches!(self, Part::Title | Part::Subtitle | Part::Legend | Part::XTitle | Part::YTitle)
+        matches!(self, Part::Title | Part::Subtitle | Part::Legend | Part::XTitle | Part::YTitle | Part::Y2Title | Part::Note(_) | Part::PointValue(..) | Part::SeriesValues(_) | Part::Total | Part::Equation(_))
     }
 }
 
@@ -1708,12 +1825,29 @@ pub fn fit(kind: TrendKind, degree: u32, pts: &[(f64, f64)]) -> Option<Fit> {
 
 struct B<'a> {
     c: &'a Chart,
+    db: &'a FontDb,
     f: Faces,
     prims: Vec<Prim>,
     marks: Vec<Mark>,
     symbols: Vec<(BezPath, u64, bool)>,
     pal: [Rgba; 8],
     regions: Vec<Region>,
+    pics: Vec<(usize, BezPath, crate::model::Paint)>,
+}
+
+impl B<'_> {
+    /// A shape filled with a picture over what is drawn so far.
+    fn pic_fill(&mut self, path: &BezPath, p: &chartmore::PicFill) {
+        if let Some(paint) = p.paint(path.bounding_box()) {
+            self.pics.push((self.prims.len(), path.clone(), paint));
+        }
+    }
+    /// The picture of series `s`'s piece of category `i` over its shape, when it has one.
+    fn pic_over(&mut self, path: &BezPath, s: usize, i: Option<usize>) {
+        if let Some(p) = self.c.pic_for(s, i).cloned() {
+            self.pic_fill(path, &p);
+        }
+    }
 }
 
 struct Entry {
@@ -1859,27 +1993,73 @@ impl B<'_> {
     fn tw(&self, s: &str, size: f64, bold: bool) -> f64 {
         self.f.width(s, size, bold)
     }
+    /// A text of piece `part` with these defaults in its own type: its size, colour, weight, and
+    /// its format in full when it has more than the chart's family in regular or bold (None: it
+    /// is drawn as charts always were).
+    fn rich_fmt(&self, part: Part, size: f64, color: Rgba, bold: bool) -> (f64, Rgba, bool, Option<Arc<crate::model::CharFmt>>) {
+        let tf = self.c.fmt_of(Some(part));
+        let size = tf.size.unwrap_or(size).clamp(2.0, 400.0);
+        let color = tf.color.unwrap_or(color);
+        let style = tf.style.clone().unwrap_or_else(|| if bold { "Bold".into() } else { "Regular".into() });
+        let bold = charttext::style_bold(&style);
+        let mut f = crate::model::CharFmt { family: self.c.font.clone(), ..crate::model::CharFmt::default() };
+        tf.over(&mut f);
+        f.size = size;
+        f.color = color;
+        f.style = style;
+        let plain = crate::model::CharFmt { family: self.c.font.clone(), style: f.style.clone(), size, color, ..crate::model::CharFmt::default() };
+        let rich = f != plain || !matches!(f.style.as_str(), "Regular" | "Bold");
+        (size, color, bold, rich.then(|| Arc::new(f)))
+    }
+    fn measure(&self, s: &str, size: f64, bold: bool, fmt: &Option<Arc<crate::model::CharFmt>>) -> f64 {
+        match fmt {
+            Some(f) => charttext::lay(self.db, f, s).width,
+            None => self.tw(s, size, bold),
+        }
+    }
+    /// How wide a text of piece `part` is in its own type (`size` and `bold` its defaults).
+    fn ptw(&self, part: Part, s: &str, size: f64, bold: bool) -> f64 {
+        let (size, _, bold, fmt) = self.rich_fmt(part, size, Rgba::BLACK, bold);
+        self.measure(s, size, bold, &fmt)
+    }
+    /// The size of a text of piece `part` (its own, or `size`).
+    fn psize(&self, part: Part, size: f64) -> f64 {
+        self.c.fmt_of(Some(part)).size.unwrap_or(size).clamp(2.0, 400.0)
+    }
     #[allow(clippy::too_many_arguments)]
     fn text(&mut self, s: &str, at: Point, size: f64, color: Rgba, bold: bool, align: f64, angle: f64) -> f64 {
+        self.text_in(s, at, size, color, bold, align, angle, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn text_in(&mut self, s: &str, at: Point, size: f64, color: Rgba, bold: bool, align: f64, angle: f64, fmt: Option<Arc<crate::model::CharFmt>>) -> f64 {
         if s.trim().is_empty() {
             return 0.0;
         }
-        let width = self.tw(s, size, bold);
-        self.prims.push(Prim::Text(TextPrim { text: s.to_string(), at, size, color, bold, align, angle, width }));
+        let width = self.measure(s, size, bold, &fmt);
+        self.prims.push(Prim::Text(TextPrim { text: s.to_string(), at, size, color, bold, align, angle, width, fmt }));
         width
     }
-    /// A text that is a piece of the chart: in that piece's own look (size, colour, weight,
-    /// moved, or hidden), its place kept to pick it.
+    /// A text that is a piece of the chart: in that piece's own type and look (moved, or
+    /// hidden), its place kept to pick it.
     #[allow(clippy::too_many_arguments)]
     fn ptext(&mut self, part: Part, s: &str, at: Point, size: f64, color: Rgba, bold: bool, align: f64, angle: f64) -> f64 {
-        let lk = self.c.look(part);
+        self.put_text(part, s, at, size, color, bold, align, angle, true)
+    }
+    /// The same, `moved` by its own and its pieces' drags or already in place.
+    #[allow(clippy::too_many_arguments)]
+    fn put_text(&mut self, part: Part, s: &str, at: Point, size: f64, color: Rgba, bold: bool, align: f64, angle: f64, moved: bool) -> f64 {
+        let lk = self.c.chain_look(part);
         if lk.hidden || s.trim().is_empty() {
             return 0.0;
         }
-        let size = lk.size.unwrap_or(size).clamp(2.0, 400.0);
-        let bold = lk.bold.unwrap_or(bold);
-        let at = at + Vec2::new(lk.dx, lk.dy);
-        let w = self.text(s, at, size, lk.color.unwrap_or(color), bold, align, angle);
+        let (size, ink, bold, fmt) = self.rich_fmt(part, size, color, bold);
+        let at = if moved { at + Vec2::new(lk.dx, lk.dy) } else { at };
+        // Data labels on a rounded backing (not the hole's total, the equations or the notes).
+        if Part::Values.covers(part) && !matches!(part, Part::Total | Part::Equation(_)) && self.c.finish.label_bg && angle == 0.0 && !bold && (ink == self.c.ink || luminance(ink) > 0.9 || ink == Rgba::hex(0x1D1D1F)) {
+            let w = self.measure(s, size, bold, &fmt);
+            self.label_backing(at, w, size, align, ink);
+        }
+        let w = self.text_in(s, at, size, ink, bold, align, angle, fmt);
         let x0 = -align * w;
         let r = Rect::new(x0, -size * 0.85, x0 + w, size * 0.3);
         let rect = (Affine::translate(at.to_vec2()) * Affine::rotate(angle)).transform_rect_bbox(r);
@@ -1888,14 +2068,21 @@ impl B<'_> {
     }
     /// `s` cut with «…» to fit `max` points.
     fn fit_text(&self, s: &str, size: f64, max: f64) -> String {
-        if self.tw(s, size, false) <= max {
+        self.fit_by(s, max, |t| self.tw(t, size, false))
+    }
+    /// The same for a text of piece `part` in its own type.
+    fn fit_part(&self, part: Part, s: &str, size: f64, bold: bool, max: f64) -> String {
+        self.fit_by(s, max, |t| self.ptw(part, t, size, bold))
+    }
+    fn fit_by(&self, s: &str, max: f64, width: impl Fn(&str) -> f64) -> String {
+        if width(s) <= max {
             return s.to_string();
         }
         let mut t: Vec<char> = s.chars().collect();
         while !t.is_empty() {
             t.pop();
             let cand: String = t.iter().collect::<String>() + "…";
-            if self.tw(&cand, size, false) <= max {
+            if width(&cand) <= max {
                 return cand;
             }
         }
@@ -1963,18 +2150,30 @@ impl B<'_> {
     fn titles(&mut self, area: &mut Rect, pad: f64) {
         let c = self.c;
         let (lt, ls) = (c.look(Part::Title), c.look(Part::Subtitle));
+        // At the left, in the middle or at the right, as its own paragraph or the finish says,
+        // with the room its paragraph asks for before and after it.
+        let place = |p: Part| {
+            let f = c.fmt_of(Some(p));
+            (f.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k()), f.space_before.unwrap_or(0.0), f.space_after.unwrap_or(0.0))
+        };
         if c.show_title && !lt.hidden && !c.title.trim().is_empty() {
-            let size = lt.size.unwrap_or(c.size * 1.45).clamp(2.0, 400.0);
-            let t = self.fit_text(c.title.trim(), size, area.width());
-            self.ptext(Part::Title, &t, Point::new(area.center().x, area.y0 + size * 0.92), size, c.ink, true, 0.5, 0.0);
-            area.y0 += size * 1.32;
+            let (align, before, after) = place(Part::Title);
+            let tx = area.x0 + area.width() * align;
+            let size = self.psize(Part::Title, c.size * 1.45);
+            area.y0 += before;
+            let t = self.fit_part(Part::Title, c.title.trim(), size, true, area.width());
+            self.ptext(Part::Title, &t, Point::new(tx, area.y0 + size * 0.92), size, c.ink, true, align, 0.0);
+            area.y0 += size * 1.32 + after;
         }
         if !ls.hidden && !c.subtitle.trim().is_empty() {
-            let size = ls.size.unwrap_or(c.size).clamp(2.0, 400.0);
+            let (align, before, after) = place(Part::Subtitle);
+            let tx = area.x0 + area.width() * align;
+            let size = self.psize(Part::Subtitle, c.size);
             let m = self.muted();
-            let t = self.fit_text(c.subtitle.trim(), size, area.width());
-            self.ptext(Part::Subtitle, &t, Point::new(area.center().x, area.y0 + size * 0.95), size, m, false, 0.5, 0.0);
-            area.y0 += size * 1.45;
+            area.y0 += before;
+            let t = self.fit_part(Part::Subtitle, c.subtitle.trim(), size, false, area.width());
+            self.ptext(Part::Subtitle, &t, Point::new(tx, area.y0 + size * 0.95), size, m, false, align, 0.0);
+            area.y0 += size * 1.45 + after;
         }
         if area.y0 > pad + 0.5 {
             area.y0 += c.size * 0.5;
@@ -2004,7 +2203,9 @@ impl B<'_> {
                     vec![]
                 }
             }
-            ChartKind::BoxPlot => vec![],
+            ChartKind::BoxPlot | ChartKind::Gauge => vec![],
+            // The innermost ring's pieces.
+            ChartKind::Sunburst => self.rays().0.into_iter().filter(|r| r.ring == 0).map(|r| Entry { name: r.name, color: r.color, line: false, marker: false }).collect(),
             ChartKind::Stock => vec![Entry { name: "Sube".into(), color: c.up, line: false, marker: false }, Entry { name: "Baja".into(), color: c.down, line: false, marker: false }],
             ChartKind::Column | ChartKind::Bar if c.vary && c.series.len() == 1 => cats(true),
             _ => c
@@ -2037,13 +2238,19 @@ impl B<'_> {
         if c.legend == LegendPos::None || entries.is_empty() || lk.hidden {
             return;
         }
-        let size = lk.size.unwrap_or(c.size * 0.95).clamp(2.0, 400.0);
-        let bold = lk.bold.unwrap_or(false);
+        // Each entry in its own type (an entry larger than the rest makes the rows taller).
+        let size = self.psize(Part::Legend, c.size * 0.95);
+        let sizes: Vec<f64> = (0..entries.len()).map(|i| self.psize(Part::LegendEntry(i as u32), size)).collect();
+        let size = sizes.iter().cloned().fold(size, f64::max);
         let sw = size * 0.85;
         let gap = size * 0.45;
         let item_gap = size * 1.3;
+        let lf = c.fmt_of(Some(Part::Legend));
         let row_h = size * 1.55;
-        let widths: Vec<f64> = entries.iter().map(|e| (if e.line { sw * 1.9 } else { sw }) + gap + self.tw(&e.name, size, bold)).collect();
+        let widths: Vec<f64> = entries.iter().enumerate().map(|(i, e)| (if e.line { sw * 1.9 } else { sw }) + gap + self.ptw(Part::LegendEntry(i as u32), &e.name, sizes[i], false)).collect();
+        // The room its paragraph asks for before and after it.
+        let (before, after) = (lf.space_before.unwrap_or(0.0), lf.space_after.unwrap_or(0.0));
+        let align = lf.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k());
         match c.legend {
             LegendPos::Top | LegendPos::Bottom => {
                 let maxw = area.width();
@@ -2067,20 +2274,21 @@ impl B<'_> {
                 rows.truncate(most);
                 let total_h = rows.len() as f64 * row_h;
                 let top = c.legend == LegendPos::Top;
-                let y0 = if top { area.y0 } else { area.y1 - total_h };
+                let y0 = if top { area.y0 + before } else { area.y1 - total_h - after };
                 for (r, row) in rows.iter().enumerate() {
                     let rw: f64 = row.iter().map(|i| widths[*i]).sum::<f64>() + item_gap * row.len().saturating_sub(1) as f64;
-                    let mut x = area.center().x - rw.min(maxw) / 2.0;
+                    // Lined up with the title.
+                    let mut x = area.x0 + (maxw - rw.min(maxw)) * align;
                     let cy = y0 + r as f64 * row_h + row_h / 2.0;
                     for i in row {
-                        self.legend_item(&entries[*i], *i, x, cy, size, sw, gap);
+                        self.legend_item(&entries[*i], *i, x, cy, sizes[*i], sw, gap);
                         x += widths[*i] + item_gap;
                     }
                 }
                 if top {
-                    area.y0 += total_h + size * 0.6;
+                    area.y0 += total_h + size * 0.6 + before + after;
                 } else {
-                    area.y1 -= total_h + size * 0.6;
+                    area.y1 -= total_h + size * 0.6 + before + after;
                 }
             }
             LegendPos::Left | LegendPos::Right => {
@@ -2091,7 +2299,7 @@ impl B<'_> {
                 let left = c.legend == LegendPos::Left;
                 let x = if left { area.x0 } else { area.x1 - colw };
                 for (i, e) in entries.iter().take(fit).enumerate() {
-                    self.legend_item(e, i, x, y0 + i as f64 * row_h + row_h / 2.0, size, sw, gap);
+                    self.legend_item(e, i, x, y0 + i as f64 * row_h + row_h / 2.0, sizes[i], sw, gap);
                 }
                 if left {
                     area.x0 += colw + size;
@@ -2105,8 +2313,12 @@ impl B<'_> {
     #[allow(clippy::too_many_arguments)]
     fn legend_item(&mut self, e: &Entry, i: usize, x: f64, cy: f64, size: f64, sw: f64, gap: f64) {
         let c = self.c;
-        // Moved by hand as a whole, in its own colour and weight.
-        let lk = c.look(Part::Legend);
+        // Moved by hand as a whole (or the entry on its own), in its own type; hidden on its own.
+        let part = Part::LegendEntry(i as u32);
+        let lk = c.chain_look(part);
+        if lk.hidden {
+            return;
+        }
         let (x, cy) = (x + lk.dx, cy + lk.dy);
         let tx = if e.line {
             if !(c.kind == ChartKind::Scatter && !c.join) {
@@ -2120,11 +2332,12 @@ impl B<'_> {
             x + sw * 1.9 + gap
         } else {
             let r = Rect::new(x, cy - sw / 2.0, x + sw, cy + sw / 2.0);
-            self.fill(kurbo::RoundedRect::from_rect(r, sw * 0.22).to_path(0.1), e.color);
+            self.fill(kurbo::RoundedRect::from_rect(r, if c.finish.round_keys { sw / 2.0 } else { sw * 0.22 }).to_path(0.1), e.color);
             x + sw + gap
         };
-        let w = self.text(&e.name, Point::new(tx, base(cy, size)), size, lk.color.unwrap_or(c.ink), lk.bold.unwrap_or(false), 0.0, 0.0);
-        self.regions.push(Region { part: Part::Legend, rect: Rect::new(x - 2.0, cy - size * 0.75, tx + w + 2.0, cy + size * 0.75), index: Some(i) });
+        let (size, ink, bold, fmt) = self.rich_fmt(part, size, c.ink, false);
+        let w = self.text_in(&e.name, Point::new(tx, base(cy, size)), size, ink, bold, 0.0, 0.0, fmt);
+        self.regions.push(Region { part, rect: Rect::new(x - 2.0, cy - size * 0.75, tx + w + 2.0, cy + size * 0.75), index: Some(i) });
     }
 
     // -- What a chart on axes shows
@@ -2406,29 +2619,32 @@ impl B<'_> {
         let t1: Vec<(f64, String)> = s1.ticks().into_iter().map(|v| (v, axis_text(self, v, &s1, plan.percent))).collect();
         let t2: Vec<(f64, String)> = s2.as_ref().map(|s| s.ticks().into_iter().map(|v| (v, axis_text(self, v, s, plan.percent2))).collect()).unwrap_or_default();
         let tx: Vec<(f64, String)> = sx.as_ref().map(|s| s.ticks().into_iter().map(|v| (v, plain(v, s.decimals(), true, c.number.point))).collect()).unwrap_or_default();
-        let w1 = t1.iter().map(|(_, s)| self.tw(s, lab, false)).fold(0.0, f64::max);
-        let w2 = t2.iter().map(|(_, s)| self.tw(s, lab, false)).fold(0.0, f64::max);
+        let w1 = t1.iter().map(|(_, s)| self.ptw(Part::YLabels, s, lab, false)).fold(0.0, f64::max);
+        let w2 = t2.iter().map(|(_, s)| self.ptw(Part::Y2Labels, s, lab, false)).fold(0.0, f64::max);
         let title_h = c.size * 1.5;
         let labels_on = c.show_values || c.show_percent || c.show_category || c.show_series;
-        let labels_out = labels_on && matches!(c.label_pos, LabelPos::Auto | LabelPos::Outside) && !plan.stacked;
+        let labels_out = labels_on && matches!(c.label_pos, LabelPos::Auto | LabelPos::Outside | LabelPos::Callout) && !plan.stacked;
+        // The data table under the plot (src/chartmore.rs) in place of the categories' labels.
+        let table = c.more.table && chartmore::has_table(c.kind) && !horizontal && !xy;
+        let (table_h, table_w) = if table { self.table_room(lab) } else { (0.0, 0.0) };
         // Room round the plot for the labels and titles of the axes.
         let (left, right, top, bottom);
         let mut angle = 0.0;
         let mut every = 1usize;
         let mut cap = f64::INFINITY;
         if horizontal {
-            let catw = plan.labels.iter().map(|s| self.tw(s, lab, false)).fold(0.0, f64::max).min(area.width() * 0.32);
+            let catw = plan.labels.iter().map(|s| self.ptw(Part::XLabels, s, lab, false)).fold(0.0, f64::max).min(area.width() * 0.32);
             cap = catw;
             left = (if c.x.show { catw + 8.0 } else { 2.0 }) + if c.x.title.is_empty() { 0.0 } else { title_h };
             bottom = (if c.y.show { lab * 1.4 + 4.0 } else { 2.0 }) + if c.y.title.is_empty() { 0.0 } else { title_h };
             right = lab * 0.8 + if labels_out { lab * 3.6 } else { 0.0 };
             top = lab * 0.5;
         } else {
-            left = (if c.y.show { w1 + 7.0 } else { 2.0 }) + if c.y.title.is_empty() { 0.0 } else { title_h };
+            left = ((if c.y.show { w1 + 7.0 } else { 2.0 }) + if c.y.title.is_empty() { 0.0 } else { title_h }).max(table_w);
             right = (if s2.is_some() && c.y2.show { w2 + 7.0 } else { lab * 0.9 }) + if s2.is_some() && !c.y2.title.is_empty() { title_h } else { 0.0 };
-            top = lab * 0.7 + if labels_out { lab * 1.3 } else { 0.0 };
+            top = lab * 0.7 + if labels_out { lab * if c.label_pos == LabelPos::Callout { 2.6 } else { 1.3 } } else { 0.0 };
             let slot = ((area.x1 - right) - (area.x0 + left)).max(10.0) / n as f64;
-            let widest = plan.labels.iter().map(|s| self.tw(s, lab, false)).fold(0.0, f64::max);
+            let widest = plan.labels.iter().map(|s| self.ptw(Part::XLabels, s, lab, false)).fold(0.0, f64::max);
             if !xy {
                 angle = c.x.angle.unwrap_or(if widest <= slot * 0.94 {
                     0.0
@@ -2443,7 +2659,7 @@ impl B<'_> {
             }
             let a = (angle as f64).to_radians();
             let lab_h = if xy || angle == 0.0 { lab * 1.35 } else { widest.min(cap) * a.sin() + lab * a.cos() + 2.0 };
-            bottom = (if c.x.show { lab_h + 6.0 } else { 2.0 }) + if c.x.title.is_empty() { 0.0 } else { title_h };
+            bottom = (if table { table_h + 2.0 } else if c.x.show { lab_h + 6.0 } else { 2.0 }) + if c.x.title.is_empty() { 0.0 } else { title_h };
         }
         let x0 = area.x0 + left;
         let x1 = (area.x1 - right).max(x0 + 10.0);
@@ -2569,20 +2785,26 @@ impl B<'_> {
                     path.push(*el);
                 }
                 path.close_path();
-                self.fill(path.clone(), with_alpha(ls.color, c.fill_opacity.clamp(0.05, 1.0)));
+                // Fading towards its base when the finish asks for a gradient.
+                let high = top_pts.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+                let low = base_pts.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+                self.finish_area(&path, with_alpha(ls.color, c.fill_opacity.clamp(0.05, 1.0)), Point::new(plot.center().x, high), Point::new(plot.center().x, low));
+                self.pic_over(&path, ls.series, None);
                 self.stroke(line_path(&top_pts, c.line, horizontal), ls.color, (c.line_w * 0.75).max(0.5), None);
                 for (i, q) in &run {
                     self.marks.push(Mark { series: ls.series, point: *i, path: kurbo::Circle::new(q.0, 6.0).to_path(0.1) });
                 }
             }
         }
-        // Bars.
+        // Bars (their soft shadows go under them all).
+        let shadow_at = self.prims.len();
         let mut boxes: Vec<(Rect, BarSeg, bool)> = vec![];
         for bar in &plan.bars {
             let s = s_of(bar.axis2);
             let (a0, a1) = slot(bar.slot);
             let lanes = bar.lanes.max(1) as f64;
-            let (gg, gb) = (plan.group_gap.max(0.0) / 100.0, c.bar_gap.max(0.0) / 100.0);
+            // (Below zero the bars of a category overlap.)
+            let (gg, gb) = (plan.group_gap.max(0.0) / 100.0, c.bar_gap.max(-95.0) / 100.0);
             let bw = (a1 - a0) / (lanes + (lanes - 1.0) * gb + gg);
             let lane = if c.x.reverse && horizontal { bar.lanes - 1 - bar.lane.min(bar.lanes - 1) } else { bar.lane };
             let s0 = a0 + bw * gg / 2.0 + lane as f64 * bw * (1.0 + gb);
@@ -2602,17 +2824,34 @@ impl B<'_> {
             } else {
                 r.to_path(0.1)
             };
+            let start = if horizontal { Point::new(p0, s0 + bw / 2.0) } else { Point::new(s0 + bw / 2.0, p0) };
+            let end = if horizontal { Point::new(p1, s0 + bw / 2.0) } else { Point::new(s0 + bw / 2.0, p1) };
             match c.series.get(bar.series).and_then(|s| s.symbol) {
                 Some(sym) => {
                     self.fill(path.clone(), with_alpha(bar.color, 0.16));
                     self.symbols.push((path.clone(), sym, horizontal));
                 }
-                None => self.fill(path.clone(), bar.color),
+                // Lighter towards its end when the finish asks for a gradient.
+                None => self.finish_fill(&path, bar.color, start, end),
             }
+            self.pic_over(&path, bar.series, Some(bar.point));
             self.marks.push(Mark { series: bar.series, point: bar.point, path });
-            let end = if horizontal { Point::new(p1, s0 + bw / 2.0) } else { Point::new(s0 + bw / 2.0, p1) };
             anchors.push((bar.series, bar.point, end, bar.v1, bar.axis2));
             boxes.push((r, bar.clone(), outward));
+        }
+        // Each stack's (or bar's) soft shadow.
+        if c.finish.shadow > 0.0 {
+            let mut stacks: Vec<((usize, usize, bool), Rect)> = vec![];
+            for (r, bar, out) in &boxes {
+                let key = (bar.slot, bar.lane, *out);
+                match stacks.iter_mut().find(|s| s.0 == key) {
+                    Some(s) => s.1 = s.1.union(*r),
+                    None => stacks.push((key, *r)),
+                }
+            }
+            let rad = c.bar_radius.max(0.0);
+            let shapes: Vec<(Rect, f64)> = stacks.iter().map(|s| (s.1, rad.min(s.1.width().min(s.1.height()) / 2.0))).collect();
+            self.soft_shadows(shadow_at, &shapes);
         }
         // Waterfall: dotted lines from each bar's end to the next bar.
         if c.kind == ChartKind::Waterfall && c.connectors {
@@ -2648,7 +2887,11 @@ impl B<'_> {
             self.seg(Point::new(cx - w / 4.0, y(bx.lo)), Point::new(cx + w / 4.0, y(bx.lo)), ink, 1.0);
             let r = Rect::new(cx - w / 2.0, y(bx.q3), cx + w / 2.0, y(bx.q1));
             let path = kurbo::RoundedRect::from_rect(r, c.bar_radius.min(w / 4.0)).to_path(0.1);
-            self.fill(path.clone(), with_alpha(col, 0.88));
+            if c.finish.gradient > 0.0 {
+                self.finish_fill(&path, col, Point::new(r.center().x, r.y1), Point::new(r.center().x, r.y0));
+            } else {
+                self.fill(path.clone(), with_alpha(col, 0.88));
+            }
             self.stroke(path.clone(), darker(col, 0.25), 1.0, None);
             self.seg(Point::new(r.x0, y(bx.med)), Point::new(r.x1, y(bx.med)), ink_on(col), 1.6);
             if c.mean {
@@ -2684,6 +2927,29 @@ impl B<'_> {
                 }
             }
         }
+        // Lines from each category's highest to its lowest value, under the lines.
+        if c.more.high_low && !xy && !horizontal {
+            let mut ext: Vec<Option<(f64, f64)>> = vec![None; n];
+            for ls in plan.lines.iter().filter(|l| !l.area && !l.bubbles && !l.pareto) {
+                let s = s_of(ls.axis2);
+                for q in ls.pts.iter().flatten() {
+                    let i = q.x as usize;
+                    if i < n {
+                        let y = vpos(s, q.y);
+                        ext[i] = Some(match ext[i] {
+                            Some((lo, hi)) => (lo.min(y), hi.max(y)),
+                            None => (y, y),
+                        });
+                    }
+                }
+            }
+            for (i, e) in ext.iter().enumerate() {
+                if let Some((lo, hi)) = e.filter(|(lo, hi)| hi - lo > 0.5) {
+                    let (a, b) = slot(i);
+                    self.seg(Point::new((a + b) / 2.0, lo), Point::new((a + b) / 2.0, hi), c.axis_color, 1.0);
+                }
+            }
+        }
         // Lines, bubbles and scatter points.
         let max_size = plan.lines.iter().filter(|l| l.bubbles).flat_map(|l| l.pts.iter().flatten().map(|q| q.size)).fold(0.0, f64::max);
         let mut point_labels: Vec<(usize, usize, Point, f64, Option<f64>, Rgba)> = vec![];
@@ -2710,7 +2976,8 @@ impl B<'_> {
                     let (Some(q), Some(p)) = (q, p) else { continue };
                     let r = if max_size > 0.0 { (q.size / max_size).sqrt() * biggest } else { biggest * 0.5 }.max(1.5);
                     let path = kurbo::Circle::new(*p, r).to_path(0.05);
-                    self.fill(path.clone(), with_alpha(ls.color, c.fill_opacity.clamp(0.05, 1.0)));
+                    let lit = *p - Vec2::new(r, r) * 0.7;
+                    self.finish_fill(&path, with_alpha(ls.color, c.fill_opacity.clamp(0.05, 1.0)), *p + Vec2::new(r, r) * 0.7, lit);
                     self.stroke(path.clone(), ls.color, 1.0, None);
                     self.marks.push(Mark { series: ls.series, point: i, path });
                     point_labels.push((ls.series, i, *p, q.value, q.share, ls.color));
@@ -2729,6 +2996,7 @@ impl B<'_> {
                     };
                     let lw = if ls.pareto { 1.8 } else { c.line_w };
                     let lp = line_path(&ps, if ls.pareto { LineKind::Straight } else { c.line }, horizontal);
+                    self.line_shadow(&lp, lw);
                     match c.series.get(ls.series) {
                         Some(sr) if !ls.pareto => {
                             let (dash, a0, a1) = (sr.dash.clone(), sr.arrow_start, sr.arrow_end);
@@ -2747,9 +3015,16 @@ impl B<'_> {
                 c.marker
             };
             let msize = if ls.pareto { 4.5 } else { c.marker_size.max(2.0) };
+            // Markers as the series' picture: round, larger, edged in white.
+            let pic_marks = if ls.pareto { None } else { c.series.get(ls.series).and_then(|x| x.pic.clone()).filter(|p| p.markers && p.pic.is_some()) };
             for (i, p) in pts.iter().enumerate() {
                 let Some(p) = p else { continue };
-                if marker != Marker::None {
+                if let Some(pm) = &pic_marks {
+                    let m = kurbo::Circle::new(*p, (msize * 1.1).max(5.0)).to_path(0.05);
+                    self.fill(m.clone(), ls.color);
+                    self.pic_fill(&m, &chartmore::PicFill { fit: chartmore::PicFit::Cover, ..pm.clone() });
+                    self.stroke(m, Rgba::WHITE, 1.2, None);
+                } else if marker != Marker::None {
                     let m = marker_path(marker, *p, msize);
                     self.fill(m.clone(), ls.color);
                     self.stroke(m, Rgba::WHITE, 0.8, None);
@@ -2841,11 +3116,12 @@ impl B<'_> {
                 if ser.trend_r2 {
                     lines.push(format!("R² = {}", plain(f.r2, 4, false, c.number.point)));
                 }
-                let size = lab * 0.92;
-                let wmax = lines.iter().map(|l| self.tw(l, size, false)).fold(0.0, f64::max);
+                let part = Part::Equation(si as u32);
+                let size = self.psize(part, lab * 0.92);
+                let wmax = lines.iter().map(|l| self.ptw(part, l, size, false)).fold(0.0, f64::max);
                 let x = (q.x - wmax).max(plot.x0 + 2.0);
                 for (k, l) in lines.iter().enumerate() {
-                    self.ptext(Part::Values, l, Point::new(x, q.y - size * 0.8 - (lines.len() - 1 - k) as f64 * size * 1.25), size, col, false, 0.0, 0.0);
+                    self.ptext(part, l, Point::new(x, q.y - size * 0.8 - (lines.len() - 1 - k) as f64 * size * 1.25), size, col, false, 0.0, 0.0);
                 }
             }
         }
@@ -2956,11 +3232,14 @@ impl B<'_> {
         if let Some(sc) = &s2 {
             if c.y2.show {
                 for (v, s) in &t2 {
-                    self.ptext(Part::YLabels, s, Point::new(plot.x1 + 6.0, base(vpos(sc, *v), lab)), lab, muted, false, 0.0, 0.0);
+                    self.ptext(Part::Y2Labels, s, Point::new(plot.x1 + 6.0, base(vpos(sc, *v), lab)), lab, muted, false, 0.0, 0.0);
                 }
             }
         }
-        if c.x.show {
+        if table {
+            let slots: Vec<(f64, f64)> = (0..n).map(slot).collect();
+            self.data_table(plot, &slots, &plan.labels, lab);
+        } else if c.x.show {
             if xy {
                 for (v, s) in &tx {
                     self.ptext(Part::XLabels, s, Point::new(xpos(*v), plot.y1 + 5.0 + lab * 0.95), lab, muted, false, 0.5, 0.0);
@@ -2973,36 +3252,40 @@ impl B<'_> {
                     let (a, b) = slot(i);
                     let mid = (a + b) / 2.0;
                     if horizontal {
-                        let t = self.fit_text(l, lab, cap);
+                        let t = self.fit_part(Part::XLabels, l, lab, false, cap);
                         self.ptext(Part::XLabels, &t, Point::new(plot.x0 - 7.0, base(mid, lab)), lab, muted, false, 1.0, 0.0);
                     } else if angle == 0.0 {
                         self.ptext(Part::XLabels, l, Point::new(mid, plot.y1 + 5.0 + lab * 0.95), lab, muted, false, 0.5, 0.0);
                     } else {
-                        let t = self.fit_text(l, lab, cap);
+                        let t = self.fit_part(Part::XLabels, l, lab, false, cap);
                         let ar = (angle as f64).to_radians();
                         self.ptext(Part::XLabels, &t, Point::new(mid + lab * 0.35 * ar.sin(), plot.y1 + 5.0 + lab * 0.35 * ar.cos()), lab, muted, false, 1.0, -ar);
                     }
                 }
             }
         }
-        // The axes' titles.
+        // The axes' titles: along their axis at the start, middle or end, as their paragraph says.
         let tsize = c.size * 0.95;
+        let along = |p: Part| c.fmt_of(Some(p)).align.map(charttext::align_k).unwrap_or(0.5);
+        let (kx, ky, k2) = (along(Part::XTitle), along(Part::YTitle), along(Part::Y2Title));
+        let across_at = |k: f64| plot.x0 + plot.width() * k;
+        let up_at = |k: f64| plot.y1 - plot.height() * k;
         if !c.x.title.is_empty() {
             if horizontal {
-                self.ptext(Part::XTitle, &c.x.title, Point::new(area.x0 + tsize * 0.75 + tsize * 0.35, plot.center().y), tsize, muted, false, 0.5, -FRAC_PI_2);
+                self.ptext(Part::XTitle, &c.x.title, Point::new(area.x0 + tsize * 0.75 + tsize * 0.35, up_at(kx)), tsize, muted, false, kx, -FRAC_PI_2);
             } else {
-                self.ptext(Part::XTitle, &c.x.title, Point::new(plot.center().x, area.y1 - tsize * 0.3), tsize, muted, false, 0.5, 0.0);
+                self.ptext(Part::XTitle, &c.x.title, Point::new(across_at(kx), area.y1 - tsize * 0.3), tsize, muted, false, kx, 0.0);
             }
         }
         if !c.y.title.is_empty() {
             if horizontal {
-                self.ptext(Part::YTitle, &c.y.title, Point::new(plot.center().x, area.y1 - tsize * 0.3), tsize, muted, false, 0.5, 0.0);
+                self.ptext(Part::YTitle, &c.y.title, Point::new(across_at(ky), area.y1 - tsize * 0.3), tsize, muted, false, ky, 0.0);
             } else {
-                self.ptext(Part::YTitle, &c.y.title, Point::new(area.x0 + tsize * 0.75 + tsize * 0.35, plot.center().y), tsize, muted, false, 0.5, -FRAC_PI_2);
+                self.ptext(Part::YTitle, &c.y.title, Point::new(area.x0 + tsize * 0.75 + tsize * 0.35, up_at(ky)), tsize, muted, false, ky, -FRAC_PI_2);
             }
         }
         if s2.is_some() && !c.y2.title.is_empty() {
-            self.ptext(Part::YTitle, &c.y2.title, Point::new(area.x1 - tsize * 0.75 - tsize * 0.35, plot.center().y), tsize, muted, false, 0.5, FRAC_PI_2);
+            self.ptext(Part::Y2Title, &c.y2.title, Point::new(area.x1 - tsize * 0.75 - tsize * 0.35, plot.y0 + plot.height() * k2), tsize, muted, false, k2, FRAC_PI_2);
         }
         // Data labels.
         if labels_on {
@@ -3011,7 +3294,9 @@ impl B<'_> {
                 if t.is_empty() {
                     continue;
                 }
-                let tw = self.tw(&t, lab, false);
+                let part = Part::PointValue(bar.series as u32, bar.point as u32);
+                let lab = self.psize(part, lab);
+                let tw = self.ptw(part, &t, lab, false);
                 let pos = match c.label_pos {
                     LabelPos::Auto => {
                         if plan.stacked {
@@ -3022,6 +3307,17 @@ impl B<'_> {
                     }
                     p => p,
                 };
+                // In a bubble pointing at the bar's end.
+                if pos == LabelPos::Callout {
+                    let (anchor, dir) = match (horizontal, *outward) {
+                        (true, true) => (Point::new(r.x1, r.center().y), Vec2::new(1.0, 0.0)),
+                        (true, false) => (Point::new(r.x0, r.center().y), Vec2::new(-1.0, 0.0)),
+                        (false, true) => (Point::new(r.center().x, r.y0), Vec2::new(0.0, -1.0)),
+                        (false, false) => (Point::new(r.center().x, r.y1), Vec2::new(0.0, 1.0)),
+                    };
+                    self.callout(part, &t, anchor, dir, lab, bar.color);
+                    continue;
+                }
                 let len = if horizontal { r.width() } else { r.height() };
                 let fits = if horizontal { tw + 6.0 <= len && lab * 1.1 <= r.height() } else { lab * 1.3 <= len && tw <= r.width() + 4.0 };
                 let pos = if pos != LabelPos::Outside && !fits { LabelPos::Outside } else { pos };
@@ -3036,7 +3332,7 @@ impl B<'_> {
                         (LabelPos::InsideBase, false) => (r.x1 - 4.0, 1.0),
                         _ => (r.center().x, 0.5),
                     };
-                    self.ptext(Part::Values, &t, Point::new(x, base(r.center().y, lab)), lab, col, false, align, 0.0);
+                    self.ptext(part, &t, Point::new(x, base(r.center().y, lab)), lab, col, false, align, 0.0);
                 } else {
                     let y = match (pos, *outward) {
                         (LabelPos::Outside, true) => r.y0 - 4.0,
@@ -3047,7 +3343,7 @@ impl B<'_> {
                         (LabelPos::InsideBase, false) => r.y0 + lab + 3.0,
                         _ => base(r.center().y, lab),
                     };
-                    self.ptext(Part::Values, &t, Point::new(r.center().x, y), lab, col, false, 0.5, 0.0);
+                    self.ptext(part, &t, Point::new(r.center().x, y), lab, col, false, 0.5, 0.0);
                 }
             }
             for (s, i, p, v, share, col) in point_labels {
@@ -3055,7 +3351,13 @@ impl B<'_> {
                 if t.is_empty() {
                     continue;
                 }
+                let part = Part::PointValue(s as u32, i as u32);
+                let lab = self.psize(part, lab);
                 let r = (c.marker_size / 2.0).max(3.0);
+                if c.label_pos == LabelPos::Callout {
+                    self.callout(part, &t, p - Vec2::new(0.0, r), Vec2::new(0.0, -1.0), lab, col);
+                    continue;
+                }
                 let (at, align) = match c.label_pos {
                     LabelPos::Center => (Point::new(p.x, base(p.y, lab)), 0.5),
                     LabelPos::InsideBase => (Point::new(p.x, p.y + r + lab + 1.0), 0.5),
@@ -3063,7 +3365,7 @@ impl B<'_> {
                     _ => (Point::new(p.x, p.y - r - 4.0), 0.5),
                 };
                 let colr = if c.label_pos == LabelPos::Center && c.kind == ChartKind::Bubble { ink_on(col) } else { c.ink };
-                self.ptext(Part::Values, &t, at, lab, colr, false, align, 0.0);
+                self.ptext(part, &t, at, lab, colr, false, align, 0.0);
             }
         }
     }
@@ -3113,7 +3415,7 @@ impl B<'_> {
             .map(|(_, v)| {
                 labels_on
                     && match c.label_pos {
-                        LabelPos::Outside => true,
+                        LabelPos::Outside | LabelPos::Callout => true,
                         LabelPos::Auto => v / total0 * TAU < 0.42,
                         _ => false,
                     }
@@ -3123,7 +3425,7 @@ impl B<'_> {
             .iter()
             .zip(&outside)
             .filter(|(_, o)| **o)
-            .map(|((i, v), _)| self.pie_label(rings[0], *i, *v, total0).iter().map(|l| self.tw(l, lab, false)).fold(0.0, f64::max))
+            .map(|((i, v), _)| self.pie_label(rings[0], *i, *v, total0).iter().map(|l| self.ptw(Part::PointValue(rings[0] as u32, *i as u32), l, lab, false)).fold(0.0, f64::max))
             .fold(0.0, f64::max);
         let any_out = outside.iter().any(|x| *x);
         let mut r = area.width().min(area.height()) / 2.0 - 2.0;
@@ -3139,7 +3441,8 @@ impl B<'_> {
         let thick = (r - inner) / rings.len().max(1) as f64;
         let start = -FRAC_PI_2 + c.start_angle.to_radians();
         let dir = if c.clockwise { 1.0 } else { -1.0 };
-        let mut outer_labels: Vec<(f64, Point, Vec<String>)> = vec![];
+        let mut outer_labels: Vec<(f64, Point, Vec<String>, Part)> = vec![];
+        let shadow_at = self.prims.len();
         for (k, &s) in rings.iter().enumerate() {
             let r_out = r - k as f64 * thick;
             let r_in = if donut { (r_out - thick).max(inner) } else { 0.0 };
@@ -3176,8 +3479,10 @@ impl B<'_> {
                         self.fill(path.clone(), with_alpha(col, 0.2));
                         self.symbols.push((path.clone(), sym, false));
                     }
-                    None => self.fill(path.clone(), col),
+                    // A gradient lights the middle.
+                    None => self.finish_fill(&path, col, ctr + unit(mid) * r_out, ctr + unit(mid) * r_in.max(r_out * 0.1)),
                 }
+                self.pic_over(&path, s, Some(*i));
                 self.stroke(path.clone(), Rgba::WHITE, 1.0, None);
                 self.marks.push(Mark { series: s, point: *i, path });
                 if !labels_on {
@@ -3187,23 +3492,26 @@ impl B<'_> {
                 if lines.is_empty() {
                     continue;
                 }
+                let part = Part::PointValue(s as u32, *i as u32);
                 if k == 0 && outside.get(j).copied().unwrap_or(false) {
-                    outer_labels.push((mid, ctr + unit(mid) * r_out, lines));
+                    outer_labels.push((mid, ctr + unit(mid) * r_out, lines, part));
                 } else {
                     let rr = if donut || rings.len() > 1 { (r_out + r_in) / 2.0 } else { r_out * 0.64 };
                     let p = ctr + unit(mid) * rr;
+                    let lab = self.psize(part, lab);
                     let lh = lab * 1.2;
                     let y0 = p.y - (lines.len() as f64 - 1.0) * lh / 2.0;
                     for (m, l) in lines.iter().enumerate() {
-                        self.ptext(Part::Values, l, Point::new(p.x, base(y0 + m as f64 * lh, lab)), lab, ink_on(col), false, 0.5, 0.0);
+                        self.ptext(part, l, Point::new(p.x, base(y0 + m as f64 * lh, lab)), lab, ink_on(col), false, 0.5, 0.0);
                     }
                 }
             }
         }
+        self.round_shadow(shadow_at, center, r * (1.0 + explode), if donut { inner } else { 0.0 });
         // Labels outside, each side in order and apart, with lines to their slices.
         let lh = lab * 1.2;
         for right in [true, false] {
-            let mut side: Vec<(f64, f64, Point, Vec<String>)> = outer_labels.iter().filter(|(m, _, _)| (m.cos() >= 0.0) == right).map(|(m, e, l)| (center.y + m.sin() * (r + lab * 0.9), *m, *e, l.clone())).collect();
+            let mut side: Vec<(f64, f64, Point, Vec<String>, Part)> = outer_labels.iter().filter(|(m, _, _, _)| (m.cos() >= 0.0) == right).map(|(m, e, l, p)| (center.y + m.sin() * (r + lab * 0.9), *m, *e, l.clone(), *p)).collect();
             side.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut last = f64::NEG_INFINITY;
             for it in side.iter_mut() {
@@ -3223,7 +3531,7 @@ impl B<'_> {
                 }
                 floor = it.0 - h / 2.0 - 2.0;
             }
-            for (y, m, edge, lines) in side {
+            for (y, m, edge, lines, part) in side {
                 let reach = r * (1.0 + explode) + lab * 1.4;
                 let x_text = center.x + if right { reach } else { -reach };
                 if c.leader {
@@ -3236,15 +3544,15 @@ impl B<'_> {
                 }
                 let y0 = y - (lines.len() as f64 - 1.0) * lh / 2.0;
                 for (k, l) in lines.iter().enumerate() {
-                    self.ptext(Part::Values, l, Point::new(x_text, base(y0 + k as f64 * lh, lab)), lab, c.ink, false, if right { 0.0 } else { 1.0 }, 0.0);
+                    self.ptext(part, l, Point::new(x_text, base(y0 + k as f64 * lh, lab)), lab, c.ink, false, if right { 0.0 } else { 1.0 }, 0.0);
                 }
             }
         }
         if donut && c.hole_total && rings.len() == 1 && inner > lab * 3.0 {
             let t = self.fmt(total0);
             let size = (inner * 0.42).min(c.size * 2.4);
-            self.ptext(Part::Values, &t, Point::new(center.x, center.y + size * 0.3), size, c.ink, true, 0.5, 0.0);
-            self.ptext(Part::Values, "Total", Point::new(center.x, center.y + size * 0.3 + lab * 1.3), lab, muted, false, 0.5, 0.0);
+            self.ptext(Part::Total, &t, Point::new(center.x, center.y + size * 0.3), size, c.ink, true, 0.5, 0.0);
+            self.ptext(Part::Total, "Total", Point::new(center.x, center.y + size * 0.3 + lab * 1.3), lab, muted, false, 0.5, 0.0);
         }
     }
 
@@ -3330,7 +3638,7 @@ impl B<'_> {
                 if c.show_values || c.show_category || c.show_series {
                     if let Some(v) = c.value(s, i) {
                         let t = self.label_text(s, i, v, None);
-                        self.ptext(Part::Values, &t, Point::new(p.x, p.y - 5.0), lab * 0.9, c.ink, false, 0.5, 0.0);
+                        self.ptext(Part::PointValue(s as u32, i as u32), &t, Point::new(p.x, p.y - 5.0), lab * 0.9, c.ink, false, 0.5, 0.0);
                     }
                 }
             }
@@ -3354,21 +3662,27 @@ impl B<'_> {
         let gg = c.group_gap.max(0.0) / 100.0;
         let gap = (h * gg / (1.0 + gg)).min(h * 0.6);
         let first = vals.first().copied().unwrap_or(0.0);
+        let shadow_at = self.prims.len();
+        let mut shadows = vec![];
         for (i, v) in vals.iter().enumerate() {
             let w = (v / max * plot.width()).max(1.0);
             let r = Rect::new(plot.center().x - w / 2.0, plot.y0 + i as f64 * h + gap / 2.0, plot.center().x + w / 2.0, plot.y0 + (i + 1) as f64 * h - gap / 2.0);
             let col = if c.vary { self.pcolor(i) } else { self.scolor(0) };
-            let path = kurbo::RoundedRect::from_rect(r, c.bar_radius.min(r.height() / 2.0)).to_path(0.1);
-            self.fill(path.clone(), col);
+            let rad = c.bar_radius.min(r.height() / 2.0);
+            let path = kurbo::RoundedRect::from_rect(r, rad).to_path(0.1);
+            shadows.push((r, rad));
+            self.finish_fill(&path, col, Point::new(r.center().x, r.y1), Point::new(r.center().x, r.y0));
+            self.pic_over(&path, 0, Some(i));
             self.marks.push(Mark { series: 0, point: i, path });
             let share = (first > 0.0).then(|| v / first * 100.0);
             let t = self.label_text(0, i, *v, share);
             if !t.is_empty() {
-                let tw = self.tw(&t, lab, false);
+                let part = Part::PointValue(0, i as u32);
+                let tw = self.ptw(part, &t, lab, false);
                 if tw + 8.0 <= r.width() {
-                    self.ptext(Part::Values, &t, Point::new(r.center().x, base(r.center().y, lab)), lab, ink_on(col), false, 0.5, 0.0);
+                    self.ptext(part, &t, Point::new(r.center().x, base(r.center().y, lab)), lab, ink_on(col), false, 0.5, 0.0);
                 } else {
-                    self.ptext(Part::Values, &t, Point::new(r.x1 + 5.0, base(r.center().y, lab)), lab, c.ink, false, 0.0, 0.0);
+                    self.ptext(part, &t, Point::new(r.x1 + 5.0, base(r.center().y, lab)), lab, c.ink, false, 0.0, 0.0);
                 }
             }
             if c.x.show {
@@ -3377,6 +3691,7 @@ impl B<'_> {
                 self.ptext(Part::XLabels, &t, Point::new(plot.x0 - 8.0, base(r.center().y, lab)), lab, m, false, 1.0, 0.0);
             }
         }
+        self.soft_shadows(shadow_at, &shadows);
     }
 
     // -- Treemap
@@ -3392,11 +3707,12 @@ impl B<'_> {
             let rr = Rect::new(r.x0 + 1.0, r.y0 + 1.0, (r.x1 - 1.0).max(r.x0 + 1.5), (r.y1 - 1.0).max(r.y0 + 1.5));
             let col = self.pcolor(i);
             let path = kurbo::RoundedRect::from_rect(rr, c.bar_radius.min(rr.width().min(rr.height()) / 4.0)).to_path(0.1);
-            self.fill(path.clone(), col);
+            self.finish_fill(&path, col, Point::new(rr.center().x, rr.y1), Point::new(rr.center().x, rr.y0));
+            self.pic_over(&path, 0, Some(i));
             self.marks.push(Mark { series: 0, point: i, path });
             if rr.width() > lab * 3.0 && rr.height() > lab * 1.6 {
                 let ink = ink_on(col);
-                let name = self.fit_text(&c.category(i), lab, rr.width() - 10.0);
+                let name = self.fit_part(Part::XLabels, &c.category(i), lab, false, rr.width() - 10.0);
                 self.ptext(Part::XLabels, &name, Point::new(rr.x0 + 5.0, rr.y0 + 4.0 + lab), lab, ink, true, 0.0, 0.0);
                 if rr.height() > lab * 3.0 {
                     let v = c.value(0, i).unwrap_or(0.0);
@@ -3407,8 +3723,9 @@ impl B<'_> {
                     if c.show_percent && total > 0.0 {
                         parts.push(self.pct(v / total * 100.0));
                     }
-                    let t = self.fit_text(&parts.join(" · "), lab, rr.width() - 10.0);
-                    self.ptext(Part::Values, &t, Point::new(rr.x0 + 5.0, rr.y0 + 4.0 + lab * 2.25), lab, with_alpha(ink, 0.85), false, 0.0, 0.0);
+                    let part = Part::PointValue(0, i as u32);
+                    let t = self.fit_part(part, &parts.join(" · "), lab, false, rr.width() - 10.0);
+                    self.ptext(part, &t, Point::new(rr.x0 + 5.0, rr.y0 + 4.0 + lab * 2.25), lab, with_alpha(ink, 0.85), false, 0.0, 0.0);
                 }
             }
         }
@@ -3523,13 +3840,26 @@ pub fn draw(ctx: &crate::render::Ctx, target: &mut tiny_skia::Pixmap, c: &Chart,
     }
 }
 
-/// A chart's pieces: shapes, lines and texts.
+/// A chart's pieces: shapes, lines and texts, and the pictures between them.
 fn draw_prims(ctx: &crate::render::Ctx, target: &mut tiny_skia::Pixmap, c: &Chart, built: &Built, a: Affine, clip: Option<&tiny_skia::Mask>) {
+    for piece in chartmore::pieces(built) {
+        match piece {
+            chartmore::Piece::Prims(ps) => draw_plain(ctx, target, c, ps, a, clip),
+            chartmore::Piece::Pic(path, paint) => {
+                if let Some(sp) = crate::render::to_skia_path(path) {
+                    crate::paints::fill_path(target, &sp, path, paint, path.bounding_box(), a, clip);
+                }
+            }
+        }
+    }
+}
+
+fn draw_plain(ctx: &crate::render::Ctx, target: &mut tiny_skia::Pixmap, c: &Chart, prims: &[Prim], a: Affine, clip: Option<&tiny_skia::Mask>) {
     use crate::render::{skia_color, skia_xf, to_skia_path};
     let xf = skia_xf(a);
     let faces = Faces::new(ctx.fonts, &c.font);
     let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
-    for p in &built.prims {
+    for p in prims {
         match p {
             Prim::Fill { path, color } => {
                 if let Some(sp) = to_skia_path(path) {
@@ -3548,6 +3878,10 @@ fn draw_prims(ctx: &crate::render::Ctx, target: &mut tiny_skia::Pixmap, c: &Char
                 }
             }
             Prim::Text(t) => {
+                // In a type of its own (src/charttext.rs).
+                if charttext::paint(target, ctx.fonts, t, a, clip) {
+                    continue;
+                }
                 let Some(face) = faces.get(t.bold) else { continue };
                 paint.set_color(skia_color(t.color));
                 let at = a * Affine::translate(t.at.to_vec2()) * Affine::rotate(t.angle) * Affine::translate((-t.align * t.width, 0.0));
@@ -3582,6 +3916,17 @@ pub fn rebuild_doc(doc: &mut crate::model::Document, fonts: &FontDb) -> bool {
     }
     changed
 }
+
+// Its 3D view, its finish, its texts' own formats and what it adds, in files of their own (they
+// build with this file's pieces).
+#[path = "chart3d.rs"]
+pub mod chart3d;
+#[path = "chartfinish.rs"]
+pub mod chartfinish;
+#[path = "charttext.rs"]
+pub mod charttext;
+#[path = "chartmore.rs"]
+pub mod chartmore;
 
 #[cfg(test)]
 mod tests {

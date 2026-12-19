@@ -469,7 +469,15 @@ impl<T: 'static> EventLoop<T> {
                                 phase,
                                 location,
                                 id: pointer.pointer_id() as u64,
-                                force: Some(Force::Normalized(pointer.pressure() as f64)),
+                                // YA! Design: only a stylus tells how hard it presses (a finger's
+                                // value is its contact's size, and drawing tools would read it as
+                                // a pen's pressure).
+                                force: matches!(
+                                    pointer.tool_type(),
+                                    android_activity::input::ToolType::Stylus
+                                        | android_activity::input::ToolType::Eraser
+                                )
+                                .then(|| Force::Normalized(pointer.pressure() as f64)),
                             }),
                         };
                         callback(event, self.window_target());

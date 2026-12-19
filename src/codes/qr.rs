@@ -110,6 +110,52 @@ pub fn qr(data: &str, ecc: QrEcc, min_version: u8) -> Result<Symbol, String> {
     Ok(Symbol::Matrix { w: best.size, h: best.size, dark: best.dark, row_h: 1.0 })
 }
 
+/// For a logo or anything else laid over the symbol: which codeword each module of `version`'s
+/// symbol belongs to (None: finder, timing, alignment and format modules, and the remainder
+/// bits), which block each codeword is in (the stream's order: data, then error correction), and
+/// how many wrong codewords a block corrects.
+pub fn codeword_map(version: usize, ecc: QrEcc) -> (usize, Vec<Option<usize>>, Vec<usize>, usize) {
+    let version = version.clamp(1, 40);
+    let grid = Grid::new(version);
+    let size = grid.size;
+    let (blocks, ec_len) = block_layout(version, ecc);
+    let data = data_capacity(version, ecc);
+    let total = data + blocks * ec_len;
+    let mut map = vec![None; size * size];
+    let mut bit = 0usize;
+    let rights = (8..size).rev().step_by(2).chain([5, 3, 1]);
+    for (n, right) in rights.enumerate() {
+        for k in 0..size {
+            let y = if n % 2 == 0 { size - 1 - k } else { k };
+            for x in [right, right - 1] {
+                let i = y * size + x;
+                if !grid.fixed[i] {
+                    if bit / 8 < total {
+                        map[i] = Some(bit / 8);
+                    }
+                    bit += 1;
+                }
+            }
+        }
+    }
+    // The stream: the first codeword of every block, then the second..., then the error
+    // correction the same way (the later blocks one data codeword longer when they don't divide).
+    let short = data / blocks;
+    let longer_from = blocks - data % blocks;
+    let mut owner = Vec::with_capacity(total);
+    for i in 0..=short {
+        for b in 0..blocks {
+            if i < short + usize::from(b >= longer_from) {
+                owner.push(b);
+            }
+        }
+    }
+    for _ in 0..ec_len {
+        owner.extend(0..blocks);
+    }
+    (size, map, owner, ec_len / 2)
+}
+
 /// The message when not even version 40 holds the data; the byte counts are version 40's
 /// data codewords less a byte segment's 20 header bits.
 fn too_long(ecc: QrEcc) -> String {

@@ -636,20 +636,6 @@ fn single_paint(n: &Node) -> bool {
     }
 }
 
-/// A story with "#" replaced by a page number (render.rs's own, for master items).
-fn numbered_story(s: &Story, n: u32) -> Story {
-    let mut s = s.clone();
-    let num = n.to_string();
-    for p in &mut s.paras {
-        while let Some(ci) = p.text.chars().position(|c| c == '#' || c == crate::model::FIELD_PAGE) {
-            let f = p.fmt_at(ci).clone();
-            p.delete(ci, ci + 1);
-            p.insert(ci, &num, f);
-        }
-    }
-    s
-}
-
 /// A line of text set in `face` at `size` as the outlines of its letters, its baseline starting
 /// at (0, 0) of `at` (charts, diagrams, tables and packages set their text this way).
 fn shaped(face: &FontData, s: &str, size: f64, at: Affine) -> BezPath {
@@ -1117,6 +1103,11 @@ impl<'a> Em<'a> {
                         self.fill(out, &b, &p, bb, a, if outline { Rule::NonZero } else { Rule::EvenOdd });
                     }
                 }
+                // The motif editor's kinds: areas with their own paint.
+                crate::motifbend::MotifPiece::Area(b, p, winding) => {
+                    let Some(bb) = bbox_of(&b) else { continue };
+                    self.fill(out, &b, &p, bb, a, if winding { Rule::NonZero } else { Rule::EvenOdd });
+                }
             }
         }
     }
@@ -1273,7 +1264,7 @@ impl<'a> Em<'a> {
             }
         }
         if let Some(e) = n.vfx.extrude.as_ref().filter(|e| !e.front) {
-            self.extrusion(out, &local, Some(&s.stroke), s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, e, a);
+            self.extrusion(out, &local, Some(&s.stroke), true, s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, e, a);
         }
         if let Geom::Code(c) = &s.geom {
             if c.bg.a > 0.0 {
@@ -1298,7 +1289,13 @@ impl<'a> Em<'a> {
                     None => std::sync::Arc::new(c.build(fonts)),
                 };
                 let faces = crate::chart::Faces::new(fonts, &c.font);
-                self.prims(out, &built.prims, a, &faces, Rule::EvenOdd, 0.0);
+                // Its pieces and the pictures between them (src/chartmore.rs).
+                for piece in crate::chart::chartmore::pieces(&built) {
+                    match piece {
+                        crate::chart::chartmore::Piece::Prims(ps) => self.prims(out, ps, a, &faces, Rule::EvenOdd, 0.0),
+                        crate::chart::chartmore::Piece::Pic(path, paint) => self.fill(out, path, paint, path.bounding_box(), a, Rule::NonZero),
+                    }
+                }
                 self.appearance(out, &n.appearance, &local, bbox, a);
                 return;
             }
@@ -1360,7 +1357,7 @@ impl<'a> Em<'a> {
         }
         // An extrusion in front of the object covers it; its near face is the object itself.
         if let Some(e) = n.vfx.extrude.as_ref().filter(|e| e.front) {
-            self.extrusion(out, &local, Some(&s.stroke), s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, e, a);
+            self.extrusion(out, &local, Some(&s.stroke), true, s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, e, a);
             if let Some(f) = crate::vfx::extrusion_far(&local, Some(&s.stroke), e, (0.1 / avg_scale(a)).max(0.01)) {
                 self.fill(out, &local, &s.fill, bbox, a * f, Rule::EvenOdd);
                 if s.stroke.visible() {
@@ -1370,15 +1367,17 @@ impl<'a> Em<'a> {
         }
         // A bevel round its face, over it (as the screen draws it).
         if let Some(e) = n.vfx.extrude.as_ref() {
-            self.bevel(out, &local, s.fill.main_color(), e, a);
+            self.bevel(out, &local, true, s.fill.main_color(), e, a);
         }
     }
 
     /// An extrusion's faces as the screen draws them (vfx.rs's `extrusion_faces`): each side
     /// sealed with a hairline of its own colour so no seam shows between faces, the shaded ones
-    /// as gradients.
-    fn extrusion(&mut self, out: &mut Ops, local: &BezPath, stroke: Option<&StrokeStyle>, fill: Option<Rgba>, opaque: bool, e: &Extrude, a: Affine) {
-        let faces = crate::vfx::extrusion_faces(local, stroke, fill, opaque, e, (0.1 / avg_scale(a)).max(0.01));
+    /// as gradients; the sides round its holes show through them. `even_odd`: a shape's fill
+    /// (letters fill non-zero).
+    #[allow(clippy::too_many_arguments)]
+    fn extrusion(&mut self, out: &mut Ops, local: &BezPath, stroke: Option<&StrokeStyle>, even_odd: bool, fill: Option<Rgba>, opaque: bool, e: &Extrude, a: Affine) {
+        let faces = crate::vfx::extrusion_faces(local, stroke, even_odd, fill, opaque, e, (0.1 / avg_scale(a)).max(0.01));
         for f in faces {
             let mut b = f.path.clone();
             b.apply_affine(a);
@@ -1411,8 +1410,8 @@ impl<'a> Em<'a> {
     }
 
     /// A bevel's faces round the object's face (vfx.rs's `bevel_faces`), over it.
-    fn bevel(&mut self, out: &mut Ops, local: &BezPath, fill: Option<Rgba>, e: &Extrude, a: Affine) {
-        for (p, c) in crate::vfx::bevel_faces(local, fill, e, (0.1 / avg_scale(a)).max(0.01)) {
+    fn bevel(&mut self, out: &mut Ops, local: &BezPath, even_odd: bool, fill: Option<Rgba>, e: &Extrude, a: Affine) {
+        for (p, c) in crate::vfx::bevel_faces(local, even_odd, fill, e, (0.1 / avg_scale(a)).max(0.01)) {
             let mut b = p;
             b.apply_affine(a);
             self.solid(out, &b, c, Rule::NonZero);
@@ -1427,11 +1426,11 @@ impl<'a> Em<'a> {
         let (colour, opaque) = crate::textfx::letter_colour(n, fl);
         if e.front != front {
             if front {
-                self.bevel(out, &letters, colour, e, fx);
+                self.bevel(out, &letters, false, colour, e, fx);
             }
             return;
         }
-        self.extrusion(out, &letters, None, colour, opaque, e, fx);
+        self.extrusion(out, &letters, None, false, colour, opaque, e, fx);
         if !front {
             return;
         }
@@ -1454,7 +1453,7 @@ impl<'a> Em<'a> {
                 self.appearance(out, &n.appearance, &letters, lb, far);
             }
         }
-        self.bevel(out, &letters, colour, e, fx);
+        self.bevel(out, &letters, false, colour, e, fx);
     }
 
     /// A chart's (or a package's) pieces: filled shapes, lines and single lines of text.
@@ -1471,6 +1470,14 @@ impl<'a> Em<'a> {
                     self.plain_line(out, path, *color, width.max(min_w), Cap::Butt, Join::Round, &d, a);
                 }
                 crate::chart::Prim::Text(t) => {
+                    // A chart text in a type of its own: its letters and lines as shapes.
+                    if let Some(shapes) = crate::chart::charttext::outlines(self.fonts, t) {
+                        for (mut q, col) in shapes {
+                            q.apply_affine(a);
+                            self.solid(out, &q, col, Rule::NonZero);
+                        }
+                        continue;
+                    }
                     let Some(face) = faces.get(t.bold) else { continue };
                     let at = a * Affine::translate(t.at.to_vec2()) * Affine::rotate(t.angle) * Affine::translate((-t.align * t.width, 0.0));
                     let path = shaped(face, &t.text, t.size, at);
@@ -1731,7 +1738,7 @@ impl<'a> Em<'a> {
         // Master items show this page's number where their text has "#".
         let numbered = self.number.and_then(|num| {
             let s = doc.story(t.story)?;
-            s.paras.iter().any(|p| p.text.contains('#') || p.text.contains(crate::model::FIELD_PAGE)).then(|| crate::text::layout_story(doc, fonts, &numbered_story(s, num)))
+            crate::formpages::has_page_fields(s).then(|| crate::text::layout_story(doc, fonts, &crate::formpages::numbered_story(doc, s, num)))
         });
         let fl = match &numbered {
             Some(l) => l.frame(n.id),
@@ -1989,11 +1996,12 @@ impl<'a> Em<'a> {
                         pm.fill_path(&sp, &paint, tiny_skia::FillRule::Winding, crate::render::skia_xf(xf), None);
                     }
                 }
-                let master_page = page.master.and_then(|mi| doc.masters.get(mi));
+                // The master's items the page shows (not those it overrides or hides).
+                let master_page = crate::formpages::master_layers(doc, page);
                 ctx.page_number.set(Some(doc.page_number(self.index)));
                 let mut layers = match (master, master_page) {
-                    (true, Some(mp)) => prune(&mp.layers, &scope.path),
-                    (false, Some(mp)) => mp.layers.clone(),
+                    (true, Some(mp)) => prune(&mp, &scope.path),
+                    (false, Some(mp)) => mp.into_owned(),
                     _ => vec![],
                 };
                 if *master {
@@ -2135,8 +2143,9 @@ fn write_page(w: &mut Writer, tab: &DocTab, fonts: &FontDb, i: usize, parent: us
     let mut layers = vec![];
     // The master's items, with this page's number.
     em.number = Some(doc.page_number(i));
-    if let Some(master) = page.master.and_then(|mi| doc.masters.get(mi)) {
-        for (k, layer) in master.layers.iter().enumerate() {
+    // Less the items the page overrides or hides (src/formpages.rs).
+    if let (Some(master), Some(master_layers)) = (page.master.and_then(|mi| doc.masters.get(mi)), crate::formpages::master_layers(doc, page)) {
+        for (k, layer) in master_layers.iter().enumerate() {
             let (name, id) = em.ocg(&format!("{} · {}", master.name, layer.name));
             layers.push((id, layer.visible));
             let _ = writeln!(out.s, "/OC /{name} BDC");
@@ -2230,7 +2239,7 @@ pub(crate) fn vector_pdf_as(tab: &DocTab, fonts: &FontDb, pages: &[usize], data:
         let (page_id, ocgs) = write_page(&mut w, tab, fonts, i, pages_id);
         kids.push(page_id);
         let name = doc.pages[i].name.trim();
-        let label = if name.is_empty() || name.parse::<f64>().is_ok() { format!("Lienzo {}", doc.page_number(i)) } else { name.to_string() };
+        let label = if name.is_empty() || name.parse::<f64>().is_ok() { format!("Lienzo {}", crate::formpages::label(doc, i)) } else { name.to_string() };
         layers.push((label, ocgs));
     }
     // A PDF needs a page: an empty one when there's nothing to write.
@@ -2278,6 +2287,8 @@ pub(crate) fn vector_pdf_as(tab: &DocTab, fonts: &FontDb, pages: &[usize], data:
     // The document's description in XMP (PDF/X and PDF/A identify themselves there).
     let meta = w.add_stream("/Type /Metadata /Subtype /XML", xmp(&doc.title, kind, &xdate).as_bytes(), false);
     let _ = write!(extra, " /Metadata {meta} 0 R");
+    // The Lienzos' own numbers (sections: roman, letters, prefixes), as readers list them.
+    extra.push_str(&crate::formpages::pdf_page_labels(doc, pages));
     w.set(catalog, format!("<< /Type /Catalog /Pages {pages_id} 0 R{extra} >>"));
     crate::colormgmt::set_active(view);
     w.finish(catalog, info)

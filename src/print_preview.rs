@@ -419,7 +419,7 @@ impl App {
                         let sr = rect_on_screen(r, scale, st.mirror, c.trim);
                         clip.rect_filled(sr, 0.0, pal.accent.gamma_multiply(0.10));
                         clip.rect_stroke(sr, 0.0, Stroke::new(2.0, pal.accent), egui::StrokeKind::Outside);
-                        let text = format!("{} · {}", c.page.map(|p| format!("Lienzo {}", self.docs[tab_i].doc.page_number(p))).unwrap_or("Vacía".into()), turn_name(c.rot));
+                        let text = format!("{} · {}", c.page.map(|p| format!("Lienzo {}", crate::formpages::label(&self.docs[tab_i].doc, p))).unwrap_or("Vacía".into()), turn_name(c.rot));
                         let galley = clip.layout_no_wrap(text, FontId::proportional(11.5), Color32::WHITE);
                         let pill = Rect::from_center_size(egui::pos2(sr.center().x, sr.top() + 16.0), galley.size() + Vec2::new(16.0, 8.0));
                         clip.rect_filled(pill, CornerRadius::same(10), pal.accent);

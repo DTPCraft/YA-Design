@@ -66,6 +66,90 @@ pub fn extrusion_profile(local: &BezPath, stroke: Option<&StrokeStyle>, tol: f64
     out
 }
 
+/// The outlines an extrusion's sides run along, made simple (none crosses another): the
+/// object's area by its fill rule (`even_odd`: a shape's; letters fill non-zero, as fonts do),
+/// joined, when it has a stroke, by the area its stroke covers outside the path (inside, centred
+/// or outside it; an open line's whole stroke). Each with whether it's a hole — a gap of a
+/// combined object, a letter's counter: the sides round a hole face into it.
+pub fn extrusion_outline(local: &BezPath, stroke: Option<&StrokeStyle>, even_odd: bool, tol: f64) -> Vec<(Vec<Point>, bool)> {
+    use i_overlay::core::fill_rule::FillRule as FR;
+    use i_overlay::core::overlay_rule::OverlayRule as OR;
+    use i_overlay::float::single::SingleFloatOverlay;
+    type Contours = Vec<Vec<[f64; 2]>>;
+    // Polygons made simple by a fill rule: each part an outer outline, then its holes.
+    let simple = |polys: &[Vec<Point>], rule: FR| -> Vec<Contours> {
+        let subject: Contours = polys.iter().filter(|p| p.len() >= 3).map(|p| p.iter().map(|q| [q.x, q.y]).collect()).collect();
+        if subject.is_empty() {
+            return vec![];
+        }
+        let none: Contours = vec![];
+        subject.overlay(&none, OR::Subject, rule)
+    };
+    let own = if even_odd { FR::EvenOdd } else { FR::NonZero };
+    let parts = match stroke.filter(|s| s.visible()) {
+        None => simple(&polygons(local, tol), own),
+        Some(st) => {
+            // The closed outlines' area, and round them the band the stroke covers (both
+            // ways: what falls inside the object is in its area already; inside a hole it
+            // narrows the hole); an open line's stroke as drawn.
+            let reach = match st.align {
+                StrokeAlign::Center => st.width / 2.0,
+                StrokeAlign::Outside => st.width,
+                StrokeAlign::Inside => 0.0,
+            };
+            let mut closed: Vec<Vec<Point>> = vec![];
+            let mut extra: Vec<Contours> = vec![];
+            for (pts, is_closed) in crate::strokes::flat_subpaths(local) {
+                let mut sub = BezPath::new();
+                for (i, p) in pts.iter().enumerate() {
+                    if i == 0 {
+                        sub.move_to(*p);
+                    } else {
+                        sub.line_to(*p);
+                    }
+                }
+                if is_closed && pts.len() >= 3 {
+                    closed.push(pts);
+                } else if let Some(area) = crate::strokes::stroke_area(&sub, st, 1.0, false) {
+                    extra.extend(simple(&polygons(&area, tol), FR::NonZero));
+                }
+            }
+            let mut parts = simple(&closed, own);
+            if reach > 1e-9 && !closed.is_empty() {
+                let mut ring = BezPath::new();
+                for pts in &closed {
+                    for (i, p) in pts.iter().enumerate() {
+                        if i == 0 {
+                            ring.move_to(*p);
+                        } else {
+                            ring.line_to(*p);
+                        }
+                    }
+                    ring.close_path();
+                }
+                let mut band = crate::render::skia_stroke(st);
+                band.width = (2.0 * reach) as f32;
+                band.dash = None;
+                if let Some(area) = to_skia_path(&ring).and_then(|p| p.stroke(&band, 1.0)) {
+                    extra.extend(simple(&polygons(&crate::strokes::skia_to_bez(&area), tol), FR::NonZero));
+                }
+            }
+            if !extra.is_empty() {
+                // Each part simple (its outer outlines one way round, its holes the other): the
+                // non-zero rule joins them all.
+                let all: Contours = parts.into_iter().chain(extra).flatten().collect();
+                parts = if all.is_empty() { vec![] } else { all.overlay(&Contours::new(), OR::Subject, FR::NonZero) };
+            }
+            parts
+        }
+    };
+    parts
+        .into_iter()
+        .flat_map(|part| part.into_iter().enumerate().map(|(i, c)| (c.into_iter().map(|p| Point::new(p[0], p[1])).collect::<Vec<Point>>(), i > 0)))
+        .filter(|(c, _)| c.len() >= 3)
+        .collect()
+}
+
 /// For an extrusion in front of the object with its far face closed: where the object is drawn
 /// again as that face (the object's units → the far face's), so it shows the object's own fill
 /// and stroke.
@@ -267,11 +351,12 @@ fn light_dir(e: &Extrude) -> Vec2 {
 }
 
 /// A bevel round the object's face: a band inside its outline, each stretch lit by how it faces
-/// the light (drawn over the object).
-pub fn draw_bevel(target: &mut Pixmap, local: &BezPath, fill: Option<Rgba>, e: &Extrude, a: Affine, clip: Option<&Mask>) {
+/// the light (drawn over the object). `even_odd`: how the object is filled (a shape; letters
+/// fill non-zero).
+pub fn draw_bevel(target: &mut Pixmap, local: &BezPath, even_odd: bool, fill: Option<Rgba>, e: &Extrude, a: Affine, clip: Option<&Mask>) {
     let scale = a.determinant().abs().sqrt().max(1e-6);
     let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
-    for (b, c) in bevel_faces(local, fill, e, (0.4 / scale).max(0.01)) {
+    for (b, c) in bevel_faces(local, even_odd, fill, e, (0.4 / scale).max(0.01)) {
         if let Some(sp) = to_skia_path(&b) {
             paint.set_color(skia_color(c));
             target.fill_path(&sp, &paint, FillRule::Winding, skia_xf(a), clip);
@@ -279,19 +364,19 @@ pub fn draw_bevel(target: &mut Pixmap, local: &BezPath, fill: Option<Rgba>, e: &
     }
 }
 
-/// A bevel's faces round an outline (its own units): a band inside each of its outlines, each
-/// stretch in the colour the light gives it (none without a bevel).
-pub fn bevel_faces(local: &BezPath, fill: Option<Rgba>, e: &Extrude, tol: f64) -> Vec<(BezPath, Rgba)> {
+/// A bevel's faces round an outline (its own units): a band inside each of its outlines — round
+/// a hole, on the object's side of it — each stretch in the colour the light gives it (none
+/// without a bevel).
+pub fn bevel_faces(local: &BezPath, even_odd: bool, fill: Option<Rgba>, e: &Extrude, tol: f64) -> Vec<(BezPath, Rgba)> {
     let mut out = vec![];
     if e.bevel <= 0.0 {
         return out;
     }
-    let polys = polygons(local, tol);
     let base = if e.color_mode == 1 { fill.unwrap_or(e.color) } else { e.color };
     let light = light_dir(e);
-    for poly in &polys {
+    for (poly, hole) in extrusion_outline(local, None, even_odd, tol) {
         // (An outline that ends where it began, as letters' do, has that point once.)
-        let mut poly = poly.clone();
+        let mut poly = poly;
         while poly.len() > 1 && poly[0].distance(poly[poly.len() - 1]) < 1e-9 {
             poly.pop();
         }
@@ -300,7 +385,8 @@ pub fn bevel_faces(local: &BezPath, fill: Option<Rgba>, e: &Extrude, tol: f64) -
         }
         let n = poly.len();
         let area: f64 = (0..n).map(|i| poly[i].x * poly[(i + 1) % n].y - poly[(i + 1) % n].x * poly[i].y).sum();
-        let sign = if area >= 0.0 { 1.0 } else { -1.0 };
+        // The object lies inside an outline and outside a hole.
+        let sign = (if area >= 0.0 { 1.0 } else { -1.0 }) * (if hole { -1.0 } else { 1.0 });
         // Each corner moved inwards along its bisector, as far as the bevel's width.
         let inner: Vec<Point> = (0..n)
             .map(|i| {
@@ -367,19 +453,24 @@ pub struct ExtrusionFace {
 /// The faces of an extrusion as they're drawn, as a solid seen from the front: what's turned
 /// away only when it can be seen (through an object that lets the eye through, or through an open
 /// far face), then the sides turned to the eye, the farthest first, then the far face when the
-/// extrusion is in front of the object. `opaque`: the object's fill hides what's behind it.
-pub fn extrusion_faces(local: &BezPath, stroke: Option<&StrokeStyle>, fill: Option<Rgba>, opaque: bool, e: &Extrude, tol: f64) -> Vec<ExtrusionFace> {
+/// extrusion is in front of the object. The sides round a hole (a combined object's gap, a
+/// letter's counter) face into it: those turned to the eye show through it. `even_odd`: how the
+/// object is filled (a shape; letters fill non-zero); `opaque`: its fill hides what's behind it.
+#[allow(clippy::too_many_arguments)]
+pub fn extrusion_faces(local: &BezPath, stroke: Option<&StrokeStyle>, even_odd: bool, fill: Option<Rgba>, opaque: bool, e: &Extrude, tol: f64) -> Vec<ExtrusionFace> {
     let mut out = vec![];
     if e.depth.abs() < 1e-6 {
         return out;
     }
     let (s, c) = e.angle.to_radians().sin_cos();
     let d = Vec2::new(c * e.depth, s * e.depth);
-    let polys: Vec<Vec<Point>> = extrusion_profile(local, stroke, tol).into_iter().filter(|p| p.len() >= 2).collect();
-    if polys.is_empty() {
+    // (The far face's middle is the profile's, as `extrusion_far` takes it.)
+    let profile: Vec<Vec<Point>> = extrusion_profile(local, stroke, tol).into_iter().filter(|p| p.len() >= 2).collect();
+    let polys: Vec<(Vec<Point>, bool)> = extrusion_outline(local, stroke, even_odd, tol);
+    if profile.is_empty() || polys.is_empty() {
         return out;
     }
-    let bb = polys.iter().flatten().fold(None::<Rect>, |r, p| Some(r.map(|r| r.union_pt(*p)).unwrap_or(Rect::from_points(*p, *p)))).unwrap_or_default();
+    let bb = profile.iter().flatten().fold(None::<Rect>, |r, p| Some(r.map(|r| r.union_pt(*p)).unwrap_or(Rect::from_points(*p, *p)))).unwrap_or_default();
     let centre = bb.center();
     let k = (e.base / 100.0).clamp(0.0, 4.0);
     // Where a point of the outline is on the far face.
@@ -409,7 +500,7 @@ pub fn extrusion_faces(local: &BezPath, stroke: Option<&StrokeStyle>, fill: Opti
     };
     let cap = |colour: Rgba| {
         let mut b = BezPath::new();
-        for poly in &polys {
+        for (poly, _) in &polys {
             for (i, p) in poly.iter().enumerate() {
                 if i == 0 {
                     b.move_to(far(*p));
@@ -422,12 +513,14 @@ pub fn extrusion_faces(local: &BezPath, stroke: Option<&StrokeStyle>, fill: Opti
         ExtrusionFace { path: b, color: colour, shaded: None, cap: true }
     };
     let (mut away, mut toward): (Vec<(f64, ExtrusionFace)>, Vec<(f64, ExtrusionFace)>) = (vec![], vec![]);
-    for poly in &polys {
+    for (poly, hole) in &polys {
         let area = signed(poly);
         if area.abs() < 1e-12 {
             continue;
         }
-        let sign = area.signum();
+        // The solid lies inside an outline and outside a hole: round a hole, the sides' outward
+        // side is towards its middle.
+        let sign = area.signum() * if *hole { -1.0 } else { 1.0 };
         let n = poly.len();
         for i in 0..n {
             let (p, q) = (poly[i], poly[(i + 1) % n]);
@@ -483,11 +576,13 @@ pub fn extrusion_faces(local: &BezPath, stroke: Option<&StrokeStyle>, fill: Opti
 
 /// Draws an extrusion: behind the object (the object its near face; drawn before it) or in front
 /// of it (the object its far face; drawn after it). Its sides go from the outline (the stroke's
-/// outer edge when there's a stroke) to the far face, which is `base` % of the object's size.
+/// outer edge when there's a stroke) to the far face, which is `base` % of the object's size;
+/// through its holes show the sides round them. `even_odd`: how the object is filled (a shape;
+/// letters fill non-zero).
 #[allow(clippy::too_many_arguments)]
-pub fn draw_extrusion_with(target: &mut Pixmap, local: &BezPath, stroke: Option<&StrokeStyle>, fill: Option<Rgba>, opaque: bool, e: &Extrude, a: Affine, clip: Option<&Mask>) {
+pub fn draw_extrusion_with(target: &mut Pixmap, local: &BezPath, stroke: Option<&StrokeStyle>, even_odd: bool, fill: Option<Rgba>, opaque: bool, e: &Extrude, a: Affine, clip: Option<&Mask>) {
     let scale = a.determinant().abs().sqrt().max(1e-6);
-    let faces = extrusion_faces(local, stroke, fill, opaque, e, (0.4 / scale).max(0.01));
+    let faces = extrusion_faces(local, stroke, even_odd, fill, opaque, e, (0.4 / scale).max(0.01));
     // A hairline of each side's own colour, a pixel wide, covers the seams where faces meet
     // (and where the sides meet the object).
     let hair = tiny_skia::Stroke { width: (1.0 / scale) as f32, line_join: tiny_skia::LineJoin::Round, ..Default::default() };
@@ -603,14 +698,14 @@ mod extrude_look {
                 let a = Affine::scale(2.0) * Affine::translate((40.0, 40.0));
                 let fill = Rgba::hex(0xF2A23A);
                 if !e.front {
-                    draw_extrusion_with(&mut pm, &path, None, Some(fill), true, &e, a, None);
+                    draw_extrusion_with(&mut pm, &path, None, true, Some(fill), true, &e, a, None);
                 }
                 let sp = to_skia_path(&path).unwrap();
                 let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
                 paint.set_color(skia_color(fill));
                 pm.fill_path(&sp, &paint, FillRule::EvenOdd, skia_xf(a), None);
                 if e.front {
-                    draw_extrusion_with(&mut pm, &path, None, Some(fill), true, &e, a, None);
+                    draw_extrusion_with(&mut pm, &path, None, true, Some(fill), true, &e, a, None);
                     if let Some(f) = extrusion_far(&path, None, &e, 0.05) {
                         pm.fill_path(&sp, &paint, FillRule::EvenOdd, skia_xf(a * f), None);
                     }

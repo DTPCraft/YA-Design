@@ -842,6 +842,46 @@ pub fn upce(data: &str) -> Result<Symbol, String> {
     })
 }
 
+/// Which of EAN-5's digits use G (even parity), by the check value of its digits (most
+/// significant bit first).
+const EAN5_PARITY: [u32; 10] = [0x18, 0x14, 0x12, 0x11, 0x0C, 0x06, 0x03, 0x0A, 0x09, 0x05];
+
+/// An add-on's modules: its start (1011), then each digit's seven modules with two (01) between
+/// digits; `parity` has a 1 for each digit in G (most significant bit first).
+fn addon_modules(d: &[u8], parity: u32) -> Vec<bool> {
+    let mut m = Vec::with_capacity(d.len() * 9 + 4);
+    bits(&mut m, 0b1011, 4);
+    for (i, &x) in d.iter().enumerate() {
+        if i > 0 {
+            bits(&mut m, 0b01, 2);
+        }
+        let g = (parity >> (d.len() - 1 - i)) & 1 == 1;
+        bits(&mut m, if g { ean_g(x) } else { EAN_L[usize::from(x)] }, 7);
+    }
+    m
+}
+
+/// EAN-2, the add-on of a magazine's issue number: two digits, whose parities follow the number
+/// modulo 4.
+pub fn ean2(data: &str) -> Result<Symbol, String> {
+    let d = digits("EAN-2", data, &[' '])?;
+    if d.len() != 2 {
+        return Err("EAN-2 necesita 2 cifras.".into());
+    }
+    let v = u32::from(d[0]) * 10 + u32::from(d[1]);
+    Ok(plain(addon_modules(&d, v % 4), digit_text(&d)))
+}
+
+/// EAN-5, the add-on of a book's price: five digits, whose parities follow their weighted sum.
+pub fn ean5(data: &str) -> Result<Symbol, String> {
+    let d = digits("EAN-5", data, &[' '])?;
+    if d.len() != 5 {
+        return Err("EAN-5 necesita 5 cifras.".into());
+    }
+    let sum = 3 * (u32::from(d[0]) + u32::from(d[2]) + u32::from(d[4])) + 9 * (u32::from(d[1]) + u32::from(d[3]));
+    Ok(plain(addon_modules(&d, EAN5_PARITY[(sum % 10) as usize]), digit_text(&d)))
+}
+
 /// An ISBN-10 or ISBN-13 (hyphens, spaces and an "ISBN" label allowed) as its EAN-13: an
 /// ISBN-10 becomes 978 + its first nine digits + a new check digit.
 pub fn isbn13(data: &str) -> Result<Symbol, String> {

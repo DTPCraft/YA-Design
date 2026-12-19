@@ -655,6 +655,8 @@ pub struct Marks {
     pub pages: String,
     pub date: String,
     pub title: String,
+    /// The section marker of the Lienzo (src/formpages.rs).
+    pub section: String,
 }
 
 impl Marks {
@@ -683,8 +685,10 @@ impl Marks {
             };
             m.notes.insert(id, text);
         }
-        let page = story.frames.first().and_then(|f| doc.find(*f)).filter(|p| !p.master).map(|p| doc.page_number(p.page));
-        m.page = page.map(|n| n.to_string()).unwrap_or_else(|| "#".into());
+        // As its Lienzo's section numbers it (src/formpages.rs).
+        let page = story.frames.first().and_then(|f| doc.find(*f)).filter(|p| !p.master).map(|p| p.page);
+        m.page = page.map(|i| crate::formpages::number_text(doc, i)).unwrap_or_else(|| "#".into());
+        m.section = page.map(|i| crate::formpages::marker(doc, i)).unwrap_or_else(|| "§".into());
         m.pages = doc.pages.len().to_string();
         m.date = today();
         m.title = doc.title.clone();
@@ -707,6 +711,7 @@ impl Marks {
             FIELD_PAGES => Some((self.pages.clone(), false)),
             FIELD_DATE => Some((self.date.clone(), false)),
             FIELD_TITLE => Some((self.title.clone(), false)),
+            FIELD_SECTION => Some((self.section.clone(), false)),
             _ => None,
         }
     }
@@ -1390,7 +1395,9 @@ fn tab_advance(pf: &ParaFmt, pen: f64, after: f64, before_decimal: f64) -> (f64,
 
 /// Sets `story` into its frames.
 pub fn layout_story(doc: &Document, fonts: &FontDb, story: &Story) -> StoryLayout {
-    let mut out = compose_story(doc, fonts, story);
+    let mut out = compose_story(doc, fonts, story, None);
+    // Form: balanced columns in the frame the story ends in (src/formtext.rs).
+    crate::formtext::balance(doc, fonts, story, &mut out);
     // Artistic text: its lines aligned inside the widest one (left, centred, right; justified
     // lines as their last line goes), so the text always sits inside its own box.
     let artistic = story.frames.first().and_then(|id| doc.get(*id)).is_some_and(|n| matches!(&n.kind, Kind::Text(t) if t.kind == TextKind::Artistic));
@@ -1465,7 +1472,7 @@ fn number_lines(doc: &Document, fonts: &FontDb, story: &Story, out: &mut StoryLa
             n = first;
         }
         last_page = page;
-        let left_hand = doc.facing && page.is_some_and(|p| p % 2 == 1);
+        let left_hand = page.is_some_and(|p| doc.is_left_page(p));
         let right = match ln.side {
             0 => false,
             1 => true,
@@ -1669,23 +1676,24 @@ fn set_on_path(f: &mut FrameLayout, tp: &TextPath, align: Align) {
     f.warp = Some(Arc::new(warp));
 }
 
-/// Sets a story into its frames (layout_story adds artistic text's alignment).
-fn compose_story(doc: &Document, fonts: &FontDb, story: &Story) -> StoryLayout {
+/// Sets a story into its frames (layout_story adds artistic text's alignment); `limit`: frame
+/// `limit.0` taken as `limit.1` points tall (src/formtext.rs).
+pub(crate) fn compose_story(doc: &Document, fonts: &FontDb, story: &Story, limit: Option<(u64, f64)>) -> StoryLayout {
     let marks = Marks::for_story(doc, story, None);
-    let (out, placed) = compose_with(doc, fonts, story, &marks);
+    let (out, placed) = compose_with(doc, fonts, story, &marks, limit);
     // Footnote numbers that start again on every Lienzo: numbered by where they fell, then set
     // again with those numbers.
     if doc.note_opts.restart_page && !placed.is_empty() {
         let pages: std::collections::HashMap<u32, usize> = placed.iter().filter_map(|(id, fid)| doc.find(*fid).map(|p| (*id, p.page))).collect();
         let marks = Marks::for_story(doc, story, Some(&pages));
-        return compose_with(doc, fonts, story, &marks).0;
+        return compose_with(doc, fonts, story, &marks, limit).0;
     }
     out
 }
 
 /// Sets a story with its notes' numbers and fields as `marks` gives them; also says which frame
 /// each footnote went to.
-fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks) -> (StoryLayout, Vec<(u32, u64)>) {
+fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, limit: Option<(u64, f64)>) -> (StoryLayout, Vec<(u32, u64)>) {
     let mut out = StoryLayout { story: story.id, frames: vec![], overset: false };
     let frames: Vec<(u64, TextData)> = story
         .frames
@@ -1693,6 +1701,14 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks) ->
         .filter_map(|id| match doc.get(*id).map(|n| &n.kind) {
             Some(Kind::Text(t)) => Some((*id, t.clone())),
             _ => None,
+        })
+        // A frame tried at another height (src/formtext.rs).
+        .map(|(id, mut t)| {
+            if let Some((_, h)) = limit.filter(|l| l.0 == id) {
+                t.h = h;
+                t.opts.autosize = false;
+            }
+            (id, t)
         })
         .collect();
     if frames.is_empty() {
@@ -1797,8 +1813,8 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks) ->
         // On an odd or even Lienzo: where it is already when it's at the top of one.
         let page_of = |id: u64| doc.find(id).map(|p| p.page).unwrap_or(0);
         let parity_ok = |pg: usize| match pf.start {
-            ParaStart::OddPage => doc.page_number(pg) % 2 == 1,
-            ParaStart::EvenPage => doc.page_number(pg) % 2 == 0,
+            ParaStart::OddPage => crate::formpages::number_value(doc, pg) % 2 == 1,
+            ParaStart::EvenPage => crate::formpages::number_value(doc, pg) % 2 == 0,
             _ => true,
         };
         if !artistic && matches!(pf.start, ParaStart::OddPage | ParaStart::EvenPage) && first_in_col && col == 0 && !parity_ok(page_of(frames[fi].0)) {

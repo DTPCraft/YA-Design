@@ -43,24 +43,29 @@ pub fn selftest_checks(_fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
         };
         out.push((format!("{}: Texto, las {} Formas y figuras, Línea, Relleno, Trazado y Cuentagotas tras sus herramientas, en el orden de Draw, y las paletas Color y Estilo{why}", p.name(), FORMS.tools.len()), ok));
     }
-    // What a mode's object keeps of Carácter is all that acts while its fields show.
+    // What a mode's object keeps of Carácter is all that acts while its fields show; a chart's
+    // title keeps everything of Carácter and its alignment (src/charttext.rs).
     let chart_takes = chart_fmt(&crate::chart::Chart::new(crate::chart::ChartKind::Column), Some(crate::chart::Part::Title)).1;
-    let inside = keeping(chart_takes, || (takes("Tamaño"), takes("Color"), takes("Estilo"), takes("Interletraje"), takes("Línea base"), takes_align(Align::Left)));
+    let inside = keeping(chart_takes, || (takes("Tamaño"), takes("Color"), takes("Estilo"), takes_align(Align::Left), takes_align(Align::Justify)));
+    let formula_takes = formula_fmt(&crate::mathobj::Formula::default(), &Paint::Solid(Rgba::BLACK), "Times".into()).1;
+    let dimmed = keeping(formula_takes, || (takes("Interletraje"), takes("Línea base"), takes_align(Align::Left)));
     let outside = (takes("Tamaño"), takes("Interletraje"), takes_align(Align::Justify));
-    out.push((format!("Carácter en el título de un gráfico: tamaño, color y estilo activos; interletraje, línea base y alineación atenuados ({inside:?}); en un texto, todo activo ({outside:?})"), inside == (true, true, true, false, false, false) && outside == (true, true, true)));
-    // A chart's title: its size, colour and weight its own; the family the whole chart's.
+    out.push((format!("Carácter en el título de un gráfico: tamaño, color, estilo y alineación activos ({inside:?}); en una fórmula, interletraje, línea base y alineación atenuados ({dimmed:?}); en un texto, todo activo ({outside:?})"), inside == (true, true, true, true, false) && dimmed == (false, false, false) && outside == (true, true, true)));
+    // A chart's title: its family, style, size and colour its own; the whole chart's size for all
+    // its labels.
     {
         use crate::chart::{Chart, ChartKind, Part};
         let mut c = Chart::new(ChartKind::Column);
         let (f0, _) = chart_fmt(&c, Some(Part::Title));
         let red = Rgba::hex(0xD93B30);
-        let ch = Change { family: Some("Georgia".into()), style: Some("Regular".into()), size: Some(30.0), color: Some(red), align: None };
+        let ch = Change { family: Some("Georgia".into()), style: Some("Italic".into()), size: Some(30.0), color: Some(red), align: None };
         chart_set(&mut c, Some(Part::Title), &ch);
-        let l = c.look(Part::Title);
-        let part_ok = (f0.size - c.size * 1.45).abs() < 1e-9 && f0.style == "Bold" && l.size == Some(30.0) && l.color == Some(red) && l.bold == Some(false) && c.font == "Georgia" && c.look(Part::Legend).is_plain();
+        let (ft, _) = chart_fmt(&c, Some(Part::Title));
+        let (fl, _) = chart_fmt(&c, Some(Part::Legend));
+        let part_ok = (f0.size - c.size * 1.45).abs() < 1e-9 && f0.style == "Bold" && ft.size == 30.0 && ft.color == red && ft.family == "Georgia" && ft.style == "Italic" && c.font != "Georgia" && fl.family == c.font && c.look(Part::Legend).is_plain();
         chart_set(&mut c, None, &Change { size: Some(9.0), ..Change::default() });
         let (f1, _) = chart_fmt(&c, Some(Part::Legend));
-        out.push((format!("Carácter en un gráfico: su título toma tamaño, color y peso propios y la fuente es la de todo el gráfico ({part_ok}); el gráfico entero, el tamaño de sus etiquetas ({:.2})", f1.size), part_ok && (c.size - 9.0).abs() < 1e-9 && (f1.size - 9.0 * 0.95).abs() < 1e-9));
+        out.push((format!("Carácter en un gráfico: su título toma fuente, estilo, tamaño y color propios y el resto no cambia ({part_ok}); el gráfico entero, el tamaño de sus etiquetas ({:.2})", f1.size), part_ok && (c.size - 9.0).abs() < 1e-9 && (f1.size - 9.0 * 0.95).abs() < 1e-9));
     }
     // A diagram: one node's type and alignment; the whole diagram's family for every node.
     {

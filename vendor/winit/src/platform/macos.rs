@@ -529,3 +529,25 @@ pub enum OptionAsAlt {
     #[default]
     None,
 }
+
+/// YA! Design: one state of a graphics tablet's pen, as the window's mouse and tablet events told
+/// it (winit's own events leave the pen's pressure and tilt out).
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
+pub struct TabletSample {
+    /// How hard the pen presses, 0..1 (0 while it hovers).
+    pub pressure: f32,
+    /// How far the pen leans across and up the tablet, -1..1 each (0, 0: upright).
+    pub tilt: (f32, f32),
+    /// The pen's tip is on the tablet.
+    pub down: bool,
+    /// The pen's eraser end is the one in use.
+    pub eraser: bool,
+    /// The pen came near the tablet (true) or left it (false); None for any other sample.
+    pub proximity: Option<bool>,
+}
+
+/// YA! Design: the pen's samples since the last call, oldest first (none with a mouse or a
+/// trackpad).
+pub fn take_tablet_samples() -> Vec<TabletSample> {
+    crate::platform_impl::take_tablet_samples()
+}

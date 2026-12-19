@@ -91,6 +91,25 @@ pub struct BrushParams {
     pub color: Rgba,
     pub mode: BrushMode,
     pub strength: f32,
+    /// Pen pressure (src/pressure.rs): the dabs' size and opacity along this run; None, as the
+    /// brush says.
+    pub pen: Option<PenRun>,
+}
+
+/// A run of dabs under pen pressure: their size and opacity (fractions of the brush's) at the last
+/// point and at the new one; each dab between takes its share.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PenRun {
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+}
+
+impl PenRun {
+    /// Size and opacity `u` of the way along the run (0: the last point, 1: the new one).
+    pub fn at(&self, u: f32) -> [f32; 2] {
+        let u = u.clamp(0.0, 1.0);
+        [self.from[0] + (self.to[0] - self.from[0]) * u, self.from[1] + (self.to[1] - self.from[1]) * u]
+    }
 }
 
 /// One stroke in progress on a pixel layer.
@@ -130,24 +149,47 @@ fn dab_alpha(d: f32, hardness: f32) -> f32 {
 /// Paints the dabs from the last point to (x, y). `sel` gives the selection coverage (0..1) of a
 /// layer pixel.
 pub fn stroke_to(layer: &mut Pixmap, sb: &mut StrokeBuf, x: f32, y: f32, bp: &BrushParams, sel: &dyn Fn(i32, i32) -> f32) {
-    let radius = (bp.size / 2.0).max(0.5);
     let step = (bp.size * bp.spacing.max(0.02)).max(0.5);
+    // Each dab: where, and its size and opacity (fractions of the brush's; 1 without a pen).
     let mut pts = vec![];
-    match sb.last {
-        None => pts.push((x, y)),
-        Some((lx, ly)) => {
+    match (sb.last, bp.pen) {
+        (None, pen) => {
+            let f = pen.map(|r| r.to).unwrap_or([1.0, 1.0]);
+            pts.push((x, y, f[0], f[1]));
+        }
+        (Some((lx, ly)), None) => {
             let d = ((x - lx).powi(2) + (y - ly).powi(2)).sqrt();
             let mut t = step - sb.residue;
             while t <= d {
-                pts.push((lx + (x - lx) * t / d, ly + (y - ly) * t / d));
+                pts.push((lx + (x - lx) * t / d, ly + (y - ly) * t / d, 1.0, 1.0));
                 t += step;
             }
             sb.residue = d - (t - step);
         }
+        // Pen pressure: each dab as big and as opaque as the pressure where it falls, spaced by
+        // its own size.
+        (Some((lx, ly)), Some(run)) => {
+            let d = ((x - lx).powi(2) + (y - ly).powi(2)).sqrt();
+            if d > 1e-6 {
+                let step_at = |s: f32| (bp.size * s * bp.spacing.max(0.02)).max(0.5);
+                let mut last = -sb.residue;
+                loop {
+                    let t = last + step_at(run.at(last.max(0.0) / d)[0]);
+                    if t > d {
+                        break;
+                    }
+                    let f = run.at(t / d);
+                    pts.push((lx + (x - lx) * t / d, ly + (y - ly) * t / d, f[0], f[1]));
+                    last = t;
+                }
+                sb.residue = d - last;
+            }
+        }
     }
     sb.last = Some((x, y));
     let (w, h) = (layer.width() as i32, layer.height() as i32);
-    for (cx, cy) in pts {
+    for (cx, cy, size_k, opacity_k) in pts {
+        let radius = (bp.size * size_k / 2.0).max(0.5);
         let (x0, y0) = (((cx - radius).floor() as i32).max(0), ((cy - radius).floor() as i32).max(0));
         let (x1, y1) = (((cx + radius).ceil() as i32).min(w - 1), ((cy + radius).ceil() as i32).min(h - 1));
         if x1 < x0 || y1 < y0 {
@@ -193,7 +235,19 @@ pub fn stroke_to(layer: &mut Pixmap, sb: &mut StrokeBuf, x: f32, y: f32, bp: &Br
                     continue;
                 }
                 let i = (py * w + px) as usize;
+                // The retouching brushes under a pen: its opacity is their strength there.
+                if opacity_k < 1.0 && !matches!(bp.mode, BrushMode::Paint | BrushMode::Erase | BrushMode::Clone) {
+                    a *= opacity_k.max(0.0);
+                }
                 match bp.mode {
+                    // A lighter press of the pen builds the stroke up to its own opacity there,
+                    // no further (and never lightens what a firmer one painted).
+                    BrushMode::Paint | BrushMode::Erase | BrushMode::Clone if opacity_k < 1.0 => {
+                        let c = &mut sb.cover[i];
+                        if *c < opacity_k {
+                            *c = (*c + (opacity_k - *c) * a).min(opacity_k);
+                        }
+                    }
                     BrushMode::Paint | BrushMode::Erase | BrushMode::Clone => {
                         let c = &mut sb.cover[i];
                         *c = (*c + (1.0 - *c) * a).min(1.0);

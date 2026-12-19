@@ -268,7 +268,7 @@ impl App {
 
     /// Inserts a key's LaTeX where the caret is (a new formula in the middle of the view when
     /// none is being edited).
-    fn math_key(&mut self, latex: &str) {
+    pub(crate) fn math_key(&mut self, latex: &str) {
         if self.math_edit.is_none() {
             match self.formula_target() {
                 Some(id) => self.math_begin(id, None),
@@ -431,6 +431,10 @@ impl App {
                     let tree = self.math_edit.as_ref().map(|e| e.root.clone()).unwrap_or_else(|| crate::mathedit::parse(&f.src));
                     crate::fileio::set_clipboard_text(&crate::mathedit::typst(&tree));
                 }
+                if ui.button("Copiar MathML").tip("Su código MathML, para páginas web y procesadores de texto").clicked() {
+                    let tree = self.math_edit.as_ref().map(|e| e.root.clone()).unwrap_or_else(|| crate::mathedit::parse(&f.src));
+                    crate::fileio::set_clipboard_text(&crate::mathplus::mathml(&tree));
+                }
             });
             let mut size = f.size;
             if crate::theme::pslider(ui, "Tamaño", &mut size, 6.0..=200.0, " pt", 0, false).changed() {
@@ -467,6 +471,9 @@ impl App {
                 }
             }
         });
+        // Structures and known formulas, and the equation's number (mathplus.rs).
+        self.math_templates_card(ui);
+        self.math_number_card(ui, target, &f);
         // The formulas made before.
         crate::theme::fold_section(ui, &pal, "math-saved", "Guardadas", false, |ui| {
             let saved = self.settings.math_saved.clone();
@@ -994,6 +1001,8 @@ impl App {
             });
             pslider(ui, "Tamaño del texto", &mut p.font_size, 5.0..=24.0, " pt", 0, false);
         });
+        // Its values in a table (mathplus.rs).
+        self.plot_values_card(ui, id, &p);
         if p != before {
             self.plot_update(id, p);
         }

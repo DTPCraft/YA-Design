@@ -81,14 +81,13 @@ pub enum Dialog {
     /// The chosen picture's canvas, in pixels, from `anchor` (column, row).
     CanvasSize { pic: u64, w: f64, h: f64, anchor: (u8, u8) },
     StepRepeat { count: u32, dx: f64, dy: f64 },
-    /// `grep`: the text to find is a pattern (GREP; $1… in the change).
-    FindReplace { find: String, replace: String, case: bool, grep: bool, found: Option<(u64, usize, usize)> },
-    InsertPages { count: usize },
     GoToPage { page: usize },
     Margins { m: [f64; 4], columns: u32, gutter: f64, all: bool },
     CreateGuides { rows: u32, cols: u32, gutter: f64, margins: bool },
-    Numbering { start: u32 },
     TextFrame { columns: u32, gutter: f64, inset: f64, valign: VAlign, opts: FrameOpts },
+    /// Form's windows (src/formdialogs.rs): numbering and sections, inserting Lienzos, finding
+    /// and changing text.
+    Form(Box<crate::formdialogs::FormDialog>),
     Transform { dx: f64, dy: f64, scale: f64, angle: f64 },
     SelModify { kind: u8, amount: f32 },
     Adjust { layer: u64, adj: Adj, orig: Raster },
@@ -102,6 +101,8 @@ pub enum Dialog {
     Arrowhead(Box<crate::arrowedit::ArrowEdit>),
     /// The corner editor (src/corneredit.rs).
     Corner(Box<crate::corneredit::CornerEdit>),
+    /// The motif editor (src/motifedit.rs).
+    Motif(Box<crate::motifedit::MotifEdit>),
     /// «Crear tabla» (src/tablemode.rs): General, Opciones and Estilos.
     CreateTable(crate::tablemode::TableDraft),
     /// «Guardar como»: the kind of PDF (PDF/X-4 first) before where to save it.
@@ -194,13 +195,11 @@ impl Dialog {
             Dialog::ImageSize { .. } => "Tamaño de imagen".into(),
             Dialog::CanvasSize { .. } => "Tamaño del lienzo".into(),
             Dialog::StepRepeat { .. } => "Duplicar con parámetros".into(),
-            Dialog::FindReplace { .. } => "Buscar y reemplazar".into(),
-            Dialog::InsertPages { .. } => "Insertar Lienzos".into(),
             Dialog::GoToPage { .. } => "Ir a Lienzo".into(),
             Dialog::Margins { .. } => "Márgenes y columnas".into(),
             Dialog::CreateGuides { .. } => "Crear guías".into(),
-            Dialog::Numbering { .. } => "Numeración de Lienzos".into(),
             Dialog::TextFrame { .. } => "Opciones de marco de texto".into(),
+            Dialog::Form(f) => f.title(),
             Dialog::Transform { .. } => "Transformar".into(),
             Dialog::SelModify { kind, .. } => ["Desvanecer selección", "Expandir selección", "Contraer selección"][*kind as usize % 3].into(),
             Dialog::Adjust { adj, .. } => adj.name().into(),
@@ -208,6 +207,7 @@ impl Dialog {
             Dialog::PixFx(d) => d.title(),
             Dialog::Arrowhead(_) => "Editar punta de flecha".into(),
             Dialog::Corner(_) => "Editor de esquinas".into(),
+            Dialog::Motif(_) => "Editor de motivos".into(),
             Dialog::CreateTable(_) => "Crear tabla".into(),
             Dialog::SavePdf { .. } => "Guardar como".into(),
             Dialog::Review(r) => r.title(),

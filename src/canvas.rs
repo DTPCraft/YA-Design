@@ -275,7 +275,7 @@ impl App {
             if let Some(p) = resp.interact_pointer_pos() {
                 self.finish_threading(p);
             }
-        } else if !self.port_click(&resp) && !self.trace_divider(ui, &resp) {
+        } else if !self.port_click(&resp) && !self.trace_divider(ui, &resp) && !self.master_item_click(&resp) {
             self.canvas_input(ui, &resp);
         }
         // Where the menu was asked for (a locked object there can be unlocked; a guide there has
@@ -1162,7 +1162,10 @@ impl App {
             Drag::Free { page, pts, tool: t } => {
                 let a = xf_to_screen(tab, view, *page);
                 let w = if *t == Tool::VBrush { (self.shape_opts.vbrush_width * tab.zoom) as f32 } else { 1.5 };
-                painter.add(Shape::line(pts.iter().map(|p| pt(a * *p)).collect(), Stroke::new(w, sel_c.gamma_multiply(0.8))));
+                // With a pen: as wide as the line will be where it pressed (src/pressure.rs).
+                if !self.pen_preview(*t, pts, a, tab.zoom, sel_c, painter) {
+                    painter.add(Shape::line(pts.iter().map(|p| pt(a * *p)).collect(), Stroke::new(w, sel_c.gamma_multiply(0.8))));
+                }
             }
             Drag::SelShape { page, tool: t, start, pts, .. } => {
                 let a = xf_to_screen(tab, view, *page);

@@ -45,10 +45,14 @@ pub enum DiagramKind {
     Er,
     Uml,
     Gantt,
+    /// Events along a line, one above and the next below (graphlanes.rs).
+    Timeline,
+    /// Lanes of who does what, steps in columns (graphlanes.rs).
+    Swimlane,
 }
 
 impl DiagramKind {
-    pub const ALL: [DiagramKind; 16] = [
+    pub const ALL: [DiagramKind; 18] = [
         DiagramKind::MindMap,
         DiagramKind::OrgChart,
         DiagramKind::Flow,
@@ -65,11 +69,13 @@ impl DiagramKind {
         DiagramKind::Er,
         DiagramKind::Uml,
         DiagramKind::Gantt,
+        DiagramKind::Timeline,
+        DiagramKind::Swimlane,
     ];
     /// The kinds by what they're for (Graph's picker shows them so).
     pub const GROUPS: [(&'static str, &'static [DiagramKind]); 4] = [
         ("Ideas y jerarquías", &[DiagramKind::MindMap, DiagramKind::OrgChart, DiagramKind::Tree, DiagramKind::Radial, DiagramKind::Synoptic]),
-        ("Procesos y proyectos", &[DiagramKind::Flow, DiagramKind::Blocks, DiagramKind::Dfd, DiagramKind::Ishikawa, DiagramKind::Gantt]),
+        ("Procesos y proyectos", &[DiagramKind::Flow, DiagramKind::Blocks, DiagramKind::Dfd, DiagramKind::Swimlane, DiagramKind::Ishikawa, DiagramKind::Gantt, DiagramKind::Timeline]),
         ("Niveles y conjuntos", &[DiagramKind::Pyramid, DiagramKind::Funnel, DiagramKind::Venn]),
         ("Sistemas y datos", &[DiagramKind::Network, DiagramKind::Er, DiagramKind::Uml]),
     ];
@@ -91,6 +97,8 @@ impl DiagramKind {
             DiagramKind::Er => "Entidad-relación (ER)",
             DiagramKind::Uml => "Diagrama de clases (UML)",
             DiagramKind::Gantt => "Diagrama de Gantt",
+            DiagramKind::Timeline => "Línea de tiempo",
+            DiagramKind::Swimlane => "Diagrama de carriles",
         }
     }
     pub fn short(self) -> &'static str {
@@ -104,6 +112,8 @@ impl DiagramKind {
             DiagramKind::Er => "ER",
             DiagramKind::Uml => "UML",
             DiagramKind::Gantt => "Gantt",
+            DiagramKind::Timeline => "Cronología",
+            DiagramKind::Swimlane => "Carriles",
             other => other.name(),
         }
     }
@@ -125,6 +135,8 @@ impl DiagramKind {
             DiagramKind::Er => "graph-er",
             DiagramKind::Uml => "graph-uml",
             DiagramKind::Gantt => "graph-gantt",
+            DiagramKind::Timeline => "graph-timeline",
+            DiagramKind::Swimlane => "graph-swimlane",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -145,6 +157,8 @@ impl DiagramKind {
             DiagramKind::Er => "Entidades con sus campos y relaciones con su cardinalidad (patas de gallo).",
             DiagramKind::Uml => "Clases con atributos y métodos; herencias y asociaciones.",
             DiagramKind::Gantt => "Tareas y fases en el tiempo, con su duración, avance y dependencias.",
+            DiagramKind::Timeline => "Hitos sobre una línea, uno arriba y el siguiente abajo; su primera línea es la fecha.",
+            DiagramKind::Swimlane => "Quién hace cada paso: un carril por responsable y los pasos en columnas.",
         }
     }
     /// Whether every node hangs from one parent (flows, networks and the like link freely too,
@@ -158,7 +172,7 @@ impl DiagramKind {
     }
     /// Whether the person can choose the way it grows.
     pub fn has_dir(self) -> bool {
-        matches!(self, DiagramKind::OrgChart | DiagramKind::Flow | DiagramKind::Tree | DiagramKind::Blocks | DiagramKind::Dfd | DiagramKind::Er | DiagramKind::Uml)
+        matches!(self, DiagramKind::OrgChart | DiagramKind::Flow | DiagramKind::Tree | DiagramKind::Blocks | DiagramKind::Dfd | DiagramKind::Er | DiagramKind::Uml | DiagramKind::Timeline)
     }
     /// The text a new node starts with.
     pub fn new_text(self, root: bool) -> &'static str {
@@ -214,6 +228,22 @@ impl DiagramKind {
                     "Fase"
                 } else {
                     "Tarea"
+                }
+            }
+            (DiagramKind::Timeline, true) => "Línea de tiempo",
+            (DiagramKind::Timeline, false) => {
+                if depth == 1 {
+                    "2026\nHito"
+                } else {
+                    "Detalle"
+                }
+            }
+            (DiagramKind::Swimlane, true) => "Proceso",
+            (DiagramKind::Swimlane, false) => {
+                if depth == 1 {
+                    "Carril"
+                } else {
+                    "Paso"
                 }
             }
         }
@@ -562,6 +592,15 @@ pub struct Diagram {
     /// Gantt: the project's first day (AAAA-MM-DD; empty: days and weeks by number).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub day0: String,
+    /// Lines at right angles: their corners rounded this much (points; 0: sharp), and kept off the
+    /// nodes they would cross.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub round: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub avoid: bool,
+    /// Swimlanes: a line from each step to the next in its lane.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chain: bool,
     /// The layout, worked out from all the above (none until laid out; never saved).
     #[serde(skip)]
     pub laid: Option<Arc<Laid>>,
@@ -571,6 +610,10 @@ impl Default for Diagram {
     fn default() -> Self {
         Diagram::new(DiagramKind::MindMap)
     }
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// A laid-out node: its box, look and text lines (diagram units).
@@ -730,6 +773,10 @@ impl Diagram {
             DiagramKind::Uml => (34.0, 52.0, 11.0, 220.0),
             // A Gantt's level gap is a day's width, its gap the room round a row's text.
             DiagramKind::Gantt => (8.0, 22.0, 11.0, 220.0),
+            // A timeline's level gap is the stem from its line to a card; a swimlane's, the room
+            // between columns, its gap the room round a step in its lane.
+            DiagramKind::Timeline => (10.0, 36.0, 12.0, 140.0),
+            DiagramKind::Swimlane => (10.0, 28.0, 12.0, 130.0),
         };
         let mut d = Diagram {
             kind,
@@ -740,7 +787,7 @@ impl Diagram {
             shape: NodeShape::Auto,
             links_as: LinkStyle::Auto,
             link_width: 1.5,
-            arrows: matches!(kind, DiagramKind::Flow | DiagramKind::Blocks | DiagramKind::Dfd),
+            arrows: matches!(kind, DiagramKind::Flow | DiagramKind::Blocks | DiagramKind::Dfd | DiagramKind::Swimlane),
             gap,
             level_gap,
             font: DEFAULT_FONT.into(),
@@ -749,6 +796,9 @@ impl Diagram {
             next: 1,
             colors: vec![],
             day0: String::new(),
+            round: 0.0,
+            avoid: false,
+            chain: false,
             laid: None,
         };
         d.add_root(kind.new_text(true));
@@ -941,6 +991,7 @@ impl Diagram {
     pub fn content_key(&self) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (self.kind, self.dir, self.theme, self.shape, self.links_as, self.arrows, &self.font, &self.day0).hash(&mut h);
+        (self.round.to_bits(), self.avoid, self.chain).hash(&mut h);
         for c in &self.colors {
             [c.r.to_bits(), c.g.to_bits(), c.b.to_bits()].hash(&mut h);
         }
@@ -1014,7 +1065,7 @@ impl Measure {
 /// A node's text in lines: the central idea larger and bold; an org chart's first line (the
 /// name) bold.
 fn text_lines(m: &Measure, d: &Diagram, n: &GNode, depth: u32) -> Vec<TextLine> {
-    let big = depth == 0 && matches!(d.kind, DiagramKind::MindMap | DiagramKind::Radial | DiagramKind::Synoptic);
+    let big = depth == 0 && matches!(d.kind, DiagramKind::MindMap | DiagramKind::Radial | DiagramKind::Synoptic | DiagramKind::Timeline | DiagramKind::Swimlane);
     let size = n.font_size.unwrap_or(if big { d.size * 1.3 } else { d.size }).clamp(2.0, 400.0);
     let mut max_w = if big { d.max_w * 1.25 } else { d.max_w };
     // A box of its own: the text wraps inside it.
@@ -1034,7 +1085,7 @@ fn text_lines(m: &Measure, d: &Diagram, n: &GNode, depth: u32) -> Vec<TextLine> 
     let heads = match d.kind {
         DiagramKind::OrgChart => true,
         DiagramKind::Tree => depth == 0,
-        DiagramKind::Synoptic | DiagramKind::Ishikawa | DiagramKind::Venn => depth <= 1,
+        DiagramKind::Synoptic | DiagramKind::Ishikawa | DiagramKind::Venn | DiagramKind::Timeline | DiagramKind::Swimlane => depth <= 1,
         // A Gantt's phases (what has tasks under it) in bold.
         DiagramKind::Gantt => depth == 0 || d.nodes.iter().any(|k| k.parent == Some(n.id)),
         _ => false,
@@ -1368,6 +1419,24 @@ fn resolve_shape(d: &Diagram, n: &GNode, depth: u32, has_out: bool, source: bool
             }
         }
         DiagramKind::Synoptic | DiagramKind::Gantt => NodeShape::Plain,
+        // The title a pill on the axis, the events cards, what hangs from them underlined text.
+        DiagramKind::Timeline => match depth {
+            0 => NodeShape::Pill,
+            1 => NodeShape::RoundRect,
+            _ => NodeShape::Underline,
+        },
+        // The title plain, the lanes' names boxes at the left, the steps boxes (a question a rhombus).
+        DiagramKind::Swimlane => match depth {
+            0 => NodeShape::Plain,
+            1 => NodeShape::Rect,
+            _ => {
+                if n.text.trim_end().ends_with('?') {
+                    NodeShape::Diamond
+                } else {
+                    NodeShape::RoundRect
+                }
+            }
+        },
     }
 }
 
@@ -1375,8 +1444,8 @@ fn links_style(d: &Diagram) -> LinkStyle {
     match d.links_as {
         LinkStyle::Auto => match d.kind {
             DiagramKind::MindMap | DiagramKind::Radial | DiagramKind::Dfd => LinkStyle::Curved,
-            DiagramKind::OrgChart | DiagramKind::Flow | DiagramKind::Tree | DiagramKind::Blocks | DiagramKind::Er | DiagramKind::Uml | DiagramKind::Gantt => LinkStyle::Elbow,
-            DiagramKind::Network | DiagramKind::Ishikawa | DiagramKind::Synoptic | DiagramKind::Pyramid | DiagramKind::Funnel | DiagramKind::Venn => LinkStyle::Straight,
+            DiagramKind::OrgChart | DiagramKind::Flow | DiagramKind::Tree | DiagramKind::Blocks | DiagramKind::Er | DiagramKind::Uml | DiagramKind::Gantt | DiagramKind::Swimlane => LinkStyle::Elbow,
+            DiagramKind::Network | DiagramKind::Ishikawa | DiagramKind::Synoptic | DiagramKind::Pyramid | DiagramKind::Funnel | DiagramKind::Venn | DiagramKind::Timeline => LinkStyle::Straight,
         },
         s => s,
     }
@@ -1688,6 +1757,8 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
         DiagramKind::Pyramid | DiagramKind::Funnel => kinds::levels(&w, d.kind == DiagramKind::Funnel, &mut rects, &mut outs, &mut ex),
         DiagramKind::Venn => kinds::venn(&w, &mut rects, &mut outs, &mut ex),
         DiagramKind::Gantt => kinds::gantt(&w, theme, &mut rects, &mut edges, &mut outs, &mut ex),
+        DiagramKind::Timeline => lanes::timeline(&w, theme, &mut rects, &mut edges, &mut outs, &mut ex),
+        DiagramKind::Swimlane => lanes::swimlane(&w, theme, style, &mut rects, &mut edges, &mut outs, &mut ex),
     }
     // Nodes moved by hand go where they were put; a flow's lines to them follow.
     let moved = apply_offsets(d, &w, &mut rects, &mut ex);
@@ -1718,7 +1789,7 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
                 Some(NodeShape::Rect) => theme.colors[1],
                 _ => theme.colors[0],
             }),
-            DiagramKind::Ishikawa | DiagramKind::Venn | DiagramKind::Gantt => {
+            DiagramKind::Ishikawa | DiagramKind::Venn | DiagramKind::Gantt | DiagramKind::Timeline | DiagramKind::Swimlane => {
                 if dp == 0 {
                     hex(theme.root)
                 } else {
@@ -1802,7 +1873,7 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
         let Some(r) = drawn.get(id).copied() else { continue };
         let Some(n) = d.node(*id) else { continue };
         let shape = w.shape[id];
-        let tree_colour = matches!(d.kind, DiagramKind::MindMap | DiagramKind::Radial).then(|| branch_fill(*id)).flatten();
+        let tree_colour = matches!(d.kind, DiagramKind::MindMap | DiagramKind::Radial | DiagramKind::Timeline | DiagramKind::Swimlane).then(|| branch_fill(*id)).flatten();
         let colour = n.paint.as_ref().and_then(|p| p.main_color()).or(n.fill).or(tree_colour).unwrap_or_else(|| base(*id));
         let dp = w.depth[id];
         let on = |c: Rgba| if luminance(c) < 0.62 { Rgba::WHITE } else { hex(INK) };
@@ -1835,6 +1906,12 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
                 darker(colour, 0.45)
             }
             DiagramKind::Synoptic if dp <= 1 => darker(colour, if dp == 0 { 0.0 } else { 0.25 }),
+            // A swimlane's step: a pale box with dark text, its lane's colour on its outline.
+            DiagramKind::Swimlane if dp >= 2 && n.paint.is_none() && n.fill.is_none() && tree_colour.is_none() => {
+                fill = mix(colour, Rgba::WHITE, 0.82);
+                stroke = darker(colour, 0.12);
+                hex(INK)
+            }
             // A text set beside its shape (it didn't fit in it): dark, on the page.
             _ if ex.text_rects.get(id).is_some_and(|t| t.intersect(r).area() <= 0.0) => darker(colour, 0.45),
             _ => ink,
@@ -1934,6 +2011,8 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
         look.end = look.end.or(end);
         apply_look(e, &look, &rects, &w.shape);
     }
+    // Lines at right angles taken round the nodes they would cross, corners rounded.
+    lanes::finish_lines(d, style, &rects, &mut edges);
     let mut bounds: Option<Rect> = None;
     let mut grow = |r: Rect| bounds = Some(bounds.map(|b| b.union(r)).unwrap_or(r));
     for dc in &ex.decor {
@@ -2943,6 +3022,8 @@ pub fn edge_at(l: &Laid, p: Point, tol: f64) -> Option<usize> {
 /// Draws a diagram with `a` mapping its units to the target's pixels.
 #[path = "graphkinds.rs"]
 mod kinds;
+#[path = "graphlanes.rs"]
+mod lanes;
 pub use kinds::{gantt_days, parse_day, today_iso};
 
 pub fn draw(ctx: &crate::render::Ctx, target: &mut tiny_skia::Pixmap, d: &Diagram, a: kurbo::Affine, clip: Option<&tiny_skia::Mask>) {
@@ -3474,6 +3555,8 @@ pub fn example(kind: DiagramKind) -> Diagram {
         DiagramKind::Er => "Cliente / id_cliente (PK) / nombre / correo\n  Pedido / id_pedido (PK) / id_cliente (FK) / fecha [realiza]\n    Línea de pedido / id_pedido (FK) / id_producto (FK) / cantidad [contiene]\nProducto / id_producto (PK) / nombre / precio",
         DiagramKind::Uml => "Persona / - nombre: Texto / - correo: Texto / + saludar()\n  Cliente / - puntos: Entero / + comprar(): Pedido\n  Empleado / - salario: Decimal / + trabajar()\n    Gerente / + aprobar(p: Pedido)\nPedido / - fecha: Fecha / + total(): Decimal",
         DiagramKind::Gantt => "Lanzamiento de la web\n  Planificación\n    Requisitos (3 días)\n    Presupuesto (2 días)\n  Diseño\n    Bocetos (4 días)\n    Maquetas (3 días)\n  Desarrollo\n    Programación (8 días)\n    Pruebas (4 días)\n  Publicación (hito)\nRequisitos -> Bocetos",
+        DiagramKind::Timeline => "Historia de la empresa\n  2019 / Fundación\n    Dos socios y un garaje\n  2020 / Primer producto\n    Versión 1 de la aplicación\n    Los primeros 100 clientes\n  2022 / Expansión\n    Oficina en Madrid\n  2024 / Premio a la innovación\n  2025 / Equipo de 50 personas\n    Nueva línea de servicios\n  2026 / Nueva sede",
+        DiagramKind::Swimlane => "Pedido de un cliente\n  Cliente\n    Hace el pedido\n    Recibe el producto\n  Ventas\n    Revisa el pedido\n    ¿Hay existencias?\n  Almacén\n    Prepara el envío\n    Envía\nHace el pedido -> Revisa el pedido\nRevisa el pedido -> ¿Hay existencias?\n¿Hay existencias? -> Prepara el envío: Sí\nPrepara el envío -> Envía\nEnvía -> Recibe el producto",
     };
     apply_outline(&mut d, src);
     // Links by an entity's or a class's name (their text has more lines).

@@ -59,6 +59,9 @@ pub enum CodeKind {
     Postnet,
     Planet,
     Pharmacode,
+    /// The add-ons that go beside an EAN-13: a magazine's issue and a book's price.
+    Ean2,
+    Ean5,
 }
 
 use CodeKind::*;
@@ -66,7 +69,7 @@ use CodeKind::*;
 /// The groups of the kinds list.
 pub const GROUPS: [(&str, &[CodeKind]); 4] = [
     ("Códigos 2D", &[Qr, DataMatrix, Pdf417, Aztec, MaxiCode]),
-    ("Comercio (GS1)", &[Ean13, Ean8, UpcA, UpcE, Isbn, Itf14, Gs1_128]),
+    ("Comercio (GS1)", &[Ean13, Ean8, UpcA, UpcE, Isbn, Itf14, Gs1_128, Ean2, Ean5]),
     ("Industria y logística", &[Code128, Code39, Code93, Codabar, Itf, Std2of5, Code11, Msi]),
     ("Correo y farmacia", &[Postnet, Planet, Pharmacode]),
 ];
@@ -97,6 +100,8 @@ impl CodeKind {
             Postnet => "POSTNET",
             Planet => "PLANET",
             Pharmacode => "Pharmacode",
+            Ean2 => "EAN-2 (complemento)",
+            Ean5 => "EAN-5 (complemento)",
         }
     }
     /// What it's for, in a line.
@@ -125,6 +130,8 @@ impl CodeKind {
             Postnet => "Correo de EE. UU. (código postal): barras altas y bajas.",
             Planet => "Seguimiento de correo de EE. UU.",
             Pharmacode => "Envases farmacéuticos: un número de 3 a 131070.",
+            Ean2 => "Se coloca junto a un EAN-13: el número de una revista (2 cifras).",
+            Ean5 => "Se coloca junto a un ISBN o EAN-13: el precio de un libro (5 cifras).",
         }
     }
     /// Data it accepts, to start with.
@@ -153,6 +160,8 @@ impl CodeKind {
             Postnet => "12345",
             Planet => "12345678901",
             Pharmacode => "1234",
+            Ean2 => "05",
+            Ean5 => "52495",
         }
     }
     pub fn is_2d(self) -> bool {
@@ -185,7 +194,7 @@ impl CodeKind {
 }
 
 /// What a 2D code's data is: plain text, or one of the forms phones understand.
-pub const CONTENTS: [(&str, &[&str]); 8] = [
+pub const CONTENTS: [(&str, &[&str]); 10] = [
     ("Texto", &["Texto"]),
     ("Página web", &["Dirección"]),
     ("Correo electrónico", &["Para", "Asunto", "Mensaje"]),
@@ -194,7 +203,46 @@ pub const CONTENTS: [(&str, &[&str]); 8] = [
     ("Red Wi-Fi", &["Nombre de la red", "Contraseña", "Seguridad (WPA, WEP o ninguna)"]),
     ("Contacto (vCard)", &["Nombre", "Apellidos", "Empresa", "Teléfono", "Correo", "Web"]),
     ("Ubicación", &["Latitud", "Longitud"]),
+    ("Evento de calendario", &["Título", "Lugar", "Empieza (2026-12-31 18:30)", "Termina (2026-12-31 20:00)", "Descripción"]),
+    ("WhatsApp", &["Número con prefijo (+34600111222)", "Mensaje"]),
 ];
+
+/// Text with everything but letters, digits and - _ . ~ as %XX (UTF-8 bytes), for a link.
+pub fn percent_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// A date and time typed as «2026-12-31 18:30» (or «31/12/2026 18:30», or a date alone) as an
+/// iCalendar value: «20261231T183000», or «20261231» for a day alone (None when it isn't one).
+pub fn ics_time(s: &str) -> Option<(String, bool)> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (date, time) = match s.split_once([' ', 'T']) {
+        Some((d, t)) => (d.trim(), Some(t.trim())),
+        None => (s, None),
+    };
+    let days = crate::graph::parse_day(date)?;
+    let (y, m, d) = crate::boardfmt::civil_from_days(days);
+    let day = format!("{y:04}{m:02}{d:02}");
+    match time {
+        None => Some((day, true)),
+        Some(t) => {
+            let mut parts = t.split(':').map(|p| p.trim().parse::<u32>().ok());
+            let (h, mi) = (parts.next()??, parts.next().flatten().unwrap_or(0));
+            (h < 24 && mi < 60).then(|| (format!("{day}T{h:02}{mi:02}00"), false))
+        }
+    }
+}
 
 /// The data a content form makes from its fields.
 pub fn content_data(content: u8, f: &[String]) -> String {
@@ -259,6 +307,34 @@ pub fn content_data(content: u8, f: &[String]) -> String {
             s
         }
         7 => format!("geo:{},{}", g(0).replace(',', "."), g(1).replace(',', ".")),
+        // An event: what phones add to their calendar.
+        8 => {
+            let mut s = String::from("BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\n");
+            let esc_ics = |t: String| t.replace('\\', "\\\\").replace(';', "\\;").replace(',', "\\,").replace('\n', "\\n");
+            s.push_str(&format!("SUMMARY:{}\n", esc_ics(g(0))));
+            if !g(1).is_empty() {
+                s.push_str(&format!("LOCATION:{}\n", esc_ics(g(1))));
+            }
+            for (key, i) in [("DTSTART", 2), ("DTEND", 3)] {
+                if let Some((v, day)) = ics_time(&g(i)) {
+                    s.push_str(&if day { format!("{key};VALUE=DATE:{v}\n") } else { format!("{key}:{v}\n") });
+                }
+            }
+            if !g(4).is_empty() {
+                s.push_str(&format!("DESCRIPTION:{}\n", esc_ics(g(4))));
+            }
+            s.push_str("END:VEVENT\nEND:VCALENDAR");
+            s
+        }
+        // A WhatsApp chat with a message ready.
+        9 => {
+            let digits: String = g(0).chars().filter(|c| c.is_ascii_digit()).collect();
+            if g(1).is_empty() {
+                format!("https://wa.me/{digits}")
+            } else {
+                format!("https://wa.me/{digits}?text={}", percent_encode(&g(1)))
+            }
+        }
         _ => f.first().cloned().unwrap_or_default(),
     }
 }
@@ -300,6 +376,15 @@ pub struct Code {
     pub dots: u8,
     /// QR's three corner squares: 0 square, 1 rounded, 2 round.
     pub eyes: u8,
+    /// QR: a clear area in the middle for a logo, as a percentage of the symbol's side (0: none;
+    /// the error correction makes up for what it hides), its shape (0 square, 1 round) and a
+    /// short text drawn in it.
+    pub hole: u8,
+    pub hole_shape: u8,
+    pub centre: String,
+    /// 2D codes: a line of text under the code (a call to action) and a frame round it all.
+    pub caption: String,
+    pub frame: bool,
     #[serde(skip)]
     pub built: Option<Arc<CodeBuilt>>,
 }
@@ -318,6 +403,35 @@ pub struct CodeBuilt {
     pub h: f64,
     /// Why the data can't be made into this kind of code (the outline is then a placeholder).
     pub error: Option<String>,
+    /// The clear area for a logo, in the same units.
+    pub hole: Option<Rect>,
+    /// What the clear area costs a QR code: the codewords it spoils, the most it spoils in one
+    /// block and how many wrong codewords a block corrects.
+    pub hole_damage: Option<(usize, usize, usize)>,
+}
+
+/// Whether the module at (x, y) of a `size`-module symbol is in the clear area for a logo of
+/// `percent` of its side (odd, so it is centred), square or round (`shape` 1).
+pub fn hole_contains(size: usize, percent: u8, shape: u8, x: usize, y: usize) -> bool {
+    if percent == 0 || size < 21 {
+        return false;
+    }
+    let side = hole_modules(size, percent);
+    let c = (size as f64 - 1.0) / 2.0;
+    let (dx, dy) = (x as f64 - c, y as f64 - c);
+    let r = side as f64 / 2.0;
+    if shape == 1 {
+        dx * dx + dy * dy <= (r - 0.2) * (r - 0.2)
+    } else {
+        dx.abs() < r && dy.abs() < r
+    }
+}
+
+/// How many modules across the clear area is: an odd number so it sits in the middle, at most
+/// what leaves the finders and the timing lines alone.
+pub fn hole_modules(size: usize, percent: u8) -> usize {
+    let n = (size as f64 * f64::from(percent.min(40)) / 100.0).round() as usize;
+    (n | 1).clamp(1, size.saturating_sub(18).max(1))
 }
 
 impl Code {
@@ -345,6 +459,11 @@ impl Code {
             bg: Rgba::WHITE,
             dots: 0,
             eyes: 0,
+            hole: 0,
+            hole_shape: 0,
+            centre: String::new(),
+            caption: String::new(),
+            frame: false,
             built: None,
         }
     }
@@ -360,6 +479,14 @@ impl Code {
             c.fields = self.fields.clone();
             c.dots = self.dots;
             c.eyes = self.eyes;
+            c.caption = self.caption.clone();
+            c.frame = self.frame;
+            if kind == Qr && self.kind == Qr {
+                c.ecc = self.ecc;
+                c.hole = self.hole;
+                c.hole_shape = self.hole_shape;
+                c.centre = self.centre.clone();
+            }
         } else {
             let mut probe = c.clone();
             probe.data = self.data.clone();
@@ -398,6 +525,8 @@ impl Code {
             Postnet => linear::postnet(d),
             Planet => linear::planet(d),
             Pharmacode => linear::pharmacode(d),
+            Ean2 => linear::ean2(d),
+            Ean5 => linear::ean5(d),
         }
     }
 
@@ -433,7 +562,7 @@ impl Code {
         let m = self.module.clamp(0.05, 100.0);
         match self.symbol() {
             Ok(Symbol::Linear { modules, text, guards, tall }) => self.build_linear(fonts, m, &modules, &text, &guards, tall.as_deref()),
-            Ok(Symbol::Matrix { w, h, dark, row_h }) => self.build_matrix(m, w, h, &dark, row_h),
+            Ok(Symbol::Matrix { w, h, dark, row_h }) => self.build_matrix(fonts, m, w, h, &dark, row_h),
             Ok(Symbol::Hex { dark }) => self.build_hex(m, &dark),
             Err(e) => {
                 // A placeholder the size it would be: a frame with a cross.
@@ -449,7 +578,7 @@ impl Code {
                     p.line_to(a - n);
                     p.close_path();
                 }
-                CodeBuilt { path: p, w: r.width(), h: r.height(), error: Some(e) }
+                CodeBuilt { path: p, w: r.width(), h: r.height(), error: Some(e), hole: None, hole_damage: None }
             }
         }
     }
@@ -537,10 +666,41 @@ impl Code {
             }
             h = h.max(base + size * 0.3 + qv * 0.5);
         }
-        CodeBuilt { path: p, w, h, error: None }
+        CodeBuilt { path: p, w, h, error: None, hole: None, hole_damage: None }
     }
 
-    fn build_matrix(&self, m: f64, w: usize, h: usize, dark: &[bool], row_h: f64) -> CodeBuilt {
+    /// What a QR code's clear area spoils: the codewords with a dark module in it, the most in
+    /// one block, and how many wrong codewords a block corrects (None without a clear area).
+    fn damage(&self, w: usize, dark: &[bool]) -> Option<(usize, usize, usize)> {
+        if self.kind != Qr || self.hole == 0 || w < 21 || (w - 17) % 4 != 0 {
+            return None;
+        }
+        let ecc = [qr::QrEcc::L, qr::QrEcc::M, qr::QrEcc::Q, qr::QrEcc::H][usize::from(self.ecc.min(3))];
+        let (size, map, owner, corrects) = qr::codeword_map((w - 17) / 4, ecc);
+        if size != w {
+            return None;
+        }
+        let mut hit = std::collections::HashSet::new();
+        for y in 0..w {
+            for x in 0..w {
+                if dark.get(y * w + x).copied().unwrap_or(false) && hole_contains(w, self.hole, self.hole_shape, x, y) {
+                    if let Some(cw) = map[y * w + x] {
+                        hit.insert(cw);
+                    }
+                }
+            }
+        }
+        let blocks = owner.iter().max().map_or(1, |b| b + 1);
+        let mut per = vec![0usize; blocks];
+        for cw in &hit {
+            if let Some(b) = owner.get(*cw) {
+                per[*b] += 1;
+            }
+        }
+        Some((hit.len(), per.into_iter().max().unwrap_or(0), corrects))
+    }
+
+    fn build_matrix(&self, fonts: &FontDb, m: f64, w: usize, h: usize, dark: &[bool], row_h: f64) -> CodeBuilt {
         let quiet = if !self.quiet {
             0.0
         } else {
@@ -552,7 +712,10 @@ impl Code {
         };
         let mh = m * row_h.max(0.1);
         let (ox, oy) = (quiet * m, quiet * m);
-        let at = |x: usize, y: usize| dark.get(y * w + x).copied().unwrap_or(false);
+        // QR's clear area for a logo: its modules stay light.
+        let holed = self.kind == Qr && self.hole > 0 && w >= 21 && w == h;
+        let (hole_pct, hole_shape) = (self.hole, self.hole_shape);
+        let at = move |x: usize, y: usize| dark.get(y * w + x).copied().unwrap_or(false) && !(holed && hole_contains(w, hole_pct, hole_shape, x, y));
         // QR's three corner squares, drawn apart when they get their own look.
         let eyes = self.kind == Qr && w >= 21 && (self.eyes != 0 || self.dots != 0);
         let in_eye = |x: usize, y: usize| eyes && ((x < 7 && y < 7) || (x >= w - 7 && y < 7) || (x < 7 && y >= h - 7));
@@ -601,9 +764,54 @@ impl Code {
                 p.extend(RoundedRect::from_rect(dot, rd).to_path(0.01));
             }
         }
-        let wt = 2.0 * ox + w as f64 * m;
-        let ht = 2.0 * oy + h as f64 * mh;
-        CodeBuilt { path: p, w: wt, h: ht, error: None }
+        let mut wt = 2.0 * ox + w as f64 * m;
+        let mut ht = 2.0 * oy + h as f64 * mh;
+        let mut hole = None;
+        if holed {
+            let side = hole_modules(w, self.hole) as f64 * m;
+            let centre = Point::new(wt / 2.0, ht / 2.0);
+            hole = Some(Rect::from_center_size(centre, (side, side)));
+            // A short text in the middle, in the code's ink: bold, as large as the area allows.
+            let text = self.centre.trim();
+            if !text.is_empty() {
+                if let Some(face) = fonts.face(&crate::text::sans_family(fonts), "Bold").or_else(|| fonts.face(&crate::text::sans_family(fonts), "Regular")) {
+                    let adv: f64 = face.shape(text).iter().map(|g| g.adv).sum();
+                    if adv > 0.0 {
+                        let size = (side * 0.58).min(side * 0.84 / adv);
+                        p.extend(text_outline(&face, text, size, Affine::translate((centre.x - adv * size / 2.0, centre.y + size * 0.35))));
+                    }
+                }
+            }
+        }
+        // A line of text under the code and a frame round it all (2D codes).
+        let caption = self.caption.trim();
+        let side = wt.min(ht);
+        if !caption.is_empty() || self.frame {
+            let size = (side * 0.075).clamp(3.0, 40.0);
+            let pad = if self.frame { side * 0.07 } else { 0.0 };
+            let band = if caption.is_empty() { 0.0 } else { size * 1.9 };
+            if pad > 0.0 {
+                p.apply_affine(Affine::translate((pad, pad)));
+                hole = hole.map(|r| r + kurbo::Vec2::new(pad, pad));
+            }
+            let (full_w, full_h) = (wt + 2.0 * pad, ht + band + 2.0 * pad);
+            if !caption.is_empty() {
+                if let Some(face) = fonts.face(&crate::text::sans_family(fonts), "Bold").or_else(|| fonts.face(&crate::text::sans_family(fonts), "Regular")) {
+                    let adv: f64 = face.shape(caption).iter().map(|g| g.adv).sum();
+                    let size = if adv * size > wt * 0.96 { wt * 0.96 / adv.max(1e-6) } else { size };
+                    p.extend(text_outline(&face, caption, size, Affine::translate((pad + (wt - adv * size) / 2.0, pad + ht + size * 0.95))));
+                }
+            }
+            if self.frame {
+                let t = (side * 0.018).max(0.4);
+                let outer = Rect::new(0.0, 0.0, full_w, full_h);
+                p.extend(ring(outer, outer.inset(-t), side * 0.06));
+            }
+            wt = full_w;
+            ht = full_h;
+        }
+        let hole_damage = self.damage(w, dark);
+        CodeBuilt { path: p, w: wt, h: ht, error: None, hole, hole_damage }
     }
 
     fn build_hex(&self, m: f64, dark: &[bool]) -> CodeBuilt {
@@ -642,7 +850,7 @@ impl Code {
         }
         let w = 2.0 * q + 30.5 * m;
         let h = 2.0 * q + hex_h + 32.0 * pitch;
-        CodeBuilt { path: p, w, h, error: None }
+        CodeBuilt { path: p, w, h, error: None, hole: None, hole_damage: None }
     }
 }
 

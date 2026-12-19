@@ -264,6 +264,7 @@ fn shown_char(c: char, notes: &HashMap<u32, String>, hidden: bool) -> (String, O
         FIELD_PAGES => ("\u{00A0}nº\u{00A0}de\u{00A0}Lienzos\u{00A0}".into(), Some(MarkKind::Field), false),
         FIELD_DATE => ("\u{00A0}fecha\u{00A0}".into(), Some(MarkKind::Field), false),
         FIELD_TITLE => ("\u{00A0}título\u{00A0}".into(), Some(MarkKind::Field), false),
+        FIELD_SECTION => ("\u{00A0}sección\u{00A0}".into(), Some(MarkKind::Field), false),
         '\u{2028}' => ("↵\n".into(), None, true),
         '\t' => ("\t".into(), Some(MarkKind::Tab), false),
         '\u{00AD}' => ("-".into(), None, true),
@@ -820,7 +821,7 @@ fn status_line(ui: &mut egui::Ui, v: &View, st: &Editor) {
         ui.label(egui::RichText::new(format!("Párrafo {} de {}", at.0 + 1, v.story.paras.len())).size(11.0).color(pal.muted));
         if let Some((fid, _, _, _)) = v.layout.and_then(|l| l.caret(at.0, at.1)) {
             let fi = v.story.frames.iter().position(|f| *f == fid).unwrap_or(0);
-            let page = v.tab.doc.find(fid).filter(|p| !p.master).map(|p| v.tab.doc.page_number(p.page));
+            let page = v.tab.doc.find(fid).filter(|p| !p.master).map(|p| crate::formpages::label(&v.tab.doc, p.page));
             let txt = match page {
                 Some(n) => format!("Marco {} de {} · Lienzo {}", fi + 1, v.story.frames.len(), n),
                 None => format!("Marco {} de {}", fi + 1, v.story.frames.len()),

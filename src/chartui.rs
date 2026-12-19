@@ -20,6 +20,11 @@ pub struct ChartState {
     pub point: Option<(u64, usize)>,
     /// The chosen text of a chart (its title, legend, axis labels...), changed on its own.
     pub part: Option<(u64, chart::Part)>,
+    /// The most precise piece last clicked (a legend's entry, a value's label): the pieces
+    /// holding it can be chosen in its card, and it again.
+    pub deep: Option<(u64, chart::Part)>,
+    /// The 3D view being turned on the Lienzo: its chart, its turn and tilt when the drag began.
+    pub turning: Option<(u64, f64, f64)>,
     /// The chart whose data table is open.
     pub data: Option<u64>,
     /// The cell being typed in (row, column; row 0 the series' names, column 0 the
@@ -141,7 +146,7 @@ impl App {
     pub(crate) fn chart_press(&mut self, page: usize, p: Point) -> bool {
         let Some(id) = self.chart_at(page, p) else { return false };
         let picked = self.chart_of(id).and_then(|(c, xf, _)| c.pick(xf.inverse() * p));
-        let part = self.chart_of(id).and_then(|(c, xf, _)| c.pick_part(xf.inverse() * p)).map(|(part, _)| (id, part));
+        let part = self.chart_of(id).and_then(|(c, xf, _)| c.pick_part(xf.inverse() * p)).map(|(part, _)| (id, part.first_pick()));
         if let Some(t) = self.tab_mut() {
             t.sel = vec![id];
         }
@@ -164,13 +169,30 @@ impl App {
         let Some(id) = top.filter(|id| self.chart_of(*id).is_some()) else { return false };
         let Some((c, xf, _)) = self.chart_of(id) else { return false };
         let q = xf.inverse() * pt;
-        let piece = c.pick_part(q).map(|(part, index)| (part, if part == chart::Part::Legend { index.and_then(|i| c.legend_target(i)) } else { None }, c.look(part)));
+        // The piece under the pointer: a first click chooses the piece holding it (a legend, a
+        // series' labels), the next one the piece itself (an entry, a value's label).
+        let cur = self.chart.part.filter(|(cid, _)| *cid == id).map(|(_, p)| p);
+        let piece = c.pick_part(q).map(|(hit, index)| {
+            let part = match cur {
+                Some(p) if p == hit => hit,
+                Some(p) if p.covers(hit) => hit.chain().into_iter().rev().skip_while(|x| *x != p).nth(1).unwrap_or(hit),
+                _ => hit.first_pick(),
+            };
+            let target = match hit {
+                chart::Part::LegendEntry(_) => index.and_then(|i| c.legend_target(i)),
+                chart::Part::PointValue(s, i) => Some((Some(s as usize), Some(i as usize))),
+                chart::Part::SeriesValues(s) | chart::Part::Equation(s) => Some((Some(s as usize), None)),
+                _ => None,
+            };
+            (part, target, c.look(part), hit)
+        });
         let value = c.pick(q);
-        if let Some((part, target, lk)) = piece {
+        if let Some((part, target, lk, hit)) = piece {
             if let Some(t) = self.tab_mut() {
                 t.sel = vec![id];
             }
             self.chart.part = Some((id, part));
+            self.chart.deep = Some((id, hit));
             if let Some((s, p)) = target {
                 self.chart.series = s.map(|s| (id, s));
                 self.chart.point = p.map(|p| (id, p));
@@ -225,31 +247,31 @@ impl App {
         self.hint = format!("{}: suéltalo donde quieras", part.name());
     }
 
-    /// The chosen text of a chart (its title, legend, axis labels...): its words, size, colour,
-    /// weight, whether it shows, and its place.
+    /// The chosen text of a chart (its title, a legend's entry, a value's label...): which piece
+    /// (the one holding it or itself), its words, whether it shows, its type with Draw's
+    /// Carácter and its paragraph with Draw's Párrafo, and its place.
     fn chart_part_card(&mut self, ui: &mut egui::Ui, id: u64, c: &Chart) {
         use crate::theme::section;
-        use chart::Part;
         let Some(part) = self.chart.part.filter(|(cid, _)| *cid == id).map(|(_, p)| p) else { return };
         let pal = self.pal;
         let lk = c.look(part);
-        section(ui, &pal, part.name(), None, |ui| {
-            let words: Option<String> = match part {
-                Part::Title => Some(c.title.clone()),
-                Part::Subtitle => Some(c.subtitle.clone()),
-                Part::XTitle => Some(c.x.title.clone()),
-                Part::YTitle => Some(c.y.title.clone()),
-                _ => None,
-            };
-            if let Some(mut s) = words {
+        let title = crate::chartplus::part_title(c, part);
+        section(ui, &pal, &title, None, |ui| {
+            // The pieces holding the one last clicked, from the widest in.
+            let deep = self.chart.deep.filter(|(cid, p)| *cid == id && p.covers(part)).map(|(_, p)| p).unwrap_or(part);
+            let levels: Vec<chart::Part> = deep.chain().into_iter().rev().collect();
+            if levels.len() > 1 {
+                let opts: Vec<(chart::Part, &str)> = levels.iter().map(|p| (*p, crate::chartplus::scope_name(*p))).collect();
+                let mut now = part;
+                let w = ui.available_width();
+                if crate::theme::segmented(ui, &pal, &mut now, &opts, w) {
+                    self.chart.part = Some((id, now));
+                }
+            }
+            if let Some(s) = crate::chartplus::part_words(c, part) {
+                let mut s = s;
                 if ui.add(egui::TextEdit::singleline(&mut s).desired_width(f32::INFINITY).hint_text("Texto")).changed() {
-                    self.chart_live(id, "Texto del gráfico", |c| match part {
-                        Part::Title => c.title = s.clone(),
-                        Part::Subtitle => c.subtitle = s.clone(),
-                        Part::XTitle => c.x.title = s.clone(),
-                        Part::YTitle => c.y.title = s.clone(),
-                        _ => {}
-                    });
+                    self.chart_live(id, "Texto del gráfico", |c| crate::chartplus::set_part_words(c, part, &s));
                 }
             }
             let mut l = lk;
@@ -259,9 +281,13 @@ impl App {
                 l.hidden = !shown;
                 ch = true;
             }
-            // Its type with Draw's Carácter: size, colour and weight its own, the family the
-            // whole chart's (src/unify.rs).
-            self.host_character_of(ui, crate::unify::Host::Chart(id, Some(part)));
+            // Its type and paragraph with Draw's Carácter and Párrafo, its own (src/charttext.rs).
+            let host = crate::unify::Host::Chart(id, Some(part));
+            crate::theme::fold_section(ui, &pal, "chart-part-char", "Carácter", true, |ui| self.host_character_of(ui, host));
+            let (aligns, rows) = Chart::para_takes(Some(part));
+            if aligns.iter().any(|a| *a) || !rows.is_empty() {
+                crate::theme::fold_section(ui, &pal, "chart-part-para", "Párrafo", false, |ui| self.host_paragraph_of(ui, host));
+            }
             if part.movable() {
                 crate::theme::note(ui, "Arrástralo en el Lienzo para llevarlo a otro sitio.");
                 if (l.dx != 0.0 || l.dy != 0.0) && ui.button("Volver a su sitio").clicked() {
@@ -270,12 +296,17 @@ impl App {
                     ch = true;
                 }
             }
-            if !lk.is_plain() && ui.button("Como el resto del gráfico").tip("Quita su tamaño, color, peso y sitio propios").clicked() {
-                l = chart::PartLook::default();
-                ch = true;
-            }
             if ch {
                 self.chart_live(id, "Aspecto de una parte del gráfico", |c| c.set_look(part, l));
+            }
+            if c.has_own_fmt(part) && ui.button("Como el resto del gráfico").tip("Quita su tipo de letra y párrafo propios").clicked() {
+                self.chart_edit(id, "Como el resto del gráfico", |c| c.reset_fmt(part));
+            }
+            if let chart::Part::Note(k) = part {
+                if ui.button("Quitar la nota").clicked() {
+                    self.chart_edit(id, "Quitar una nota", |c| c.remove_note(k as usize));
+                    self.chart.part = None;
+                }
             }
         });
     }
@@ -342,7 +373,29 @@ impl App {
                 let geom = Geom::Rect { w, h, r: corner, rc: None, ck: None };
                 group.children.push(Node::new(bid, "Fondo", Kind::Shape(ShapeData { geom, fill: bg.fill.clone(), stroke: bg.stroke.clone(), xf: bg.xf, frame: false })));
             }
-            for p in &built.prims {
+            // Its pieces in order, a picture as a shape filled with it (src/chartmore.rs).
+            let mut order: Vec<Result<&chart::Prim, (&kurbo::BezPath, &Paint)>> = vec![];
+            for piece in chart::chartmore::pieces(&built) {
+                match piece {
+                    chart::chartmore::Piece::Prims(ps) => order.extend(ps.iter().map(Ok)),
+                    chart::chartmore::Piece::Pic(path, paint) => order.push(Err((path, paint))),
+                }
+            }
+            for item in order {
+                let p = match item {
+                    Ok(p) => p,
+                    Err((path, paint)) => {
+                        let mut paint = paint.clone();
+                        if let Paint::Pattern(pf) = &mut paint {
+                            let o = xf * Point::new(pf.offset[0], pf.offset[1]);
+                            pf.offset = [o.x, o.y];
+                            pf.scale *= k;
+                        }
+                        let nid = t.doc.new_id();
+                        group.children.push(Node::new(nid, "Imagen", Kind::Shape(shape(path.clone(), paint, StrokeStyle::default()))));
+                        continue;
+                    }
+                };
                 match p {
                     chart::Prim::Fill { path, color } => {
                         let nid = t.doc.new_id();
@@ -357,7 +410,11 @@ impl App {
                         group.children.push(Node::new(nid, "Línea", Kind::Shape(shape(path.clone(), Paint::None, st))));
                     }
                     chart::Prim::Text(tp) => {
-                        let cf = CharFmt { family: font.clone(), style: if tp.bold { "Bold".into() } else { "Regular".into() }, size: tp.size, color: tp.color, ..CharFmt::default() };
+                        // Its own type, as the chart sets it.
+                        let cf = match &tp.fmt {
+                            Some(f) => CharFmt { size: tp.size, color: tp.color, ..(**f).clone() },
+                            None => CharFmt { family: font.clone(), style: if tp.bold { "Bold".into() } else { "Regular".into() }, size: tp.size, color: tp.color, ..CharFmt::default() },
+                        };
                         let align = if tp.align < 0.25 {
                             Align::Left
                         } else if tp.align > 0.75 {
@@ -424,6 +481,10 @@ impl App {
                 c.legend = LegendPos::None;
                 c.bar_radius = 3.0;
                 c.number.decimals = Some(1);
+            }
+            if kind == ChartKind::Donut {
+                // One of them in 3D.
+                c.view3d = c.view3d.turned_on(kind);
             }
             let id = tab.doc.new_id();
             first.get_or_insert(id);
@@ -502,9 +563,13 @@ impl App {
             }
         });
         let (Some(id), Some(c)) = (target, current) else { return };
+        // «Estilos» first: the whole look in one click (src/chartlook.rs).
+        self.chart_style_strip(ui, id, &c);
         self.chart_part_card(ui, id, &c);
+        self.chart_styles_card(ui, id, &c);
         self.chart_style_card(ui, id, &c);
         self.chart_kind_card(ui, id, &c);
+        self.chart_view3d_card(ui, id, &c);
         if c.kind.cartesian() || c.kind == ChartKind::Radar {
             fold_section(ui, &pal, "chart-axes", "Ejes", false, |ui| self.chart_axes(ui, id, &c));
         }
@@ -600,26 +665,22 @@ impl App {
                     }
                 });
             });
-            let mut font = v.font.clone();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Tipo de letra").size(12.0));
-                let fams: Vec<String> = self.fonts.families.keys().cloned().collect();
-                crate::theme::combo("chart-font").width((ui.available_width() - 4.0).max(120.0)).selected_text(font.clone()).height(320.0).show_ui(ui, |ui| {
-                    for f in fams {
-                        let label = f.clone();
-                        ui.selectable_value(&mut font, f, label);
-                    }
-                });
-            });
-            if font != v.font {
-                v.font = font;
-                changed = true;
+            // A note: a text of its own on the chart, chosen to type in and drag (src/chartmore.rs).
+            if ui.button("Añadir nota").tip("Un texto libre sobre el gráfico: arrástralo donde quieras").clicked() {
+                let mut k = 0;
+                self.chart_edit(id, "Añadir una nota", |c| k = c.add_note("Nota"));
+                self.chart.part = Some((id, chart::Part::Note(k as u32)));
+                self.chart.deep = None;
             }
-            changed |= pslider(ui, "Tamaño del texto", &mut v.size, 6.0..=28.0, " pt", 1, false).changed();
+            // The whole chart's type with Draw's Carácter and Párrafo (every piece takes it; a piece
+            // chosen on the Lienzo keeps its own): src/chartplus.rs.
+            let host = crate::unify::Host::Chart(id, None);
+            crate::theme::fold_section(ui, &pal, "chart-all-char", "Texto de todo el gráfico", false, |ui| {
+                self.host_character_of(ui, host);
+                crate::theme::section_title(ui, &pal, "Párrafo");
+                self.host_paragraph_of(ui, host);
+            });
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Texto").size(12.0));
-                changed |= crate::colorui::edit(ui, &mut v.ink);
-                ui.add_space(8.0);
                 ui.label(RichText::new("Cuadrícula").size(12.0));
                 changed |= crate::colorui::edit(ui, &mut v.grid_color);
             });
@@ -632,18 +693,18 @@ impl App {
                 }
             });
             changed |= pslider(ui, "Esquinas del fondo", &mut v.corner, 0.0..=40.0, " pt", 0, false).changed();
+            // A picture behind the whole chart (src/chartmore.rs).
+            changed |= self.pic_row(ui, "chart-bg-pic", "Imagen de fondo", &mut v.more.bg, crate::chartplus::PicTarget::Background(id), false);
             if changed {
                 self.chart_live(id, "Estilo del gráfico", move |c| {
                     c.title = v.title;
                     c.show_title = v.show_title;
                     c.subtitle = v.subtitle;
                     c.legend = v.legend;
-                    c.font = v.font;
-                    c.size = v.size;
-                    c.ink = v.ink;
                     c.grid_color = v.grid_color;
                     c.plot_bg = v.plot_bg;
                     c.corner = v.corner;
+                    c.more.bg = v.more.bg;
                 });
             }
         });
@@ -667,6 +728,8 @@ impl App {
             ChartKind::BoxPlot => "Cajas",
             ChartKind::Stock => "Velas",
             ChartKind::Treemap => "Rectángulos",
+            ChartKind::Sunburst => "Rayos de sol",
+            ChartKind::Gauge => "Medidor",
         };
         let w = ui.available_width();
         let point = self.chart.point.filter(|(c, _)| *c == id).map(|(_, i)| i);
@@ -675,7 +738,7 @@ impl App {
             let mut changed = false;
             if k.bars() && !matches!(k, ChartKind::Stock) {
                 if matches!(k, ChartKind::Column | ChartKind::Bar | ChartKind::Combo) {
-                    changed |= pslider(ui, "Espacio entre barras", &mut v.bar_gap, 0.0..=100.0, " %", 0, false).tip("Entre las barras de una misma categoría").changed();
+                    changed |= pslider(ui, "Espacio entre barras", &mut v.bar_gap, -100.0..=100.0, " %", 0, false).tip("Entre las barras de una misma categoría.\nPor debajo de 0 %, se superponen").changed();
                 }
                 changed |= pslider(ui, if k == ChartKind::Funnel { "Espacio entre etapas" } else { "Espacio entre grupos" }, &mut v.group_gap, 0.0..=400.0, " %", 0, false).changed();
                 changed |= pslider(ui, "Redondeo de las esquinas", &mut v.bar_radius, 0.0..=24.0, " pt", 1, false).changed();
@@ -709,6 +772,9 @@ impl App {
                 if k == ChartKind::Radar {
                     changed |= crate::theme::checkbox(ui, &mut v.radar_fill, "Rellenar las áreas").changed();
                     changed |= crate::theme::checkbox(ui, &mut v.radar_round, "Anillos redondos").changed();
+                }
+                if matches!(k, ChartKind::Line | ChartKind::Combo) {
+                    changed |= crate::theme::checkbox(ui, &mut v.more.high_low, "Líneas de máximos y mínimos").tip("Une el valor más alto y el más bajo de cada categoría").changed();
                 }
                 if !matches!(k, ChartKind::Radar | ChartKind::Scatter) {
                     ui.horizontal(|ui| {
@@ -819,10 +885,64 @@ impl App {
                 ChartKind::Treemap => {
                     changed |= pslider(ui, "Redondeo de las esquinas", &mut v.bar_radius, 0.0..=16.0, " pt", 1, false).changed();
                 }
+                ChartKind::Sunburst => {
+                    changed |= pslider(ui, "Hueco del centro", &mut v.more.hole, 0.0..=0.8, "", 2, false).changed();
+                    changed |= pslider(ui, "Ángulo inicial", &mut v.start_angle, 0.0..=360.0, "°", 0, false).changed();
+                    let mut cw = v.clockwise;
+                    if segmented(ui, &pal, &mut cw, &[(true, "Horario"), (false, "Antihorario")], w) {
+                        v.clockwise = cw;
+                        changed = true;
+                    }
+                    crate::theme::note(ui, "Escribe las categorías como «Grupo/Parte» para anillos de grupos; con varias series, cada serie es un grupo.");
+                }
+                ChartKind::Gauge => {
+                    let g = &mut v.more.gauge;
+                    changed |= pslider(ui, "Arco", &mut g.sweep, 120.0..=320.0, "°", 0, false).tip("Cuánto de la vuelta ocupa la escala").changed();
+                    let mut thick = g.thick * 100.0;
+                    if pslider(ui, "Grosor", &mut thick, 4.0..=50.0, " %", 0, false).changed() {
+                        g.thick = thick / 100.0;
+                        changed = true;
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        changed |= crate::theme::checkbox(ui, &mut g.needle, "Aguja").changed();
+                        changed |= crate::theme::checkbox(ui, &mut g.bands, "Bandas de color").tip("Bajo, medio y alto en los colores de baja y sube").changed();
+                    });
+                    if g.bands {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Bajo").size(12.0));
+                            changed |= crate::colorui::edit(ui, &mut v.down);
+                            ui.label(RichText::new("Alto").size(12.0));
+                            changed |= crate::colorui::edit(ui, &mut v.up);
+                        });
+                    }
+                    for (label, lim, guess) in [("Mínimo", &mut v.y.min, 0.0), ("Máximo", &mut v.y.max, 100.0)] {
+                        ui.horizontal(|ui| {
+                            let mut auto = lim.is_none();
+                            if crate::theme::checkbox(ui, &mut auto, "").tip("Automático").changed() {
+                                *lim = if auto { None } else { Some(guess) };
+                                changed = true;
+                            }
+                            ui.label(RichText::new(label).size(12.0));
+                            match lim {
+                                Some(x) => {
+                                    changed |= crate::theme::num_field!(ui, x, ui.add(crate::units::Num::new(x).speed(0.5))).changed();
+                                }
+                                None => {
+                                    ui.label(RichText::new("Automático").size(11.0).color(pal.muted));
+                                }
+                            }
+                        });
+                    }
+                    changed |= crate::theme::checkbox(ui, &mut v.y.show, "Mínimo y máximo en la escala").changed();
+                }
                 _ => {}
             }
+            // The data table under the plot (src/chartmore.rs).
+            if chart::chartmore::has_table(k) {
+                changed |= crate::theme::checkbox(ui, &mut v.more.table, "Tabla de datos").tip("Los valores en una tabla bajo el gráfico, en lugar de los nombres de las categorías").changed();
+            }
             // A category's own colour (slices, tiles, funnel stages, columns with one colour each).
-            let per_point = matches!(k, ChartKind::Pie | ChartKind::Donut | ChartKind::Treemap) || (v.vary && matches!(k, ChartKind::Column | ChartKind::Bar | ChartKind::Funnel));
+            let per_point = matches!(k, ChartKind::Pie | ChartKind::Donut | ChartKind::Treemap | ChartKind::Sunburst | ChartKind::Gauge) || (v.vary && matches!(k, ChartKind::Column | ChartKind::Bar | ChartKind::Funnel));
             if let (true, Some(i)) = (per_point, point) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("Color de «{}»", c.category(i))).size(12.0));
@@ -839,6 +959,17 @@ impl App {
                         changed = true;
                     }
                 });
+                // Its own picture (src/chartmore.rs).
+                if k != ChartKind::Gauge {
+                    let mut f = v.more.point_pics.iter().find(|(q, _)| *q as usize == i).map(|(_, f)| f.clone());
+                    if self.pic_row(ui, "chart-point-pic", &format!("Imagen de «{}»", c.category(i)), &mut f, crate::chartplus::PicTarget::Point(id, i), false) {
+                        v.more.point_pics.retain(|(q, _)| *q as usize != i);
+                        if let Some(f) = f {
+                            v.more.point_pics.push((i as u32, f));
+                        }
+                        changed = true;
+                    }
+                }
             }
             if changed {
                 self.chart_live(id, "Ajustes del gráfico", move |c| {
@@ -1114,6 +1245,11 @@ impl App {
                 if syms.is_empty() {
                     crate::theme::note(ui, "Crea un símbolo con objetos elegidos para usarlo aquí.");
                 }
+            }
+            // A picture filling its bars, slices and areas, or its markers (src/chartmore.rs).
+            if matches!(c.kind, ChartKind::Column | ChartKind::Bar | ChartKind::Combo | ChartKind::Histogram | ChartKind::Pie | ChartKind::Donut | ChartKind::Area | ChartKind::Funnel | ChartKind::Treemap | ChartKind::Sunburst | ChartKind::Line | ChartKind::Scatter) {
+                let markers = matches!(c.kind, ChartKind::Line | ChartKind::Combo | ChartKind::Scatter);
+                changed |= self.pic_row(ui, "chart-series-pic", "Imagen", &mut s.pic, crate::chartplus::PicTarget::Series(id, si), markers);
             }
             // A line's look as in Draw: its dash style and arrowheads at its ends.
             if matches!(c.kind, ChartKind::Line | ChartKind::Combo | ChartKind::Scatter) {
@@ -1410,9 +1546,9 @@ impl App {
         let Some((c, xf, page)) = self.chart_of(id) else { return };
         let Some(b) = c.built.as_ref() else { return };
         let Some(tab) = self.tab() else { return };
-        // The chosen text: its pieces outlined (a legend entry of the chosen series alone).
+        // The chosen text: its pieces outlined (a legend's entries, a series' labels).
         if let Some(part) = self.chart.part.filter(|(cid, _)| *cid == id).map(|(_, p)| p) {
-            for r in b.regions.iter().filter(|r| r.part == part) {
+            for r in b.regions.iter().filter(|r| part.covers(r.part)) {
                 let q = [Point::new(r.rect.x0, r.rect.y0), Point::new(r.rect.x1, r.rect.y1)].map(|p| crate::canvas::page_to_screen(tab, self.canvas_rect, page, xf * p));
                 let rr = egui::Rect::from_two_pos(q[0], q[1]).expand(2.0);
                 painter.rect_stroke(rr, 3.0, Stroke::new(1.5, self.pal.accent), egui::StrokeKind::Outside);

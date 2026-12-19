@@ -94,10 +94,14 @@ pub enum PackKind {
     Exploding,
     /// A shopping bag: side gussets, a reinforced hem with holes for cord handles, a bottom.
     ShoppingBag,
+    /// A sleeve: a glued band round a box, open at both ends, with a thumb notch in front and back.
+    Sleeve,
+    /// A hang tag folded in half over its hole, its bottom corners rounded.
+    HangTag,
 }
 
 impl PackKind {
-    pub const ALL: [PackKind; 32] = [
+    pub const ALL: [PackKind; 34] = [
         PackKind::TuckReverse,
         PackKind::TuckStraight,
         PackKind::Mailer,
@@ -130,6 +134,8 @@ impl PackKind {
         PackKind::Gem,
         PackKind::Exploding,
         PackKind::ShoppingBag,
+        PackKind::Sleeve,
+        PackKind::HangTag,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -165,6 +171,8 @@ impl PackKind {
             PackKind::Gem => "Caja gema",
             PackKind::Exploding => "Caja explosiva",
             PackKind::ShoppingBag => "Bolsa de compras",
+            PackKind::Sleeve => "Funda",
+            PackKind::HangTag => "Etiqueta colgante",
         }
     }
     /// The name under its tile.
@@ -202,6 +210,8 @@ impl PackKind {
             PackKind::Gem => "Gema",
             PackKind::Exploding => "Explosiva",
             PackKind::ShoppingBag => "Compras",
+            PackKind::Sleeve => "Funda",
+            PackKind::HangTag => "Etiqueta",
         }
     }
     pub fn icon(self) -> &'static str {
@@ -238,6 +248,8 @@ impl PackKind {
             PackKind::Gem => "pack-gem",
             PackKind::Exploding => "pack-exploding",
             PackKind::ShoppingBag => "pack-shopbag",
+            PackKind::Sleeve => "pack-sleeve",
+            PackKind::HangTag => "pack-tag",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -274,6 +286,8 @@ impl PackKind {
             PackKind::Gem => "Dos pirámides unidas por la base, como una gema: corona y pabellón del alto que elijas, con pestañas.",
             PackKind::Exploding => "Base poligonal con paredes sueltas que sujeta la tapa: al quitarla, las paredes se abren hacia fuera.",
             PackKind::ShoppingBag => "Bolsa con fuelles, dobladillo reforzado con agujeros para asas de cordón y fondo cerrado con solapas.",
+            PackKind::Sleeve => "Faja que envuelve una caja y la deja abierta por los dos extremos: cuatro paredes, una pestaña de pegado y un hueco para el dedo en el frente y la trasera.",
+            PackKind::HangTag => "Etiqueta que se dobla por la mitad sobre su agujero, con las esquinas de abajo redondeadas, para colgar de un cordón.",
         }
     }
     /// The names of the measurements it uses (largo, ancho, alto), None when not used.
@@ -290,6 +304,7 @@ impl PackKind {
             PackKind::Cone => [Some("Diámetro arriba"), Some("Diámetro abajo"), Some("Alto")],
             PackKind::CakeSlice => [Some("Largo"), None, Some("Alto")],
             PackKind::Gem | PackKind::Exploding => [Some("Diámetro"), None, Some("Alto")],
+            PackKind::HangTag => [Some("Ancho"), None, Some("Alto")],
             _ => [Some("Largo"), Some("Ancho"), Some("Alto")],
         }
     }
@@ -331,6 +346,7 @@ impl PackKind {
                 | PackKind::Gem
                 | PackKind::Exploding
                 | PackKind::ShoppingBag
+                | PackKind::Sleeve
         )
     }
     /// Its own settings beyond largo, ancho and alto: name, unit («mm», «%», «°» or none), the
@@ -356,6 +372,8 @@ impl PackKind {
             PackKind::Gem => [Some(("Alto de la corona", "%", 10.0, 90.0, 50.0)), None, None, None],
             PackKind::Exploding => [Some(("Alto de la tapa", "mm", 5.0, 300.0, 30.0)), Some(("Holgura de la tapa", "%", 0.0, 20.0, 5.0)), None, None],
             PackKind::ShoppingBag => [Some(("Separación de las asas", "mm", 10.0, 1000.0, 110.0)), Some(("Agujeros", "mm", 0.0, 20.0, 6.0)), None, None],
+            PackKind::Sleeve => [Some(("Hueco para el dedo", "mm", 0.0, 60.0, 15.0)), None, None, None],
+            PackKind::HangTag => [Some(("Esquinas redondeadas", "mm", 0.0, 30.0, 6.0)), Some(("Agujero", "mm", 0.0, 20.0, 5.0)), Some(("Distancia del agujero", "mm", 3.0, 80.0, 10.0)), None],
             _ => [None; 4],
         }
     }
@@ -393,6 +411,8 @@ impl PackKind {
             PackKind::Gem => (100.0, 0.0, 150.0, 15.0),
             PackKind::Exploding => (100.0, 0.0, 80.0, 15.0),
             PackKind::ShoppingBag => (250.0, 110.0, 320.0, 40.0),
+            PackKind::Sleeve => (80.0, 30.0, 110.0, 15.0),
+            PackKind::HangTag => (50.0, 0.0, 90.0, 15.0),
         }
     }
 }
@@ -512,6 +532,10 @@ pub struct Package {
     pub extra: [f64; 4],
     #[serde(default)]
     pub extra_set: bool,
+    /// Each straight crease drawn twice, a board's thickness apart, for thick board that
+    /// would crack on a single line.
+    #[serde(default)]
+    pub double_crease: bool,
     #[serde(skip)]
     pub built: Option<Arc<Net>>,
 }
@@ -569,6 +593,7 @@ impl Package {
             line_w: 0.6,
             extra: [0.0; 4],
             extra_set: false,
+            double_crease: false,
             built: None,
         }
     }
@@ -589,7 +614,7 @@ impl Package {
     }
     /// Kinds measured exactly as drawn (no board thickness added or taken).
     pub fn exact(&self) -> bool {
-        matches!(self.kind, PackKind::Polyhedron | PackKind::Pyramid | PackKind::Envelope | PackKind::Gem | PackKind::Cone)
+        matches!(self.kind, PackKind::Polyhedron | PackKind::Pyramid | PackKind::Envelope | PackKind::Gem | PackKind::Cone | PackKind::HangTag)
     }
     pub fn content_key(&self) -> u64 {
         use std::hash::Hasher;
@@ -2452,6 +2477,78 @@ fn shopping_bag(b: &mut Nb, l: f64, w: f64, h: f64, hem: f64, glue: f64, apart: 
     }
 }
 
+/// A sleeve: the tuck box's four walls and its glue flap with no ends, so it slides over a box.
+/// The front and the back dip in a half-round `notch` (0: none) at the top and the bottom, for a
+/// finger to push the box out.
+fn sleeve(b: &mut Nb, l: f64, w: f64, h: f64, glue: f64, notch: f64) {
+    let g = glue.clamp(5.0 * MM, w.max(5.0 * MM));
+    let (x1, x2, x3, x4, x5) = (g, g + l, g + l + w, g + 2.0 * l + w, g + 2.0 * l + 2.0 * w);
+    // A wall of the front or the back: a rectangle whose top and bottom edges dip in half-round.
+    let wall = |x0: f64, xe: f64| -> Vec<Point> {
+        let r = notch.min((xe - x0) / 2.0 - 1.0 * MM).min(h / 2.0 - 1.0 * MM).max(0.0);
+        let xm = (x0 + xe) / 2.0;
+        let mut v = vec![pt(x0, 0.0)];
+        if r > 0.1 * MM {
+            for k in 0..=16 {
+                let a = std::f64::consts::PI * k as f64 / 16.0;
+                v.push(pt(xm - r * a.cos(), r * a.sin()));
+            }
+        }
+        v.push(pt(xe, 0.0));
+        v.push(pt(xe, h));
+        if r > 0.1 * MM {
+            for k in 0..=16 {
+                let a = std::f64::consts::PI * k as f64 / 16.0;
+                v.push(pt(xm + r * a.cos(), h - r * a.sin()));
+            }
+        }
+        v.push(pt(x0, h));
+        v
+    };
+    let front = b.root("Frente", &wall(x3, x4));
+    let side1 = b.child("Lateral", &rect_pts(x2, 0.0, x3, h), front, pt(x3, 0.0), pt(x3, h), 90.0, 0);
+    let back = b.child("Trasera", &wall(x1, x2), side1, pt(x2, 0.0), pt(x2, h), 90.0, 0);
+    let taper = (g * 0.5).min(h * 0.12);
+    let gl = b.child("Pegado", &[pt(x1, 0.0), pt(0.0, taper), pt(0.0, h - taper), pt(x1, h)], back, pt(x1, 0.0), pt(x1, h), 90.0, 0);
+    b.glue(gl);
+    b.child("Lateral", &rect_pts(x4, 0.0, x5, h), front, pt(x4, 0.0), pt(x4, h), 90.0, 0);
+}
+
+/// A hang tag folded in half: the front (the root) and the back above it, hinged along its top
+/// edge, folding over it; the bottom corners rounded by `r` and a hole of diameter `hole_d`
+/// `hole_at` from the fold, through both.
+fn hang_tag(b: &mut Nb, w: f64, h: f64, r: f64, hole_d: f64, hole_at: f64) {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let r = r.min(w / 2.0 - 0.5 * MM).min(h / 2.0).max(0.0);
+    // Straight along the fold; rounded at the far corners; `sign` -1 for the back, above the fold.
+    let outline = |sign: f64| -> Vec<Point> {
+        let mut v = vec![pt(0.0, 0.0), pt(w, 0.0)];
+        if r > 0.1 * MM {
+            for k in 0..=8 {
+                let a = FRAC_PI_2 * k as f64 / 8.0;
+                v.push(pt(w - r + r * a.cos(), sign * (h - r + r * a.sin())));
+            }
+            for k in 0..=8 {
+                let a = FRAC_PI_2 + FRAC_PI_2 * k as f64 / 8.0;
+                v.push(pt(r + r * a.cos(), sign * (h - r + r * a.sin())));
+            }
+        } else {
+            v.push(pt(w, sign * h));
+            v.push(pt(0.0, sign * h));
+        }
+        v
+    };
+    let front = b.root("Frente", &outline(1.0));
+    let back = b.child("Dorso", &outline(-1.0), front, pt(0.0, 0.0), pt(w, 0.0), 175.0, 0);
+    let d = hole_d.min(w - 2.0 * MM).max(0.0);
+    if d > 0.2 * MM {
+        let at = hole_at.clamp(d / 2.0 + 1.0 * MM, (h - d / 2.0 - 1.0 * MM).max(d / 2.0 + 1.0 * MM));
+        let circle = |cy: f64| -> Vec<Point> { (0..24).map(|k| pt(w / 2.0 + d / 2.0 * (TAU * k as f64 / 24.0).cos(), cy + d / 2.0 * (TAU * k as f64 / 24.0).sin())).collect() };
+        hole(b, front, circle(at));
+        hole(b, back, circle(-at));
+    }
+}
+
 fn polyhedron(b: &mut Nb, a: f64, solid: Solid) {
     let fold = 180.0 - solid.dihedral();
     match solid {
@@ -3049,6 +3146,11 @@ impl Package {
                 up = Up::NegZ;
             }
             PackKind::ShoppingBag => shopping_bag(&mut b, l, w, h, self.tuck, self.glue, self.ex(0), self.ex(1)),
+            PackKind::Sleeve => sleeve(&mut b, l, w, h, self.glue, self.ex(0)),
+            PackKind::HangTag => {
+                hang_tag(&mut b, self.l.max(5.0), self.h.max(5.0), self.ex(0), self.ex(1), self.ex(2));
+                up = Up::NegZ;
+            }
         }
         self.finish(b, up, fonts)
     }
@@ -3095,6 +3197,31 @@ impl Package {
                     creases.push(s);
                 }
             }
+        }
+        // Thick board: each straight crease is two lines, a thickness apart.
+        if self.double_crease {
+            let half = self.thickness.max(0.3 * MM) / 2.0;
+            let mut doubled = Vec::with_capacity(creases.len() * 2);
+            for c in creases {
+                let straight = match c.elements() {
+                    [PathEl::MoveTo(a), PathEl::LineTo(e)] if a.distance(*e) > 1e-9 => Some((*a, *e)),
+                    _ => None,
+                };
+                match straight {
+                    Some((a, e)) => {
+                        let v = (e - a) / a.distance(e);
+                        let n = Vec2::new(-v.y, v.x) * half;
+                        for side in [1.0, -1.0] {
+                            let mut s = BezPath::new();
+                            s.move_to(a + n * side);
+                            s.line_to(e + n * side);
+                            doubled.push(s);
+                        }
+                    }
+                    None => doubled.push(c),
+                }
+            }
+            creases = doubled;
         }
         let mut pieces: Vec<BezPath> = vec![];
         for (i, p) in panels.iter().enumerate() {
@@ -3220,7 +3347,7 @@ impl Package {
                     continue;
                 }
                 let wd = measure(name, size, false);
-                prims.push(Prim::Text(TextPrim { text: name.to_string(), at: Point::new(c.x, c.y + size * 0.35), size, color: grey, bold: false, align: 0.5, angle: 0.0, width: wd }));
+                prims.push(Prim::Text(TextPrim { text: name.to_string(), at: Point::new(c.x, c.y + size * 0.35), size, color: grey, bold: false, align: 0.5, angle: 0.0, width: wd, fmt: None }));
             }
         }
         let mut bounds = area.bounding_box();
@@ -3232,7 +3359,7 @@ impl Package {
             let size = 7.0;
             let wd = measure(&text, size, false);
             let at = Point::new(bounds.x0, bounds.y1 + size * 1.6);
-            prims.push(Prim::Text(TextPrim { text, at, size, color: grey, bold: false, align: 0.0, angle: 0.0, width: wd }));
+            prims.push(Prim::Text(TextPrim { text, at, size, color: grey, bold: false, align: 0.0, angle: 0.0, width: wd, fmt: None }));
             bounds = bounds.union(Rect::new(at.x, at.y - size, at.x + wd, at.y + size * 0.3));
         }
         Net { key: self.content_key(), panels, roots: b.roots, up, cuts, creases, area, bleed: grown, bleed_line, prims, bounds }
@@ -3446,128 +3573,6 @@ pub fn svg(net: &Net, p: &Package, xf: Affine) -> String {
     out
 }
 
-/// The dieline alone as an SVG file (millimetres).
-pub fn svg_file(net: &Net, p: &Package) -> String {
-    let b = net.bounds;
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{:.3}mm\" height=\"{:.3}mm\" viewBox=\"{:.3} {:.3} {:.3} {:.3}\">\n<title>{}</title>\n{}\n</svg>\n",
-        b.width() / MM,
-        b.height() / MM,
-        b.x0,
-        b.y0,
-        b.width(),
-        b.height(),
-        p.kind.name(),
-        svg(net, p, Affine::IDENTITY)
-    )
-}
-
-/// The dieline as a DXF drawing (R12, millimetres): layers CORTE, HENDIDO and SANGRADO.
-pub fn dxf(net: &Net) -> String {
-    let b = net.bounds;
-    let mut out = String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n");
-    out.push_str("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n3\n");
-    for (name, color) in [("CORTE", 1), ("HENDIDO", 5), ("SANGRADO", 6)] {
-        out.push_str(&format!("0\nLAYER\n2\n{name}\n70\n0\n62\n{color}\n6\nCONTINUOUS\n"));
-    }
-    out.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
-    let lines = |paths: &[BezPath], layer: &str, out: &mut String| {
-        for p in paths {
-            for sub in flat(p, 0.1) {
-                for w in sub.windows(2) {
-                    let (x1, y1) = ((w[0].x - b.x0) / MM, (b.y1 - w[0].y) / MM);
-                    let (x2, y2) = ((w[1].x - b.x0) / MM, (b.y1 - w[1].y) / MM);
-                    out.push_str(&format!("0\nLINE\n8\n{layer}\n10\n{x1:.4}\n20\n{y1:.4}\n30\n0.0\n11\n{x2:.4}\n21\n{y2:.4}\n31\n0.0\n"));
-                }
-            }
-        }
-    };
-    lines(&net.cuts, "CORTE", &mut out);
-    lines(&net.creases, "HENDIDO", &mut out);
-    lines(&net.bleed_line, "SANGRADO", &mut out);
-    out.push_str("0\nENDSEC\n0\nEOF\n");
-    out
-}
-
-/// The dieline as a vector PDF: the cut and the creases in spot inks «Corte» and «Hendido» (each
-/// prints on its own plate), the page as large as the net.
-pub fn pdf(net: &Net, p: &Package) -> Vec<u8> {
-    let b = net.bounds;
-    let (w, h) = (b.width(), b.height());
-    let tr = |q: Point| (q.x - b.x0, h - (q.y - b.y0));
-    let path_ops = |paths: &[BezPath], s: &mut String| {
-        for pth in paths {
-            let mut cur = Point::ZERO;
-            for el in pth.elements() {
-                match el {
-                    PathEl::MoveTo(q) => {
-                        let (x, y) = tr(*q);
-                        s.push_str(&format!("{x:.3} {y:.3} m\n"));
-                        cur = *q;
-                    }
-                    PathEl::LineTo(q) => {
-                        let (x, y) = tr(*q);
-                        s.push_str(&format!("{x:.3} {y:.3} l\n"));
-                        cur = *q;
-                    }
-                    PathEl::QuadTo(c, q) => {
-                        let c1 = cur + (*c - cur) * (2.0 / 3.0);
-                        let c2 = *q + (*c - *q) * (2.0 / 3.0);
-                        let ((x1, y1), (x2, y2), (x, y)) = (tr(c1), tr(c2), tr(*q));
-                        s.push_str(&format!("{x1:.3} {y1:.3} {x2:.3} {y2:.3} {x:.3} {y:.3} c\n"));
-                        cur = *q;
-                    }
-                    PathEl::CurveTo(c1, c2, q) => {
-                        let ((x1, y1), (x2, y2), (x, y)) = (tr(*c1), tr(*c2), tr(*q));
-                        s.push_str(&format!("{x1:.3} {y1:.3} {x2:.3} {y2:.3} {x:.3} {y:.3} c\n"));
-                        cur = *q;
-                    }
-                    PathEl::ClosePath => s.push_str("h\n"),
-                }
-            }
-            s.push_str("S\n");
-        }
-    };
-    let lw = p.line_w.max(0.25);
-    let mut content = format!("q\n{lw:.3} w 1 J 1 j\n/CS1 CS 1 SCN\n[{:.2} {:.2}] 0 d\n", lw.max(0.5) * 8.0, lw.max(0.5) * 5.0);
-    path_ops(&net.creases, &mut content);
-    content.push_str("[] 0 d\n/CS0 CS 1 SCN\n");
-    path_ops(&net.cuts, &mut content);
-    content.push_str("Q\n");
-    let cmyk = |c: Rgba| {
-        let (r, g, bl) = (c.r as f64, c.g as f64, c.b as f64);
-        let k = 1.0 - r.max(g).max(bl);
-        let d = (1.0 - k).max(1e-9);
-        ((1.0 - r - k) / d, (1.0 - g - k) / d, (1.0 - bl - k) / d, k)
-    };
-    let sep = |name: &str, c: Rgba| {
-        let (cc, m, y, k) = cmyk(c);
-        format!("[/Separation /{name} /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [{cc:.3} {m:.3} {y:.3} {k:.3}] /N 1 >>]")
-    };
-    let objs = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.3} {h:.3}] /Resources << /ColorSpace << /CS0 5 0 R /CS1 6 0 R >> >> /Contents 4 0 R >>"),
-        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
-        sep("Corte", p.cut),
-        sep("Hendido", p.crease),
-        format!("<< /Title ({}) /Producer (YA! Design) >>", p.kind.name().chars().filter(|c| c.is_ascii()).collect::<String>()),
-    ];
-    let mut out: Vec<u8> = b"%PDF-1.6\n%\xE2\xE3\xCF\xD3\n".to_vec();
-    let mut offsets = vec![];
-    for (i, o) in objs.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
-    }
-    let xref = out.len();
-    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
-    for o in offsets {
-        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
-    }
-    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 7 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
-    out
-}
-
 /// Whether a polyhedron's (or prism's, pyramid's) net folds shut, every free edge meeting
 /// another (the checks).
 pub fn folds_shut(net: &Net) -> bool {
@@ -3645,7 +3650,8 @@ mod tests {
             let view = View3d { fold: 1.0, yaw: -34.0, pitch: 22.0, outside: Rgba::hex(0xF2D16B), inside: Rgba::hex(0x8A7A5A) };
             let pm = render_3d(&net, &view, None, 160, 120).expect("3D");
             assert!(pm.pixels().iter().filter(|c| c.alpha() > 0).count() > 1500, "{}: nothing drawn in 3D", kind.name());
-            assert!(svg_file(&net, &p).contains("id=\"Corte\"") && dxf(&net).contains("CORTE") && pdf(&net, &p).starts_with(b"%PDF-"), "{}: exports", kind.name());
+            let (art, opts) = (crate::packmore::art_single(&net, &p, &Default::default()), crate::packmore::ExportOpts::default());
+            assert!(crate::packmore::art_svg(&art, &opts).contains("id=\"Corte\"") && crate::packmore::art_dxf(&art, &opts).contains("CORTE") && crate::packmore::art_pdf(&art, &opts).starts_with(b"%PDF-"), "{}: exports", kind.name());
             let Some(d) = &dir else { continue };
             let stem = format!("{n:02}-{:?}", kind);
             if let Some(pm) = net_picture(&net, 1400) {

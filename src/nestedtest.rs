@@ -232,7 +232,7 @@ fn text_extrusion(fonts: &crate::text::FontDb) -> (String, bool) {
     let bevel = tab.doc.get(id).and_then(|n| {
         let Kind::Text(t) = &n.kind else { return None };
         let fl = tab.layouts.get(&t.story)?.frame(n.id)?;
-        Some(crate::vfx::bevel_faces(&crate::textfx::letters(fl, n, kurbo::Rect::new(0.0, 0.0, t.w, t.h)), None, &Extrude { bevel: 3.0, ..Extrude::default() }, 0.1))
+        Some(crate::vfx::bevel_faces(&crate::textfx::letters(fl, n, kurbo::Rect::new(0.0, 0.0, t.w, t.h)), false, None, &Extrude { bevel: 3.0, ..Extrude::default() }, 0.1))
     });
     // («HI»: the H's twelve sides and the I's four.)
     let bevel_ok = bevel.as_ref().is_some_and(|faces| faces.len() >= 16 && faces.iter().all(|(p, _)| p.elements().iter().filter_map(|el| el.end_point()).all(|q| q.x.is_finite() && q.y.is_finite())));

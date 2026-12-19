@@ -42,6 +42,30 @@ pub struct StitchState {
     pub mono_traditional: bool,
     pub mono_frame: usize,
     pub mono_satin: bool,
+    /// The machine's settings (src/stitchcards.rs): the thread is trimmed on a jump longer than
+    /// `trim_over` mm; a jump shorter than `join_under` mm is sewn as a stitch (when `join_on`);
+    /// stitches shorter than `min_stitch` mm are left out (when `clean_on`); stitches a minute.
+    pub trim_over: f64,
+    pub join_on: bool,
+    pub join_under: f64,
+    pub clean_on: bool,
+    pub min_stitch: f64,
+    pub spm: f64,
+    /// The thread chart the Hilos card and the production sheet name threads in.
+    pub chart: crate::stitchlib::ThreadChart,
+    /// The density of thread seen over the Lienzo.
+    pub show_density: bool,
+    /// The hoop's size being typed (mm); None: the page's own.
+    pub hoop_edit: Option<(f64, f64)>,
+    /// The warning of the Revisión card marked on the Lienzo: its object and what is wrong.
+    pub flag: Option<(u64, crate::stitchcheck::Problem)>,
+}
+
+impl StitchState {
+    /// How the machine design is made from the stitches.
+    pub fn design_opts(&self) -> stitch::DesignOpts {
+        stitch::DesignOpts { trim_over: self.trim_over, join_under: if self.join_on { self.join_under } else { 0.0 }, min_stitch: if self.clean_on { self.min_stitch } else { 0.0 } }
+    }
 }
 
 impl Default for StitchState {
@@ -64,12 +88,19 @@ impl Default for StitchState {
             mono_traditional: true,
             mono_frame: 1,
             mono_satin: true,
+            trim_over: 3.0,
+            join_on: true,
+            join_under: 1.0,
+            clean_on: true,
+            min_stitch: 0.2,
+            spm: 700.0,
+            chart: crate::stitchlib::ThreadChart::Brother,
+            show_density: false,
+            hoop_edit: None,
+            flag: None,
         }
     }
 }
-
-/// Hoops (width × height, mm): the most common ones.
-pub const HOOPS: [(f64, f64); 11] = [(100.0, 100.0), (130.0, 180.0), (150.0, 150.0), (160.0, 260.0), (180.0, 130.0), (200.0, 200.0), (240.0, 150.0), (260.0, 160.0), (300.0, 200.0), (360.0, 200.0), (400.0, 400.0)];
 
 /// The monogram's frames (the first: none).
 pub const MONO_FRAMES: [&str; 8] = ["Sin marco", "Círculo", "Óvalo", "Rombo", "Escudo", "Hexágono", "Festón", "Cuadrado redondeado"];
@@ -275,12 +306,20 @@ impl App {
     }
 
     pub(crate) fn stitch_design(&self) -> Design {
-        let mut blocks: Vec<Block> = self.stitch_blocks().iter().flat_map(|(_, b)| b.iter().cloned()).collect();
-        if self.stitch.optimize {
-            blocks = crate::stitchmore::sew_order(blocks);
-        }
+        let page = self.stitch_blocks();
         let name = self.tab().map(|t| t.doc.title.clone()).unwrap_or_else(|| "Bordado".into());
-        Design::from_blocks(&name, &blocks)
+        // Kept while nothing that makes it changes (the options are drawn every frame).
+        let bk = crate::stitchcards::blocks_key(&page);
+        let key = crate::stitchcards::design_key(bk, &name, &self.stitch);
+        if let Some(d) = crate::stitchcards::kept_design(key) {
+            return (*d).clone();
+        }
+        // In the order the simulation and the thread's travel show.
+        let order = crate::stitchcards::sewn_order(&page, bk, self.stitch.optimize);
+        let blocks: Vec<Block> = order.iter().map(|(i, b)| page[*i].1[*b].clone()).collect();
+        let d = Design::from_blocks_with(&name, &blocks, &self.stitch.design_opts());
+        crate::stitchcards::keep_design(key, &d);
+        d
     }
 
     pub(crate) fn stitch_export(&mut self) {
@@ -344,7 +383,7 @@ impl App {
     }
 
     /// The hoop: the page as big as it, the design kept in its middle.
-    fn stitch_set_hoop(&mut self, w_mm: f64, h_mm: f64) {
+    pub(crate) fn stitch_set_hoop(&mut self, w_mm: f64, h_mm: f64) {
         self.edit("Bastidor", |t| {
             let page = t.page;
             let Some(pg) = t.pages_mut().get_mut(page) else { return };
@@ -381,12 +420,13 @@ impl App {
             }
             return;
         }
-        let blocks = self.stitch_blocks();
-        let mut starts = HashMap::new();
+        // Each block starts where the ones sewn before it end, in the order the design sews.
+        let (page, order) = self.stitch_sewn();
+        let mut starts: HashMap<(u64, usize), usize> = HashMap::new();
         let mut total = 0;
-        for (id, b) in &blocks {
-            starts.insert(*id, total);
-            total += b.iter().map(|x| x.stitches()).sum::<usize>();
+        for (i, bi) in order.iter() {
+            starts.insert((page[*i].0, *bi), total);
+            total += page[*i].1[*bi].segments();
         }
         let mut n = self.stitch.sim.unwrap_or(0.0);
         if self.stitch.playing {
@@ -431,39 +471,43 @@ impl App {
         for (from, to) in [(egui::pos2(r.left(), c.y), egui::pos2(r.left() + 8.0, c.y)), (egui::pos2(r.right() - 8.0, c.y), egui::pos2(r.right(), c.y)), (egui::pos2(c.x, r.top()), egui::pos2(c.x, r.top() + 8.0)), (egui::pos2(c.x, r.bottom() - 8.0), egui::pos2(c.x, r.bottom()))] {
             painter.line_segment([from, to], Stroke::new(1.0, mark));
         }
+        // How much thread each part of the cloth gets, when it is asked for.
+        self.paint_density(painter, view);
+        self.paint_flag(painter, view);
         // The thread's travel: where each run of stitches ends to where the next starts (a jump
         // inside an object, from one object or colour to the next), up to the needle while
         // sewing.
+        // (In the order the design sews, as the simulation does.)
+        let (sewn_page, sewn) = self.stitch_sewn();
         if self.stitch.show_jumps {
             let mut left = self.stitch.shown.unwrap_or(usize::MAX);
             let mut last: Option<Point> = None;
             let mut count = 0usize;
             let ink = Color32::from_rgba_unmultiplied(220, 38, 80, 210);
-            'travel: for (_, blocks) in self.stitch_blocks() {
-                for bl in blocks.iter() {
-                    let mut prev: Option<Point> = None;
-                    for (i, (p, jump)) in bl.pts.iter().enumerate() {
-                        let from = if i == 0 { last } else if *jump { prev } else { None };
-                        if let Some(q) = from {
-                            if q.distance(*p) > 0.6 * crate::stitch::MM && count < 4000 {
-                                let (a, b) = (crate::canvas::page_to_screen(tab, view, page, q), crate::canvas::page_to_screen(tab, view, page, *p));
-                                painter.add(egui::Shape::dashed_line(&[a, b], Stroke::new(1.1, ink), 4.0, 3.0));
-                                painter.circle_stroke(a, 2.6, Stroke::new(1.1, ink));
-                                painter.circle_filled(b, 2.2, ink);
-                                count += 1;
-                            }
+            'travel: for (oi, bi) in sewn.iter() {
+                let bl = &sewn_page[*oi].1[*bi];
+                let mut prev: Option<Point> = None;
+                for (i, (p, jump)) in bl.pts.iter().enumerate() {
+                    let from = if i == 0 { last } else if *jump { prev } else { None };
+                    if let Some(q) = from {
+                        if q.distance(*p) > 0.6 * crate::stitch::MM && count < 4000 {
+                            let (a, b) = (crate::canvas::page_to_screen(tab, view, page, q), crate::canvas::page_to_screen(tab, view, page, *p));
+                            painter.add(egui::Shape::dashed_line(&[a, b], Stroke::new(1.1, ink), 4.0, 3.0));
+                            painter.circle_stroke(a, 2.6, Stroke::new(1.1, ink));
+                            painter.circle_filled(b, 2.2, ink);
+                            count += 1;
                         }
-                        if prev.is_some() && !jump {
-                            if left == 0 {
-                                break 'travel;
-                            }
-                            left -= 1;
+                    }
+                    if prev.is_some() && !jump {
+                        if left == 0 {
+                            break 'travel;
                         }
-                        prev = Some(*p);
+                        left -= 1;
                     }
-                    if let Some(p) = prev {
-                        last = Some(p);
-                    }
+                    prev = Some(*p);
+                }
+                if let Some(p) = prev {
+                    last = Some(p);
                 }
             }
         }
@@ -471,19 +515,18 @@ impl App {
         if let Some(n) = self.stitch.shown {
             let mut left = n;
             let mut at: Option<Point> = None;
-            'outer: for (_, blocks) in self.stitch_blocks() {
-                for bl in blocks.iter() {
-                    let mut prev: Option<Point> = None;
-                    for (p, jump) in &bl.pts {
-                        if prev.is_some() && !jump {
-                            if left == 0 {
-                                break 'outer;
-                            }
-                            left -= 1;
+            'outer: for (oi, bi) in sewn.iter() {
+                let bl = &sewn_page[*oi].1[*bi];
+                let mut prev: Option<Point> = None;
+                for (p, jump) in &bl.pts {
+                    if prev.is_some() && !jump {
+                        if left == 0 {
+                            break 'outer;
                         }
-                        prev = Some(*p);
-                        at = Some(*p);
+                        left -= 1;
                     }
+                    prev = Some(*p);
+                    at = Some(*p);
                 }
             }
             if let Some(p) = at {
@@ -544,7 +587,7 @@ impl App {
         }
         // The design.
         let d = self.stitch_design();
-        let st = d.stats();
+        let st = d.stats_at(self.stitch.spm);
         section(ui, &pal, "Diseño", None, |ui| {
             let line = |ui: &mut egui::Ui, name: &str, value: String| {
                 ui.horizontal(|ui| {
@@ -560,26 +603,8 @@ impl App {
             line(ui, "Tamaño", format!("{} × {} mm", dec(st.w), dec(st.h)));
             line(ui, "Hilo", format!("{} m", dec(st.thread_m)));
             line(ui, "Tiempo", format!("{} min", dec(st.minutes)));
-            let (pw, ph) = self.tab().and_then(|t| t.pages().get(t.page).map(|p| (p.w / MM, p.h / MM))).unwrap_or((100.0, 100.0));
-            let fits = st.w <= pw + 0.5 && st.h <= ph + 0.5;
-            ui.horizontal(|ui| {
-                ui.label("Bastidor");
-                let current = format!("{} × {} mm", pw.round(), ph.round());
-                let mut pick = None;
-                crate::theme::combo("stitch-hoop").width(ui.available_width()).selected_text(current).show_ui(ui, |ui| {
-                    for (w, h) in HOOPS {
-                        if ui.selectable_label((pw - w).abs() < 0.5 && (ph - h).abs() < 0.5, format!("{w} × {h} mm")).clicked() {
-                            pick = Some((w, h));
-                        }
-                    }
-                });
-                if let Some((w, h)) = pick {
-                    self.stitch_set_hoop(w, h);
-                }
-            });
-            if !fits {
-                ui.add(egui::Label::new(RichText::new("El diseño no cabe en este bastidor: elige uno mayor o reduce el diseño.").size(11.0).color(pal.warn)).wrap());
-            }
+            self.stitch_hoop_rows(ui, &st);
+            self.stitch_fabric_row(ui);
             let mut real = self.stitch.realistic;
             if crate::theme::checkbox(ui, &mut real, "Ver las puntadas como hilo").changed() {
                 self.stitch.realistic = real;
@@ -590,35 +615,12 @@ impl App {
             crate::theme::checkbox(ui, &mut self.stitch.optimize, "Orden optimizado").tip("Menos cambios de hilo y saltos más cortos: cada objeto se adelanta cuando nada de lo que pisa se borda antes, sin cambiar el dibujo");
             crate::theme::checkbox(ui, &mut self.stitch.show_jumps, "Ver el paso del hilo (saltos)").tip("Una línea discontinua de donde termina cada tramo de puntadas a donde empieza el siguiente: los saltos y cortes que hará la máquina");
         });
-        fold_section(ui, &pal, "stitch-threads", "Hilos", true, |ui| {
-            let blocks = self.stitch_blocks();
-            let mut list: Vec<(Rgba, usize)> = vec![];
-            for (_, bs) in &blocks {
-                for b in bs.iter() {
-                    match list.last_mut() {
-                        Some(l) if l.0 == b.color => l.1 += b.stitches(),
-                        _ => list.push((b.color, b.stitches())),
-                    }
-                }
-            }
-            if list.is_empty() {
-                ui.label(RichText::new("Sin hilos todavía.").size(11.0).color(pal.muted));
-            }
-            for (k, (c, n)) in list.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(18.0, 14.0), egui::Sense::hover());
-                    let [cr, cg, cb, _] = c.to_u8();
-                    ui.painter().rect_filled(r, 3.0, Color32::from_rgb(cr, cg, cb));
-                    ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
-                    ui.label(RichText::new(format!("{}. #{:02X}{:02X}{:02X}", k + 1, cr, cg, cb)).size(12.0));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(thousands(*n)).size(11.0).color(pal.muted));
-                    });
-                });
-            }
-        });
+        self.stitch_review_card(ui);
+        self.stitch_threads_card(ui, &d);
         section(ui, &pal, "Simulación", None, |ui| {
-            let total = st.stitches as f64;
+            // The stitches the simulation sews in all, and where each colour begins.
+            let (starts, sim_total) = self.stitch_color_starts();
+            let total = sim_total as f64;
             let mut n = self.stitch.sim.unwrap_or(total);
             if crate::theme::pslider(ui, "Puntada", &mut n, 0.0..=total.max(1.0), "", 0, false).changed() {
                 self.stitch.sim = Some(n);
@@ -642,29 +644,26 @@ impl App {
                     self.stitch.playing = false;
                 }
             });
+            // From colour to colour.
+            let (mut back, mut next) = (false, false);
+            ui.horizontal(|ui| {
+                let bw = crate::theme::share_w(ui, &[], 2, 6.0);
+                ui.add_enabled_ui(starts.len() > 1, |ui| {
+                    back = crate::theme::fit_button(ui, bw, "‹ Color").tip("Al principio de este color, o del anterior si ya estás en él").clicked();
+                    next = crate::theme::fit_button(ui, bw, "Color ›").tip("Al principio del color siguiente").clicked();
+                });
+            });
+            if back || next {
+                let at = self.stitch.sim.unwrap_or(total);
+                let to = if next { starts.iter().find(|s| **s as f64 > at + 0.5).map(|s| *s as f64).unwrap_or(total) } else { starts.iter().rev().find(|s| (**s as f64) < at - 0.5).map(|s| *s as f64).unwrap_or(0.0) };
+                self.stitch.sim = Some(to);
+                self.stitch.playing = false;
+            }
             let mut speed = self.stitch.speed;
             crate::theme::segmented(ui, &pal, &mut speed, &[(120.0, "Lenta"), (400.0, "Normal"), (2000.0, "Rápida")], ui.available_width());
             self.stitch.speed = speed;
         });
-        section(ui, &pal, "Archivo para la bordadora", None, |ui| {
-            let mut f = self.stitch.format;
-            crate::theme::combo("stitch-format").width(ui.available_width()).selected_text(stitch::FORMATS[f.min(stitch::FORMATS.len() - 1)].1).show_ui(ui, |ui| {
-                for (i, (_, name)) in stitch::FORMATS.iter().enumerate() {
-                    if ui.selectable_label(f == i, *name).clicked() {
-                        f = i;
-                    }
-                }
-            });
-            self.stitch.format = f;
-            ui.horizontal_wrapped(|ui| {
-                if crate::dialogs_ui::primary(ui, &pal, "Exportar bordado…") {
-                    self.stitch_export();
-                }
-                if ui.button("Importar bordado…").tip("DST, PES, PEC, JEF o EXP: sus puntadas en el Lienzo").clicked() {
-                    self.stitch_import();
-                }
-            });
-        });
+        self.stitch_machine_card(ui, &d);
     }
 
     /// The chosen embroidered objects' stitches (what's changed reaches all of them).
@@ -672,6 +671,11 @@ impl App {
         let pal = self.pal;
         let Some((s0, has_line)) = self.tab().and_then(|t| t.doc.get(first)).and_then(|n| n.stitch.as_ref().map(|s| ((**s).clone(), matches!(&n.kind, Kind::Shape(sd) if sd.stroke.visible())))) else { return };
         let is_text = self.tab().and_then(|t| t.doc.get(first)).is_some_and(|n| matches!(n.kind, Kind::Text(_)));
+        let has_fill_area = self.tab().and_then(|t| t.doc.get(first)).is_some_and(|n| match &n.kind {
+            Kind::Shape(sd) => !sd.fill.is_none(),
+            Kind::Text(_) => true,
+            _ => false,
+        });
         let mut s = s0.clone();
         ui.add_space(2.0);
         // What it is now: its stitch's picture and name.
@@ -682,8 +686,9 @@ impl App {
             ui.label(RichText::new(what).font(crate::theme::semibold(12.0)).color(pal.ink));
         });
         if s.kind == StitchKind::Manual {
-            crate::theme::note(ui, "Puntadas manuales: la aguja pasa por cada nodo del trazado.");
-        } else {
+            crate::theme::note(ui, "Puntadas a mano: la aguja pasa por cada nodo del trazado. Muévelos, añádelos o quítalos con las herramientas de nodos.");
+        }
+        {
             let mut k = s.kind;
             ui.horizontal(|ui| {
                 ui.label("Puntada");
@@ -714,12 +719,42 @@ impl App {
             };
             match s.kind {
                 StitchKind::Fill => {
-                    ui.label("Ángulo");
-                    crate::theme::num_field!(ui, &mut s.angle, -180.0..=180.0, ui.add(crate::units::Num::new(&mut s.angle).range(-180.0..=180.0).speed(1.0).suffix("°")));
+                    ui.label("Estilo");
+                    let mut fs = s.fill_style;
+                    crate::theme::combo("stitch-fillstyle").width(ui.available_width()).selected_text(fs.name()).show_ui(ui, |ui| {
+                        for f in crate::stitchpro::FillStyle::ALL {
+                            ui.selectable_value(&mut fs, f, f.name()).tip(f.tip());
+                        }
+                    });
+                    s.fill_style = fs;
                     ui.end_row();
+                    let rows = matches!(fs, crate::stitchpro::FillStyle::Tatami | crate::stitchpro::FillStyle::Satin);
+                    if rows {
+                        ui.label("Ángulo");
+                        crate::theme::num_field!(ui, &mut s.angle, -180.0..=180.0, ui.add(crate::units::Num::new(&mut s.angle).range(-180.0..=180.0).speed(1.0).suffix("°")));
+                        ui.end_row();
+                    }
                     mm(ui, "Densidad", &mut s.density, 0.15, 3.0, "La distancia entre filas: menos, más cubierto");
-                    mm(ui, "Largo de puntada", &mut s.fill_len, 1.0, 8.0, "Cada puntada de una fila");
-                    mm(ui, "Compensación", &mut s.pull, 0.0, 1.5, "La tela tira de las puntadas: se alargan esto");
+                    if fs != crate::stitchpro::FillStyle::Satin {
+                        mm(ui, "Largo de puntada", &mut s.fill_len, 1.0, 8.0, "Cada puntada de una fila");
+                    }
+                    if fs == crate::stitchpro::FillStyle::Tatami {
+                        ui.label("Desfase").tip("Cuánto se desplazan las puntadas de una fila respecto a la anterior: cambia el dibujo del relleno");
+                        let mut sg = s.stagger;
+                        crate::theme::combo("stitch-stagger").width(ui.available_width()).selected_text(sg.name()).show_ui(ui, |ui| {
+                            for g in crate::stitchpro::Stagger::ALL {
+                                ui.selectable_value(&mut sg, g, g.name());
+                            }
+                        });
+                        s.stagger = sg;
+                        ui.end_row();
+                    }
+                    if fs == crate::stitchpro::FillStyle::Satin {
+                        mm(ui, "Largo máximo", &mut s.split_len, 0.0, 12.0, "Las puntadas más largas se parten en trozos (0: hasta 12 mm)");
+                    }
+                    if rows {
+                        mm(ui, "Compensación", &mut s.pull, 0.0, 1.5, "La tela tira de las puntadas: se alargan esto");
+                    }
                 }
                 StitchKind::Satin => {
                     if !has_line {
@@ -727,6 +762,18 @@ impl App {
                     }
                     mm(ui, "Densidad", &mut s.density, 0.15, 2.0, "La distancia entre puntadas a lo largo de la columna");
                     mm(ui, "Compensación", &mut s.pull, 0.0, 1.5, "La tela tira de las puntadas: se alargan esto");
+                }
+                StitchKind::Cross => {
+                    mm(ui, "Tamaño de la cruz", &mut s.cell, 0.8, 12.0, "Lo que mide cada cruz");
+                    if has_fill_area {
+                        ui.label("Ángulo");
+                        crate::theme::num_field!(ui, &mut s.angle, -180.0..=180.0, ui.add(crate::units::Num::new(&mut s.angle).range(-180.0..=180.0).speed(1.0).suffix("°")));
+                        ui.end_row();
+                    }
+                }
+                StitchKind::Blanket => {
+                    mm(ui, "Largo de la púa", &mut s.cell, 0.5, 12.0, "Lo que sobresale cada púa de la línea");
+                    mm(ui, "Separación", &mut s.gap, 0.8, 12.0, "La distancia entre púas");
                 }
                 StitchKind::Run | StitchKind::Manual => {
                     if s.kind == StitchKind::Run {
@@ -813,14 +860,57 @@ impl App {
             crate::theme::segmented(ui, &pal, &mut r, &[(1u32, "Sencillo"), (3u32, "Triple")], ui.available_width());
             s.repeats = r;
         }
+        if s.kind == StitchKind::Satin {
+            let mut on = s.split_len > 0.0;
+            let mut v = if on { s.split_len } else { 7.0 };
+            crate::stitchcards::opt_mm(ui, &mut on, "Dividir largas", "Las puntadas más largas que esto se parten en trozos, con los cortes en sitios distintos para que no se vea la costura", &mut v, 2.0, 12.0);
+            s.split_len = if on { v } else { 0.0 };
+            crate::theme::checkbox(ui, &mut s.short_curves, "Puntadas cortas en curvas").tip("Por dentro de una curva cerrada las puntadas se amontonan: una de cada dos se queda corta y no se acumula hilo");
+        }
+        if s.kind == StitchKind::Fill && matches!(s.fill_style, crate::stitchpro::FillStyle::Tatami | crate::stitchpro::FillStyle::Satin) {
+            let mut on = s.density_end > 0.0;
+            let mut v = if on { s.density_end } else { (s.density * 2.5).clamp(0.3, 3.0) };
+            crate::stitchcards::opt_mm(ui, &mut on, "Degradado", "La densidad cambia de un lado al otro del relleno, de la inicial a ésta: el fondo se ve entre las filas", &mut v, 0.15, 3.0);
+            s.density_end = if on { v } else { 0.0 };
+        }
         if matches!(s.kind, StitchKind::Fill | StitchKind::Satin | StitchKind::Split) {
             crate::theme::checkbox(ui, &mut s.underlay, "Refuerzo (puntadas debajo)");
+            if s.underlay && s.kind != StitchKind::Split {
+                let satin = s.kind == StitchKind::Satin;
+                let kinds: &[crate::stitchpro::UnderlayKind] = if satin { &crate::stitchpro::UnderlayKind::SATIN } else { &crate::stitchpro::UnderlayKind::FILL };
+                let cur = if satin { s.underlay_kind.for_satin() } else { s.underlay_kind.for_fill() };
+                let mut pick = cur;
+                ui.horizontal(|ui| {
+                    ui.label("Tipo");
+                    crate::theme::combo("stitch-underlay").width(ui.available_width()).selected_text(cur.name()).show_ui(ui, |ui| {
+                        for k in kinds {
+                            ui.selectable_value(&mut pick, *k, k.name()).tip(k.tip());
+                        }
+                    });
+                });
+                s.underlay_kind = pick;
+                // The gap of the zigzag or the rows (the others have none).
+                if !matches!(pick, crate::stitchpro::UnderlayKind::Centre | crate::stitchpro::UnderlayKind::Edge) {
+                    let mut on = s.underlay_gap > 0.0;
+                    let mut v = if on { s.underlay_gap } else if satin { 1.8 } else { 2.0 };
+                    crate::stitchcards::opt_mm(ui, &mut on, "Separación", "Lo que separa las puntadas del refuerzo (las del zigzag o las filas); apagado, se elige solo", &mut v, 0.6, 6.0);
+                    s.underlay_gap = if on { v } else { 0.0 };
+                }
+            }
+        }
+        if s.kind == StitchKind::Fill {
+            crate::theme::checkbox(ui, &mut s.knockout, "Quitar solapes").tip("Donde otro relleno de encima lo tapa, éste no se cose: menos hilo, sin bultos y menos agujas rotas. Cuenta lo que hay encima en el orden de los objetos");
         }
         if s.kind == StitchKind::Fill && has_line {
             crate::theme::checkbox(ui, &mut s.outline, "Bordar también su contorno");
         }
+        if s.kind == StitchKind::Blanket {
+            crate::theme::checkbox(ui, &mut s.outward, "Púas hacia fuera");
+        }
         if s.kind != StitchKind::Manual {
-            crate::theme::checkbox(ui, &mut s.lock, "Remates al empezar y acabar");
+            let mut lock = s.lock;
+            crate::stitchcards::opt_mm(ui, &mut lock, "Remates", "Puntadas pequeñas al empezar y al acabar que sujetan el hilo; lo que miden", &mut s.lock_len, 0.2, 3.0);
+            s.lock = lock;
         }
         if s != s0 {
             let changed = s.clone();
@@ -839,10 +929,20 @@ impl App {
                 }
             });
         }
-        if ui.button("Quitar el bordado").clicked() {
-            let ids = ids.to_vec();
-            self.stitch_remove(&ids);
-        }
+        // What it comes to.
+        let (count, meters) = self.stitch_objects_stats(ids);
+        ui.label(RichText::new(format!("{} puntadas · {} m de hilo", thousands(count), dec(meters))).size(11.0).color(pal.muted)).tip("Lo que tiene lo elegido, con el hilo de la bobina");
+        let editable = !matches!(s.kind, StitchKind::Manual | StitchKind::Applique);
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(editable, egui::Button::new("A puntadas editables")).tip("Cada puntada pasa a ser un nodo de un trazado: muévelas, añádelas o quítalas con las herramientas de nodos").clicked() {
+                let ids = ids.to_vec();
+                self.stitch_to_manual(&ids);
+            }
+            if ui.button("Quitar el bordado").clicked() {
+                let ids = ids.to_vec();
+                self.stitch_remove(&ids);
+            }
+        });
     }
 
     /// Monograma: two or three initials with an optional frame, laid out the traditional way
@@ -1172,6 +1272,42 @@ fn apply_changes(cur: &mut StitchSpec, old: &StitchSpec, new: &StitchSpec) {
     if old.arc != new.arc {
         cur.arc = new.arc;
     }
+    if old.underlay_kind != new.underlay_kind {
+        cur.underlay_kind = new.underlay_kind;
+    }
+    if old.underlay_gap != new.underlay_gap {
+        cur.underlay_gap = new.underlay_gap;
+    }
+    if old.split_len != new.split_len {
+        cur.split_len = new.split_len;
+    }
+    if old.short_curves != new.short_curves {
+        cur.short_curves = new.short_curves;
+    }
+    if old.fill_style != new.fill_style {
+        cur.fill_style = new.fill_style;
+    }
+    if old.stagger != new.stagger {
+        cur.stagger = new.stagger;
+    }
+    if old.density_end != new.density_end {
+        cur.density_end = new.density_end;
+    }
+    if old.cell != new.cell {
+        cur.cell = new.cell;
+    }
+    if old.gap != new.gap {
+        cur.gap = new.gap;
+    }
+    if old.outward != new.outward {
+        cur.outward = new.outward;
+    }
+    if old.lock_len != new.lock_len {
+        cur.lock_len = new.lock_len;
+    }
+    if old.knockout != new.knockout {
+        cur.knockout = new.knockout;
+    }
 }
 
 /// Text set round an arc that its letters sweep by `angle` degrees (an arch; negative, a smile
@@ -1219,7 +1355,7 @@ pub(crate) fn text_on_arc(n: &mut Node, angle: f64) {
     t.xf.set(kurbo::Affine::translate(shift) * a);
 }
 
-fn thousands(n: usize) -> String {
+pub(crate) fn thousands(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
@@ -1231,6 +1367,6 @@ fn thousands(n: usize) -> String {
     out
 }
 
-fn dec(v: f64) -> String {
+pub(crate) fn dec(v: f64) -> String {
     format!("{:.1}", v).replace('.', ",")
 }

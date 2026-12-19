@@ -1122,7 +1122,8 @@ pub fn document_from(imp: &ImpDoc, stem: &str, opts_for: &dyn Fn(&Document) -> M
 fn page_area(doc: &Document, page: usize) -> kurbo::Rect {
     let Some(pg) = doc.pages.get(page) else { return kurbo::Rect::new(36.0, 36.0, 400.0, 600.0) };
     let [top, inside, bottom, outside] = pg.margins;
-    let left_hand = doc.facing && page % 2 == 1;
+    // Facing Lienzos: those with even numbers are left-hand ones (src/formpages.rs).
+    let left_hand = doc.is_left_page(page);
     let (l, r) = if left_hand { (outside, inside) } else { (inside, outside) };
     kurbo::Rect::new(l, top, (pg.w - r).max(l + 24.0), (pg.h - bottom).max(top + 24.0))
 }

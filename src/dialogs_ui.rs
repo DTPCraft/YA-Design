@@ -110,6 +110,7 @@ impl App {
             Dialog::NewDocument(_) => {}
             Dialog::Arrowhead(ed) => close = self.dialog_arrowhead(ui, ed, escape),
             Dialog::Corner(ed) => close = self.dialog_corner(ui, ed, escape),
+            Dialog::Motif(ed) => close = self.dialog_motif(ui, ed, escape),
             Dialog::CreateTable(d) => close = self.table_dialog(ui, d, escape),
             Dialog::Review(r) => close = self.review_dialog(ui, r, escape),
             Dialog::PixFx(p) => close = self.pixfx_dialog(ui, p, escape),
@@ -152,6 +153,7 @@ impl App {
                 });
             }
             Dialog::Text(t) => close = self.text_dialog(ui, t, escape),
+            Dialog::Form(f) => close = self.form_dialog(ui, f, escape),
             // The «Formato» list and the chosen format's options (exportui.rs).
             Dialog::Export(st) => close = self.export_dialog(ui, st, escape),
             Dialog::DocSetup { unit, units, dpi, w, h, facing, bleed, color, profile, scale, anchor, mgmt } => {

@@ -1646,8 +1646,25 @@ impl App {
             if crate::theme::checkbox(ui, &mut arrows, "Flechas").changed() {
                 self.graph_edit(id, "Flechas", |dg| dg.arrows = arrows);
             }
+            if d.kind == DiagramKind::Swimlane {
+                let mut chain = d.chain;
+                if crate::theme::checkbox(ui, &mut chain, "Unir los pasos de cada carril").tip("Una línea de cada paso al siguiente de su carril, además de las uniones que hagas").changed() {
+                    self.graph_edit(id, "Unir los pasos de cada carril", |dg| dg.chain = chain);
+                }
+            }
+            // Lines at right angles: round their corners, keep them off the nodes.
+            let has_lines = !matches!(d.kind, DiagramKind::Pyramid | DiagramKind::Funnel | DiagramKind::Venn);
+            if has_lines {
+                let mut avoid = d.avoid;
+                if crate::theme::checkbox(ui, &mut avoid, "Esquivar los nodos").tip("Las líneas en ángulo que cruzarían un nodo lo rodean").changed() {
+                    self.graph_edit(id, "Esquivar los nodos", |dg| dg.avoid = avoid);
+                }
+            }
             let mut v = d.clone();
             let mut changed = false;
+            if has_lines {
+                changed |= pslider(ui, "Esquinas redondeadas", &mut v.round, 0.0..=30.0, " pt", 0, false).tip("Redondea los ángulos de las líneas; 0: esquinas vivas").changed();
+            }
             changed |= pslider(ui, "Grosor de las líneas", &mut v.link_width, 0.5..=6.0, " pt", 1, false).changed();
             changed |= pslider(ui, "Tamaño del texto", &mut v.size, 7.0..=36.0, " pt", 1, false).changed();
             changed |= pslider(ui, "Ancho del texto", &mut v.max_w, 60.0..=400.0, " pt", 0, false).tip("Lo más ancho que llega el texto de un nodo antes de seguir en otra línea").changed();
@@ -1695,9 +1712,10 @@ impl App {
                 changed = true;
             }
             if changed {
-                let (lw, sz, mw, gap, lg, font) = (v.link_width, v.size, v.max_w, v.gap, v.level_gap, v.font.clone());
+                let (lw, sz, mw, gap, lg, font, round) = (v.link_width, v.size, v.max_w, v.gap, v.level_gap, v.font.clone(), v.round);
                 self.live_edit("Estilo del diagrama", |t| {
                     if let Some(dg) = diag_mut(t, id) {
+                        dg.round = round;
                         dg.link_width = lw;
                         dg.size = sz;
                         dg.max_w = mw;
@@ -2461,6 +2479,32 @@ impl App {
         }
         self.graph.sel = None;
         self.graph.line = Some((did, from, to, None));
+    }
+
+    /// YADESIGN_TEST=m1:graph-<scene>: this round's additions (modulos1test.rs): the timeline and
+    /// the swimlane diagram, and lines taken round nodes with rounded corners.
+    pub(crate) fn test_graph_m1(&mut self, scene: &str) {
+        match scene {
+            "graph-timeline" => self.test_graph_show(16),
+            "graph-swimlane" => self.test_graph_show(17),
+            "graph-lines" => {
+                // The org chart with one person moved across the others.
+                self.test_graph_show(1);
+                let Some(did) = self.tab().and_then(|t| t.sel.first().copied()) else { return };
+                let Some(t) = self.tab_mut() else { return };
+                if let Some(d) = diag_mut(t, did) {
+                    if let Some(id) = d.nodes.iter().find(|n| n.text.starts_with("Jorge")).map(|n| n.id) {
+                        if let Some(n) = d.node_mut(id) {
+                            n.offset = Some([-380.0, -85.0]);
+                        }
+                    }
+                    d.avoid = true;
+                    d.round = 12.0;
+                }
+                t.touch();
+            }
+            _ => {}
+        }
     }
 
     /// YADESIGN_TEST=graphmove: the org chart example with a person moved by hand (its team

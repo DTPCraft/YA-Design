@@ -41,7 +41,7 @@ pub fn draw_behind(target: &mut Pixmap, n: &Node, fl: &FrameLayout, rect: Rect, 
     let Some(e) = n.vfx.extrude.as_ref().filter(|e| !e.front) else { return };
     let l = letters(fl, n, rect);
     let (colour, opaque) = letter_colour(n, fl);
-    crate::vfx::draw_extrusion_with(target, &l, None, colour, opaque, e, fx, clip);
+    crate::vfx::draw_extrusion_with(target, &l, None, false, colour, opaque, e, fx, clip);
 }
 
 /// After a text's letters: its extrusion when it goes in front of them (closed by the letters
@@ -51,13 +51,13 @@ pub fn draw_front(target: &mut Pixmap, n: &Node, fl: &FrameLayout, rect: Rect, f
     let l = letters(fl, n, rect);
     let (colour, opaque) = letter_colour(n, fl);
     if e.front {
-        crate::vfx::draw_extrusion_with(target, &l, None, colour, opaque, e, fx, clip);
+        crate::vfx::draw_extrusion_with(target, &l, None, false, colour, opaque, e, fx, clip);
         let scale = fx.determinant().abs().sqrt().max(1e-6);
         if let Some(f) = crate::vfx::extrusion_far(&l, None, e, (0.4 / scale).max(0.01)) {
             draw_letters(target, n, fl, rect, fx * f, clip);
         }
     }
-    crate::vfx::draw_bevel(target, &l, colour, e, fx, clip);
+    crate::vfx::draw_bevel(target, &l, false, colour, e, fx, clip);
 }
 
 /// The letters as they're drawn (bent when the text is), with their own fills over them.
@@ -129,7 +129,8 @@ fn text_face(n: &Node, fl: &FrameLayout, l: &BezPath, xf: Affine, rect: Rect) ->
 pub fn extrusion_outlined(tab: &DocTab, n: &Node, own: Node) -> Option<Node> {
     let e = n.vfx.extrude.as_ref()?;
     // The outline it's extruded from (its own units), where those units go on the page, its
-    // stroke, its colour and whether it hides what's behind it.
+    // stroke, its colour and whether it hides what's behind it (a shape is filled even-odd,
+    // letters non-zero).
     let (local, a, stroke, colour, opaque, own) = match &n.kind {
         Kind::Shape(s) => {
             let raw = s.geom.to_bez();
@@ -161,9 +162,10 @@ pub fn extrusion_outlined(tab: &DocTab, n: &Node, own: Node) -> Option<Node> {
         let stroke = if sealed { StrokeStyle { paint: paint.clone(), width: hair, join: Join::Round, ..StrokeStyle::default() } } else { StrokeStyle::default() };
         Node::new(0, &name, Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(path)), fill: paint, stroke, xf: Xf::from(a), frame: false }))
     };
+    let even_odd = matches!(n.kind, Kind::Shape(_));
     let mut faces: Vec<Node> = vec![];
     let mut k = 0;
-    for f in crate::vfx::extrusion_faces(&local, stroke.as_ref(), colour, opaque, e, tol) {
+    for f in crate::vfx::extrusion_faces(&local, stroke.as_ref(), even_odd, colour, opaque, e, tol) {
         if f.cap {
             faces.push(piece("Fondo".into(), &f.path, Paint::Solid(f.color), false));
             continue;
@@ -197,7 +199,7 @@ pub fn extrusion_outlined(tab: &DocTab, n: &Node, own: Node) -> Option<Node> {
         kids.extend(faces);
         kids.push(own);
     }
-    for (i, (p, c)) in crate::vfx::bevel_faces(&local, colour, e, tol).into_iter().enumerate() {
+    for (i, (p, c)) in crate::vfx::bevel_faces(&local, even_odd, colour, e, tol).into_iter().enumerate() {
         kids.push(piece(format!("Bisel {}", i + 1), &p, Paint::Solid(c), false));
     }
     let mut g = Node::new(0, &n.name, Kind::Group);

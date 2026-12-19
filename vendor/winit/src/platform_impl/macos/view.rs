@@ -581,6 +581,8 @@ declare_class!(
         #[method(mouseDown:)]
         fn mouse_down(&self, event: &NSEvent) {
             trace_scope!("mouseDown:");
+            // YA! Design: a tablet pen's pressure and tilt (src/platform_impl/macos/tablet.rs).
+            super::tablet::mouse_event(event, true);
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Pressed);
         }
@@ -588,6 +590,7 @@ declare_class!(
         #[method(mouseUp:)]
         fn mouse_up(&self, event: &NSEvent) {
             trace_scope!("mouseUp:");
+            super::tablet::mouse_event(event, false);
             self.mouse_motion(event);
             self.mouse_click(event, ElementState::Released);
         }
@@ -624,12 +627,27 @@ declare_class!(
 
         #[method(mouseMoved:)]
         fn mouse_moved(&self, event: &NSEvent) {
+            // (No button held: a pen hovering over the tablet.)
+            super::tablet::mouse_event(event, false);
             self.mouse_motion(event);
         }
 
         #[method(mouseDragged:)]
         fn mouse_dragged(&self, event: &NSEvent) {
+            super::tablet::mouse_event(event, true);
             self.mouse_motion(event);
+        }
+
+        // YA! Design: the tablet's own events (the pen's state between mouse events, and the pen
+        // coming near the tablet or leaving it); they move nothing.
+        #[method(tabletPoint:)]
+        fn tablet_point(&self, event: &NSEvent) {
+            super::tablet::tablet_point(event);
+        }
+
+        #[method(tabletProximity:)]
+        fn tablet_proximity(&self, event: &NSEvent) {
+            super::tablet::proximity(event);
         }
 
         #[method(rightMouseDragged:)]

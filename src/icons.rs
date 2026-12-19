@@ -49,6 +49,10 @@ pub(crate) const PACK_ICONS: &[(&str, &str)] = &[
     ("pack-exploding", pack_icon!("<path d=\"M9 9h6v6H9z\"/>", "<path d=\"M9 9 7.5 3h9L15 9M15 9l6-1.5v9L15 15M15 15l1.5 6h-9L9 15M9 15l-6 1.5v-9L9 9\"/>")),
     // A shopping bag with a cord handle.
     ("pack-shopbag", pack_icon!("<path d=\"M4 9h16v12H4z\"/>", "<path d=\"M4 12.5h16\"/>", "<path d=\"M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11\"/>")),
+    // A sleeve: a band round a box, open at both ends, with a notch for a finger.
+    ("pack-sleeve", pack_icon!("<path d=\"M3 7h18v10H3z\"/>", "<path d=\"M7 7v10M17 7v10\"/>", "<path d=\"M9.5 7a2.5 2.5 0 0 0 5 0\"/>")),
+    // A hang tag folded over its hole.
+    ("pack-tag", pack_icon!("<path d=\"M6 10h12v9a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z\"/>", "<path d=\"M9 10V6a3 3 0 0 1 6 0v4\"/>", "<circle cx=\"12\" cy=\"14\" r=\"1\"/>")),
 ];
 
 fn svg_source(name: &str) -> Option<String> {

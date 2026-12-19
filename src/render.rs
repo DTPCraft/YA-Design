@@ -258,11 +258,10 @@ pub fn render_page(ctx: &Ctx, page: &Page, target: &mut Pixmap, xf: Affine, clip
     };
     // Master items show this page's number where their text has "#".
     let number = ctx.page_number.get();
-    if let Some(mi) = page.master {
-        if let Some(master) = ctx.doc.masters.get(mi) {
-            for n in &master.layers {
-                render_node(ctx, n, target, xf, clip.as_ref());
-            }
+    // Its master's items, less those the page overrides or hides (src/formpages.rs).
+    if let Some(layers) = crate::formpages::master_layers(ctx.doc, page) {
+        for n in layers.iter() {
+            render_node(ctx, n, target, xf, clip.as_ref());
         }
     }
     ctx.page_number.set(None);
@@ -270,20 +269,6 @@ pub fn render_page(ctx: &Ctx, page: &Page, target: &mut Pixmap, xf: Affine, clip
         render_node(ctx, n, target, xf, clip.as_ref());
     }
     ctx.page_number.set(number);
-}
-
-/// A story with "#" replaced by a page number.
-fn numbered_story(s: &crate::model::Story, n: u32) -> crate::model::Story {
-    let mut s = s.clone();
-    let num = n.to_string();
-    for p in &mut s.paras {
-        while let Some(ci) = p.text.chars().position(|c| c == '#' || c == crate::model::FIELD_PAGE) {
-            let f = p.fmt_at(ci).clone();
-            p.delete(ci, ci + 1);
-            p.insert(ci, &num, f);
-        }
-    }
-    s
 }
 
 fn needs_isolation(n: &Node) -> bool {
@@ -620,7 +605,7 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
             let a = xf * s.xf.a();
             let t = skia_xf(a);
             if let Some(e) = n.vfx.extrude.as_ref().filter(|e| !e.front) {
-                crate::vfx::draw_extrusion_with(target, &local, Some(&s.stroke), s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, e, a, clip);
+                crate::vfx::draw_extrusion_with(target, &local, Some(&s.stroke), true, s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, e, a, clip);
             }
             // A contour's outside steps, behind the object.
             if let Some(c) = &n.vfx.contour {
@@ -689,7 +674,7 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
             // An extrusion in front of the object covers it, the object itself its near face; a
             // bevel goes round its face.
             if let Some(e) = n.vfx.extrude.as_ref().filter(|e| e.front) {
-                crate::vfx::draw_extrusion_with(target, &local, Some(&s.stroke), s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, e, a, clip);
+                crate::vfx::draw_extrusion_with(target, &local, Some(&s.stroke), true, s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, e, a, clip);
                 let scale = a.determinant().abs().sqrt().max(1e-6);
                 if let Some(f) = crate::vfx::extrusion_far(&local, Some(&s.stroke), e, (0.4 / scale).max(0.01)) {
                     crate::paints::fill_path(target, &path, &local, &s.fill, bbox, a * f, clip);
@@ -700,7 +685,7 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
                 }
             }
             if let Some(e) = n.vfx.extrude.as_ref() {
-                crate::vfx::draw_bevel(target, &local, s.fill.main_color(), e, a, clip);
+                crate::vfx::draw_bevel(target, &local, true, s.fill.main_color(), e, a, clip);
             }
         }
         Kind::Text(tdata) => {
@@ -731,7 +716,7 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
             }
             let numbered = ctx.page_number.get().and_then(|num| {
                 let s = ctx.doc.story(tdata.story)?;
-                s.paras.iter().any(|p| p.text.contains('#') || p.text.contains(crate::model::FIELD_PAGE)).then(|| crate::text::layout_story(ctx.doc, ctx.fonts, &numbered_story(s, num)))
+                crate::formpages::has_page_fields(s).then(|| crate::text::layout_story(ctx.doc, ctx.fonts, &crate::formpages::numbered_story(ctx.doc, s, num)))
             });
             let fl = match &numbered {
                 Some(l) => l.frame(n.id),

@@ -33,10 +33,12 @@ pub(crate) fn sample(tab: &mut crate::app::DocTab) {
 
 /// One motif along a line, in the line's own units: a copy placed whole by a transform (motif
 /// units → the line's), or the area of one of the motif's shapes bent along the line (its fill,
-/// or with `true` its outline's area).
+/// or with `true` its outline's area); the motif editor's kinds lay areas with their own paint
+/// (`true`: filled by winding, else even-odd; src/motifkinds.rs).
 pub enum MotifPiece {
     Copy(Affine),
     Bent(BezPath, usize, bool),
+    Area(BezPath, Paint, bool),
 }
 
 /// Motifs along a line drawn: vector motifs in their own colours (or the line's), pictures as
@@ -61,6 +63,10 @@ pub fn draw_motifs(target: &mut Pixmap, local: &BezPath, st: &StrokeStyle, m: &M
                 let (Some(paint), Some(sp)) = (paint, to_skia_path(&b)) else { continue };
                 crate::paints::fill_path_rule(target, &sp, &b, paint, b.bounding_box(), a, clip, if outline { FillRule::Winding } else { FillRule::EvenOdd });
             }
+            MotifPiece::Area(b, paint, winding) => {
+                let Some(sp) = to_skia_path(&b) else { continue };
+                crate::paints::fill_path_rule(target, &sp, &b, &paint, b.bounding_box(), a, clip, if winding { FillRule::Winding } else { FillRule::EvenOdd });
+            }
         }
     }
 }
@@ -68,7 +74,7 @@ pub fn draw_motifs(target: &mut Pixmap, local: &BezPath, st: &StrokeStyle, m: &M
 /// A stretch of a line (between two corners, or all of it) that motifs bend along: its points,
 /// their distances along it, and the way it goes smoothed over `r` on each side (so shapes far
 /// from the line don't fold over on tight curves); a closed one goes on round.
-struct Bend {
+pub(crate) struct Bend {
     pts: Vec<Point>,
     at: Vec<f64>,
     r: f64,
@@ -76,7 +82,7 @@ struct Bend {
 }
 
 impl Bend {
-    fn new(t: &Track, s0: f64, s1: f64, r: f64, closed: bool) -> Bend {
+    pub(crate) fn new(t: &Track, s0: f64, s1: f64, r: f64, closed: bool) -> Bend {
         let mut pts = vec![t.point(s0).0];
         for (k, s) in t.at.iter().enumerate() {
             if *s > s0 + 1e-9 && *s < s1 - 1e-9 {
@@ -124,7 +130,7 @@ impl Bend {
 
     /// Where a point `across` the line from distance `s` goes (past an end of an open stretch,
     /// on along its end's way).
-    fn place(&self, s: f64, across: f64) -> Point {
+    pub(crate) fn place(&self, s: f64, across: f64) -> Point {
         let l = self.len();
         let (base, d) = if self.closed || (0.0..=l).contains(&s) {
             (self.pos(s), self.dir(s))
@@ -181,6 +187,10 @@ fn motif_areas(m: &Motif, tol: f64, step: f64) -> Vec<(Vec<Vec<Point>>, usize, b
 /// copies whose ends meet at the corners on the corner's mitre), one copy bent along the whole
 /// line, or scattered copies (placed whole). Bent shapes follow within `tol`.
 pub fn motif_pieces(local: &BezPath, st: &StrokeStyle, m: &Motif, tol: f64) -> Vec<MotifPiece> {
+    // The motif editor's kinds (Caligrafía, Difusión, Arte, Pincel, Mosaico).
+    if let Some(v) = crate::motifkinds::pieces(local, st, m, tol) {
+        return v;
+    }
     let w = st.width.max(0.05);
     let (mw0, mh0) = (m.w.max(1e-6), m.h.max(1e-6));
     let h = m.size.max(0.02) * w;

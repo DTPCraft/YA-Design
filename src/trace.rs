@@ -157,6 +157,15 @@ pub struct TraceOpts {
     /// Edges placed to a fraction of a pixel, read from the picture's own anti-aliasing (the
     /// soft pixels along every edge say where it really runs).
     pub subpixel: bool,
+    /// The picture made ready before it is traced («Preparar la imagen»): noise taken out
+    /// (0..=100), sharpened (0..=100), its levels stretched, brightness and contrast set
+    /// (-100..=100) and, when asked, turned into its negative.
+    pub denoise: f32,
+    pub sharpen: f32,
+    pub auto_levels: bool,
+    pub brightness: f32,
+    pub contrast: f32,
+    pub invert: bool,
 }
 
 impl Default for TraceOpts {
@@ -188,6 +197,12 @@ impl Default for TraceOpts {
             swatches: false,
             line_width: 0.0,
             subpixel: true,
+            denoise: 0.0,
+            sharpen: 0.0,
+            auto_levels: false,
+            brightness: 0.0,
+            contrast: 0.0,
+            invert: false,
         };
         o.apply_preset(Preset::Illustration);
         o
@@ -215,6 +230,28 @@ impl TraceOpts {
             }
         };
         *self = TraceOpts { preset: p, kind, mode, colors, auto_threshold: true, detail, smooth, corners, specks, background: bg, bg_color: None, stacked: true, merge, gradients: false, detect_gradients: found, contours: false, line_width: 0.0, subpixel: true, ..self.clone() };
+    }
+
+    /// Whether nothing is done to the picture before it is traced.
+    pub fn prepared_is_plain(&self) -> bool {
+        self.denoise == 0.0 && self.sharpen == 0.0 && !self.auto_levels && self.brightness == 0.0 && self.contrast == 0.0 && !self.invert
+    }
+
+    /// Leaves the picture as it is.
+    pub fn clear_preparation(&mut self) {
+        self.denoise = 0.0;
+        self.sharpen = 0.0;
+        self.auto_levels = false;
+        self.brightness = 0.0;
+        self.contrast = 0.0;
+        self.invert = false;
+    }
+
+    /// These options without how the picture is prepared (what a kind of picture stands for).
+    pub fn without_preparation(&self) -> TraceOpts {
+        let mut o = self.clone();
+        o.clear_preparation();
+        o
     }
 
     /// A number that changes with any option (what a preview was made with).
@@ -331,7 +368,8 @@ impl Picture {
 /// picture's size).
 pub fn run(job: &Job, cancel: &AtomicBool) -> Option<(Traced, Option<tiny_skia::Pixmap>)> {
     let src = Picture::from_pixmap(&job.pic);
-    let work = working(&src, job.opts.enlarge);
+    let mut work = working(&src, job.opts.enlarge);
+    prepare(&mut work, &job.opts);
     let scale = work.w as f64 / src.w.max(1) as f64;
     let px_per_pt = job.px_per_pt * scale;
     let traced = match job.opts.kind {
@@ -474,6 +512,142 @@ fn working(pic: &Picture, enlarge: bool) -> Picture {
         return Picture { w: pic.w * f, h: pic.h * f, rgba: out.into_raw() };
     }
     pic.clone()
+}
+
+/// The picture made ready before it is traced (the options' «Preparar la imagen»): noise taken
+/// out by medians, sharpened, its levels stretched (the darkest and lightest hundredth go to black
+/// and white), brightness and contrast set, and turned into its negative when asked. Colour
+/// only: what is transparent stays so.
+fn prepare(p: &mut Picture, o: &TraceOpts) {
+    if p.w == 0 || p.h == 0 {
+        return;
+    }
+    let passes = (o.denoise.clamp(0.0, 100.0) / 100.0 * 3.0).ceil() as u32;
+    if passes > 0 {
+        median_filter(p, passes);
+    }
+    if o.sharpen > 0.5 {
+        if let Some(img) = image::RgbaImage::from_raw(p.w, p.h, p.rgba.clone()) {
+            let sigma = 0.5 + o.sharpen.clamp(0.0, 100.0) / 100.0 * 1.5;
+            let sharp = image::imageops::unsharpen(&img, sigma, 1).into_raw();
+            if sharp.len() == p.rgba.len() {
+                for (dst, src) in p.rgba.chunks_exact_mut(4).zip(sharp.chunks_exact(4)) {
+                    dst[..3].copy_from_slice(&src[..3]);
+                }
+            }
+        }
+    }
+    let neutral = !o.auto_levels && o.brightness == 0.0 && o.contrast == 0.0 && !o.invert;
+    if neutral {
+        return;
+    }
+    // Levels: where the pictures's tones begin and end (a hundredth of its pixels at each end left out).
+    let mut levels = None;
+    if o.auto_levels {
+        let mut hist = [0u64; 256];
+        let mut n = 0u64;
+        for px in p.rgba.chunks_exact(4).filter(|px| px[3] >= 128) {
+            hist[lum([px[0], px[1], px[2]]) as usize] += 1;
+            n += 1;
+        }
+        if n > 0 {
+            let cut = n / 100;
+            let (mut acc, mut lo) = (0u64, 0usize);
+            for (i, c) in hist.iter().enumerate() {
+                acc += c;
+                if acc > cut {
+                    lo = i;
+                    break;
+                }
+            }
+            let (mut acc, mut hi) = (0u64, 255usize);
+            for (i, c) in hist.iter().enumerate().rev() {
+                acc += c;
+                if acc > cut {
+                    hi = i;
+                    break;
+                }
+            }
+            if hi > lo + 8 {
+                levels = Some((lo as f32, hi as f32));
+            }
+        }
+    }
+    let k = if o.contrast >= 0.0 { 1.0 + o.contrast.clamp(0.0, 100.0) / 100.0 * 3.0 } else { 1.0 + o.contrast.clamp(-100.0, 0.0) / 100.0 };
+    let lut: Vec<u8> = (0..256)
+        .map(|v| {
+            let mut x = v as f32;
+            if let Some((lo, hi)) = levels {
+                x = (x - lo) * 255.0 / (hi - lo);
+            }
+            x = ((x - 128.0) * k + 128.0 + o.brightness.clamp(-100.0, 100.0) / 100.0 * 128.0).clamp(0.0, 255.0);
+            if o.invert {
+                x = 255.0 - x;
+            }
+            x.round() as u8
+        })
+        .collect();
+    for px in p.rgba.chunks_exact_mut(4) {
+        for c in &mut px[..3] {
+            *c = lut[*c as usize];
+        }
+    }
+}
+
+/// How far apart two colours look (ΔE in L*a*b*: about 2 is the least a person tells apart).
+pub fn color_distance(a: [u8; 3], b: [u8; 3]) -> f32 {
+    dist2(to_lab(a), to_lab(b)).sqrt()
+}
+
+/// Joins the colours that look alike: from the most used (`order`, the palette's entries by how
+/// much of the picture they cover) down, each takes those still on their own that are within `tol`
+/// of it. Returns how many were joined.
+pub fn merge_similar(fix: &mut PaletteFix, order: &[usize], tol: f32) -> usize {
+    let mut joined = 0;
+    for (k, &i) in order.iter().enumerate() {
+        if fix.map.get(i).copied() != Some(i) || i >= fix.colors.len() {
+            continue;
+        }
+        for &j in &order[k + 1..] {
+            if j < fix.colors.len() && fix.map.get(j).copied() == Some(j) && color_distance(fix.colors[i], fix.colors[j]) < tol {
+                fix.map[j] = i;
+                joined += 1;
+            }
+        }
+    }
+    joined
+}
+
+/// The self test's checks of the picture's preparation.
+pub fn self_checks() -> Vec<(String, bool)> {
+    let flat = |f: &dyn Fn(u32, u32) -> u8| {
+        let (w, h) = (9u32, 9u32);
+        Picture { w, h, rgba: (0..w * h).flat_map(|i| [f(i % w, i / w); 3].into_iter().chain([255])).collect() }
+    };
+    let at = |p: &Picture, x: u32, y: u32| p.rgba[((y * p.w + x) * 4) as usize];
+    let mut v = vec![];
+    let mut p = flat(&|x, y| if (x, y) == (4, 4) { 255 } else { 100 });
+    prepare(&mut p, &TraceOpts { denoise: 50.0, ..TraceOpts::default() });
+    v.push(("vectorizar: «reducir ruido» quita una mota suelta y deja lo demás".to_string(), at(&p, 4, 4) == 100 && at(&p, 0, 0) == 100));
+    let mut p = flat(&|x, _| 100 + (x as u8) * 6);
+    prepare(&mut p, &TraceOpts { auto_levels: true, ..TraceOpts::default() });
+    let (lo, hi) = (at(&p, 0, 0), at(&p, 8, 0));
+    v.push((format!("vectorizar: el contraste automático estira los tonos ({lo} … {hi})"), lo <= 5 && hi >= 250));
+    let mut p = flat(&|_, _| 90);
+    prepare(&mut p, &TraceOpts { invert: true, ..TraceOpts::default() });
+    let inverted = at(&p, 3, 3);
+    let mut q = flat(&|_, _| 90);
+    prepare(&mut q, &TraceOpts { brightness: 50.0, ..TraceOpts::default() });
+    let mut r = flat(&|_, _| 90);
+    prepare(&mut r, &TraceOpts { contrast: -100.0, ..TraceOpts::default() });
+    v.push((format!("vectorizar: invertir ({inverted}), brillo ({}) y contraste mínimo ({})", at(&q, 3, 3), at(&r, 3, 3)), inverted == 165 && at(&q, 3, 3) == 154 && (at(&r, 3, 3) as i32 - 128).abs() <= 1 && p.rgba[3] == 255));
+    v.push(("vectorizar: colores casi iguales están cerca y blanco y negro lejos".to_string(), color_distance([200, 30, 30], [204, 32, 30]) < 4.0 && color_distance([0, 0, 0], [255, 255, 255]) > 90.0));
+    // Joining colours that look alike: the two reds, not the blue.
+    let colors = vec![[200, 30, 30], [205, 32, 30], [20, 20, 200], [198, 28, 34]];
+    let mut fix = PaletteFix { centres: colors.clone(), colors, map: vec![0, 1, 2, 3], gradient: vec![false; 4] };
+    let joined = merge_similar(&mut fix, &[0, 1, 2, 3], 6.0);
+    v.push((format!("vectorizar: «fusionar parecidos» une los rojos y deja el azul ({joined} unidos, {:?})", fix.map), joined == 2 && fix.map == [0, 0, 2, 0]));
+    v
 }
 
 /// A 3 × 3 median of each colour channel, `passes` times: noise and dithering go, edges stay

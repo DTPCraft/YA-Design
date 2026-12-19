@@ -131,6 +131,11 @@ pub struct FontData {
     pub kerning: Vec<(String, String, i16)>,
     /// Ligatures: (component glyph names, ligature glyph name).
     pub ligatures: Vec<(Vec<String>, String)>,
+    /// The substitutions of other OpenType features (small caps `smcp`, stylistic sets `ss01`…,
+    /// old-style figures `onum`…, and ligatures of their own like `dlig`): (feature tag, the
+    /// glyph names replaced, the glyph name they become); one glyph replaced by one, or several
+    /// by one.
+    pub features: Vec<(String, Vec<String>, String)>,
 }
 
 /// A font file format. [`read_any`] reads all of them; the writers cover every one but TTC.
@@ -448,7 +453,11 @@ fn read_face(bytes: &[u8], index: u32) -> Result<FontData, String> {
         .into_iter()
         .filter_map(|(comps, lig)| Some((comps.into_iter().map(name_of).collect::<Option<_>>()?, name_of(lig)?)))
         .collect();
-    Ok(FontData { info, glyphs, kerning, ligatures })
+    let features = read_features(&face)
+        .into_iter()
+        .filter_map(|(tag, comps, to)| Some((String::from_utf8_lossy(&tag).to_string(), comps.into_iter().map(name_of).collect::<Option<_>>()?, name_of(to)?)))
+        .collect();
+    Ok(FontData { info, glyphs, kerning, ligatures, features })
 }
 
 /// The glyph name for a character: Adobe Glyph List names for common Latin and punctuation,
@@ -481,6 +490,8 @@ struct Prepared {
     cmap: Vec<(u32, u16)>,
     kerning: Vec<(u16, u16, i16)>,
     ligatures: Vec<(Vec<u16>, u16)>,
+    /// The other features' lookups by tag (sorted), when the font has any (else only `liga`).
+    features: Vec<([u8; 4], Vec<Lookup>)>,
 }
 
 fn prepare(f: &FontData) -> Result<Prepared, String> {
@@ -521,6 +532,49 @@ fn prepare(f: &FontData) -> Result<Prepared, String> {
             }
         }
     }
+    // The other features: a glyph for a glyph (small caps, stylistic sets, figures...) or several
+    // for one (discretionary ligatures); `liga` joins the ligatures above.
+    let mut by_tag: BTreeMap<[u8; 4], (Vec<(u16, u16)>, Vec<(Vec<u16>, u16)>)> = BTreeMap::new();
+    for (tag, from, to) in &f.features {
+        let Ok(tag) = <[u8; 4]>::try_from(tag.as_bytes()) else { continue };
+        let Some(&to) = ids.get(to.as_str()) else { continue };
+        let Some(from): Option<Vec<u16>> = from.iter().map(|n| ids.get(n.as_str()).copied()).collect() else { continue };
+        let entry = by_tag.entry(tag).or_default();
+        match from.len() {
+            1 => {
+                if !entry.0.iter().any(|(a, _)| *a == from[0]) {
+                    entry.0.push((from[0], to));
+                }
+            }
+            n if n >= 2 => {
+                if !entry.1.iter().any(|(c, _)| *c == from) {
+                    entry.1.push((from, to));
+                }
+            }
+            _ => {}
+        }
+    }
+    let extra_liga = by_tag.get(b"liga").map(|e| e.1.clone()).unwrap_or_default();
+    for (comps, lig) in extra_liga {
+        if seen.insert(comps.clone()) {
+            ligatures.push((comps, lig));
+        }
+    }
+    by_tag.remove(b"liga");
+    let features: Vec<([u8; 4], Vec<Lookup>)> = by_tag
+        .into_iter()
+        .map(|(tag, (singles, ligs))| {
+            let mut ls = vec![];
+            if !singles.is_empty() {
+                ls.push(Lookup::Single(singles));
+            }
+            if !ligs.is_empty() {
+                ls.push(Lookup::Ligature(ligs));
+            }
+            (tag, ls)
+        })
+        .filter(|(_, ls)| !ls.is_empty())
+        .collect();
     Ok(Prepared {
         style: style_names(&info),
         info,
@@ -530,6 +584,7 @@ fn prepare(f: &FontData) -> Result<Prepared, String> {
         cmap: cmap.into_iter().collect(),
         kerning: kerning.into_iter().map(|((l, r), v)| (l, r, v)).collect(),
         ligatures,
+        features,
     })
 }
 
@@ -1301,7 +1356,18 @@ fn build_font(p: &Prepared, boxes: &[Option<BBox>], outlines: Outlines) -> Resul
     };
     tables.extend(kern_table(&p.kerning).map(|t| (*b"kern", t)));
     tables.extend(gpos_table(&p.kerning).map(|t| (*b"GPOS", t)));
-    tables.extend(gsub_table(&p.ligatures).map(|t| (*b"GSUB", t)));
+    // With only `liga`, the table every font had; with other features too, one lookup list with
+    // each feature's lookups.
+    let gsub = if p.features.is_empty() {
+        gsub_table(&p.ligatures)
+    } else {
+        let mut items: Vec<([u8; 4], Vec<Lookup>)> = p.features.clone();
+        if !p.ligatures.is_empty() {
+            items.push((*b"liga", vec![Lookup::Ligature(p.ligatures.clone())]));
+        }
+        gsub_features(items)
+    };
+    tables.extend(gsub.map(|t| (*b"GSUB", t)));
     Ok(assemble(flavor, &tables))
 }
 
@@ -1668,6 +1734,135 @@ fn gsub_table(ligatures: &[(Vec<u16>, u16)]) -> Option<Vec<u8>> {
     (!subtables.is_empty()).then(|| layout_table(b"liga", 4, 7, subtables))
 }
 
+/// One lookup of a GSUB feature: single substitutions (a glyph becomes another) or ligatures
+/// (several glyphs become one).
+#[derive(Clone, Debug)]
+enum Lookup {
+    Single(Vec<(u16, u16)>),
+    Ligature(Vec<(Vec<u16>, u16)>),
+}
+
+/// The LigatureSubst subtables of a list of ligatures, longest first.
+fn ligature_subtables(ligatures: &[(Vec<u16>, u16)]) -> Vec<Vec<u8>> {
+    let mut by_first: BTreeMap<u16, Vec<(Vec<u16>, u16)>> = BTreeMap::new();
+    for (comps, lig) in ligatures {
+        if let Some((&first, rest)) = comps.split_first() {
+            by_first.entry(first).or_default().push((rest.to_vec(), *lig));
+        }
+    }
+    let mut groups: Vec<(u16, Vec<(Vec<u16>, u16)>)> = by_first.into_iter().collect();
+    groups.iter_mut().for_each(|g| g.1.sort_by(|a, b| b.0.len().cmp(&a.0.len())));
+    split_groups(&groups, lig_set_size, lig_subst)
+}
+
+/// A SingleSubst subtable (format 2): the glyph each glyph of its coverage becomes.
+fn single_subst(pairs: &[(u16, u16)]) -> Vec<u8> {
+    let mut v = pairs.to_vec();
+    v.sort_by_key(|p| p.0);
+    v.dedup_by_key(|p| p.0);
+    let mut t = Vec::new();
+    [2u16, (6 + 2 * v.len()) as u16, v.len() as u16].iter().for_each(|&x| t.u16(x));
+    v.iter().for_each(|p| t.u16(p.1));
+    t.extend(coverage_table(v.iter().map(|p| p.0)));
+    t
+}
+
+/// A lookup table of `kind` with its subtables; through Extension lookups (`extension`) when
+/// 16-bit offsets would overflow.
+fn lookup_bytes(kind: u16, extension: u16, subtables: Vec<Vec<u8>>) -> Vec<u8> {
+    let mut t = Vec::new();
+    let n = subtables.len();
+    let head = 6 + 2 * n;
+    let direct = head + subtables[..n.saturating_sub(1)].iter().map(Vec::len).sum::<usize>() <= 0xFFFF;
+    [if direct { kind } else { extension }, 0, n as u16].iter().for_each(|&v| t.u16(v));
+    let mut at = if direct { head } else { head + 8 * n };
+    if direct {
+        for s in &subtables {
+            t.u16(at as u16);
+            at += s.len();
+        }
+    } else {
+        (0..n).for_each(|k| t.u16((head + 8 * k) as u16));
+        for (k, s) in subtables.iter().enumerate() {
+            [1, kind].iter().for_each(|&v| t.u16(v));
+            t.u32((at - (head + 8 * k)) as u32);
+            at += s.len();
+        }
+    }
+    subtables.into_iter().for_each(|s| t.extend(s));
+    t
+}
+
+/// GSUB with several features (kept in tag order, as the format asks), each with its lookups, for
+/// the DFLT and latn scripts: ligatures (`liga`, `dlig`) and single substitutions (`smcp`,
+/// `ss01`, `onum`...).
+fn gsub_features(mut items: Vec<([u8; 4], Vec<Lookup>)>) -> Option<Vec<u8>> {
+    items.retain_mut(|(_, ls)| {
+        ls.retain(|l| match l {
+            Lookup::Single(v) => !v.is_empty(),
+            Lookup::Ligature(v) => !v.is_empty(),
+        });
+        !ls.is_empty()
+    });
+    if items.is_empty() {
+        return None;
+    }
+    items.sort_by_key(|(tag, _)| *tag);
+    let nf = items.len();
+    // The lookups, numbered in order, each its own table, and which each feature uses.
+    let mut lookups: Vec<Vec<u8>> = vec![];
+    let mut used: Vec<Vec<u16>> = vec![];
+    for (_, ls) in &items {
+        let mut idx = vec![];
+        for l in ls {
+            idx.push(lookups.len() as u16);
+            lookups.push(match l {
+                Lookup::Single(pairs) => lookup_bytes(1, 7, vec![single_subst(pairs)]),
+                Lookup::Ligature(ligs) => lookup_bytes(4, 7, ligature_subtables(ligs)),
+            });
+        }
+        used.push(idx);
+    }
+    // ScriptList: two scripts, each with a default LangSys using every feature.
+    let script_len = 4 + 6 + 2 * nf;
+    let feature_list = 10 + 14 + 2 * script_len;
+    let feature_len = 2 + 6 * nf + used.iter().map(|v| 4 + 2 * v.len()).sum::<usize>();
+    let lookup_list = feature_list + feature_len;
+    let mut t = Vec::new();
+    [1u16, 0, 10, feature_list as u16, lookup_list as u16].iter().for_each(|&v| t.u16(v));
+    t.u16(2);
+    for (tag, at) in [(b"DFLT", 14), (b"latn", 14 + script_len)] {
+        t.tag(tag);
+        t.u16(at as u16);
+    }
+    for _ in 0..2 {
+        [4u16, 0, 0, 0xFFFF, nf as u16].iter().for_each(|&v| t.u16(v));
+        (0..nf as u16).for_each(|i| t.u16(i));
+    }
+    // FeatureList: a record per feature (its tag and where its table is), then the tables.
+    t.u16(nf as u16);
+    let mut at = 2 + 6 * nf;
+    for ((tag, _), idx) in items.iter().zip(&used) {
+        t.tag(tag);
+        t.u16(at as u16);
+        at += 4 + 2 * idx.len();
+    }
+    for idx in &used {
+        t.u16(0);
+        t.u16(idx.len() as u16);
+        idx.iter().for_each(|&i| t.u16(i));
+    }
+    // LookupList.
+    t.u16(lookups.len() as u16);
+    let mut at = 2 + 2 * lookups.len();
+    for l in &lookups {
+        t.u16(at as u16);
+        at += l.len();
+    }
+    lookups.into_iter().for_each(|l| t.extend(l));
+    Some(t)
+}
+
 /// Builds subtables from per-first-glyph groups, starting a new subtable before any group's data
 /// would begin beyond a 16-bit offset.
 fn split_groups<G>(groups: &[G], size: impl Fn(&G) -> usize, build: impl Fn(&[G]) -> Vec<u8>) -> Vec<Vec<u8>> {
@@ -1942,6 +2137,57 @@ fn read_ligatures(face: &Face) -> Vec<(Vec<u16>, u16)> {
     let mut seen = HashSet::new();
     out.retain(|(comps, _)| seen.insert(comps.clone()));
     out
+}
+
+/// The feature tags whose substitutions are read for editing (the ones Font mode writes).
+const READ_FEATURES: [&[u8; 4]; 15] = [b"c2sc", b"case", b"dlig", b"lnum", b"onum", b"pnum", b"salt", b"smcp", b"ss01", b"ss02", b"ss03", b"ss04", b"ss05", b"tnum", b"zero"];
+
+/// The substitutions of the features in `READ_FEATURES` (tag, glyphs replaced, glyph they become),
+/// by glyph ids.
+fn read_features(face: &Face) -> Vec<([u8; 4], Vec<u16>, u16)> {
+    let Some(gsub) = face.raw_face().table(Tag::from_bytes(b"GSUB")) else { return Vec::new() };
+    let mut out: Vec<([u8; 4], Vec<u16>, u16)> = Vec::new();
+    for tag in READ_FEATURES {
+        for lookup in feature_lookups(gsub, tag) {
+            for (kind, at) in lookup_subtables(gsub, lookup, 7) {
+                match kind {
+                    1 => {
+                        let mut v = Vec::new();
+                        let _ = read_single_subst(gsub, at, &mut v);
+                        out.extend(v.into_iter().map(|(a, b)| (*tag, vec![a], b)));
+                    }
+                    4 => {
+                        let mut v = Vec::new();
+                        let _ = read_ligature_subst(gsub, at, &mut v);
+                        out.extend(v.into_iter().map(|(c, l)| (*tag, c, l)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if out.len() > 30_000 {
+            break;
+        }
+    }
+    out
+}
+
+/// A SingleSubst subtable's (glyph, glyph it becomes) pairs.
+fn read_single_subst(t: &[u8], at: usize, out: &mut Vec<(u16, u16)>) -> Option<()> {
+    let coverage = coverage_glyphs(t, at + usize::from(rd16(t, at + 2)?))?;
+    match rd16(t, at)? {
+        1 => {
+            let delta = rd16(t, at + 4)? as i16 as i32;
+            out.extend(coverage.into_iter().take(30_000).map(|g| (g, (i32::from(g) + delta) as u16)));
+        }
+        2 => {
+            for (i, g) in coverage.into_iter().enumerate().take(usize::from(rd16(t, at + 4)?).min(30_000)) {
+                out.push((g, rd16(t, at + 6 + 2 * i)?));
+            }
+        }
+        _ => {}
+    }
+    Some(())
 }
 
 /// Indices (sorted) of the lookups used by `feature` in a GSUB/GPOS table.
@@ -3446,7 +3692,7 @@ fn read_svg_font(bytes: &[u8], index: u32) -> Result<FontData, String> {
     }
     glyphs.insert(0, notdef.unwrap_or_else(|| Glyph { name: ".notdef".into(), advance: upm / 2, ..Glyph::default() }));
     fill_metrics(&mut info, &glyphs);
-    Ok(FontData { info, glyphs, kerning, ligatures })
+    Ok(FontData { info, glyphs, kerning, ligatures, features: Vec::new() })
 }
 
 /// The `unicode` attribute text for code points: printable ASCII as is, the rest as references;
@@ -4422,7 +4668,7 @@ fn read_type1(bytes: &[u8]) -> Result<FontData, String> {
         ..Default::default()
     };
     fill_metrics(&mut info, &glyphs);
-    Ok(FontData { info, glyphs, kerning: Vec::new(), ligatures: Vec::new() })
+    Ok(FontData { info, glyphs, kerning: Vec::new(), ligatures: Vec::new(), features: Vec::new() })
 }
 
 /// The path with `f` applied to every point.
@@ -5143,7 +5389,7 @@ fn read_ufo(src: &UfoSource) -> Result<FontData, String> {
         None => Vec::new(),
     };
     fill_metrics(&mut info, &glyphs);
-    Ok(FontData { info, glyphs, kerning, ligatures })
+    Ok(FontData { info, glyphs, kerning, ligatures, features: Vec::new() })
 }
 
 /// Reads a `.ufoz` (a zipped UFO, with or without its `.ufo` folder inside).
@@ -5691,6 +5937,7 @@ mod tests {
             ],
             kerning: vec![("A".into(), "V".into(), -80), ("V".into(), "A".into(), -60), ("A".into(), "nope".into(), -9)],
             ligatures: vec![(vec!["f".into(), "i".into()], "fi".into())],
+            features: vec![],
         }
     }
 

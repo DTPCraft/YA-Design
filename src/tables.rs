@@ -81,10 +81,12 @@ pub fn face_for(fonts: &FontDb, family: &str, style: &str) -> Option<Arc<FontDat
 
 /// The table's plan: fills, each cell's text and the lines.
 pub fn plan(t: &TableData, fonts: &FontDb) -> TablePlan {
-    TablePlan { fills: fills(t), texts: texts(t, fonts), lines: lines(t) }
+    // Conditional formatting: its rules' ranges are read once for the fills and the texts.
+    let fx = crate::boardfmt::prepare(t);
+    TablePlan { fills: fills(t, &fx), texts: texts(t, fonts, &fx), lines: lines(t) }
 }
 
-fn fills(t: &TableData) -> Vec<(Rect, Rgba)> {
+fn fills(t: &TableData, fx: &crate::boardfmt::Fx) -> Vec<(Rect, Rgba)> {
     let mut out = vec![(Rect::new(0.0, 0.0, t.w, t.h), t.fill)];
     let heads = t.header_count();
     // The header's and the alternate rows' tint, row by row; merged cells that take in several
@@ -127,10 +129,30 @@ fn fills(t: &TableData) -> Vec<(Rect, Rgba)> {
             out.push((t.span_rect(l.row, l.col), c));
         }
     }
+    // Conditional formatting: the tint the rules give a cell, and its data bar.
+    if !fx.is_empty() {
+        for r in 0..t.rows {
+            for c in 0..t.cols {
+                if t.covered(r, c) {
+                    continue;
+                }
+                let e = fx.effect(r, c);
+                let cell = t.span_rect(r, c);
+                if let Some(f) = e.fill {
+                    out.push((cell, f));
+                }
+                if let Some((frac, col)) = e.bar {
+                    let pad = 2.0f64.min(cell.width() * 0.1);
+                    let (y0, y1) = (cell.y0 + cell.height() * 0.2, cell.y1 - cell.height() * 0.2);
+                    out.push((Rect::new(cell.x0 + pad, y0, cell.x0 + pad + (cell.width() - 2.0 * pad) * frac.clamp(0.0, 1.0), y1), col));
+                }
+            }
+        }
+    }
     out
 }
 
-fn texts(t: &TableData, fonts: &FontDb) -> Vec<CellText> {
+fn texts(t: &TableData, fonts: &FontDb, fx: &crate::boardfmt::Fx) -> Vec<CellText> {
     let mut out = vec![];
     for r in 0..t.rows {
         for c in 0..t.cols {
@@ -142,6 +164,8 @@ fn texts(t: &TableData, fonts: &FontDb) -> Vec<CellText> {
                 continue;
             }
             let (family, style, size, color) = t.cell_font(r, c);
+            // Red negatives and what conditional formatting marks (its colour, bold).
+            let (style, color) = crate::boardfmt::text_look(t, fx, r, c, &text, style, color);
             let Some(font) = face_for(fonts, &family, &style) else { continue };
             let inner = t.cell_inner(r, c);
             if inner.width() <= 1.0 || inner.height() <= 0.5 {
@@ -149,9 +173,9 @@ fn texts(t: &TableData, fonts: &FontDb) -> Vec<CellText> {
             }
             let (align, valign) = t.cell_align(r, c);
             // Numbers line up on the right in body cells (as spreadsheets do), unless the cell or
-            // the table is aligned otherwise.
+            // the table is aligned otherwise (dates and times too).
             let own = t.cell_look(r, c).is_some_and(|l| l.halign.is_some());
-            let numeric = !t.is_header(r) && !own && align == Align::Left && crate::chart::parse_number(&text).is_some();
+            let numeric = !t.is_header(r) && !own && align == Align::Left && (crate::chart::parse_number(&text).is_some() || crate::boardfmt::format_of(t, r, c).is_some_and(|f| matches!(f.kind, crate::boardfmt::NumKind::Date | crate::boardfmt::NumKind::Time)));
             let lines = wrap_paras(&font, &text, size, inner.width());
             let n = lines.len().max(1);
             let lh = size * 1.2;

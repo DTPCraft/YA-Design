@@ -1752,11 +1752,15 @@ pub struct Motif {
     /// line; before and after keep their proportions (stretch between guides), so
     /// an arrow's head and tail stay arrow-shaped on any line.
     pub keep_ends: Option<[f64; 2]>,
+    /// Made in the motif editor: its kind (Caligrafía, Difusión, Arte, Pincel, Mosaico) and that
+    /// kind's settings (src/motifkinds.rs); None for older motifs, laid out as above.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kit: Option<crate::motifkinds::MotifKit>,
 }
 
 impl Default for Motif {
     fn default() -> Self {
-        Motif { name: String::new(), shapes: vec![], image: None, w: 1.0, h: 1.0, mode: MotifMode::Repeat, size: 1.0, spacing: 0.1, rotate: true, scatter: 0.0, jitter: 0.0, seed: 3, keep_line: false, tint: true, keep_ends: None }
+        Motif { name: String::new(), shapes: vec![], image: None, w: 1.0, h: 1.0, mode: MotifMode::Repeat, size: 1.0, spacing: 0.1, rotate: true, scatter: 0.0, jitter: 0.0, seed: 3, keep_line: false, tint: true, keep_ends: None, kit: None }
     }
 }
 
@@ -2401,6 +2405,9 @@ pub struct TableData {
     /// Cells with a fill or an outline of their own (over the table's).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cell_looks: Vec<CellLook>,
+    /// Conditional formatting: rules that tint or mark cells by what they hold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cond: Vec<crate::boardfmt::CondRule>,
     /// Anchored in text that goes on in another frame: it shows its rows up to this one (the
     /// rest go on in parts there). Set by the layout.
     #[serde(skip)]
@@ -2446,12 +2453,15 @@ pub struct CellLook {
     pub valign: Option<VAlign>,
     #[serde(default)]
     pub font: Option<CellFont>,
+    /// How its number is shown (money, percentage, date…); its text stays as it was typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub num: Option<crate::boardfmt::NumFmt>,
 }
 
 impl CellLook {
     /// Sets nothing of its own.
     pub fn is_plain(&self) -> bool {
-        self.fill.is_none() && self.border.is_none() && self.sides.iter().all(|s| s.is_none()) && self.pad.is_none() && self.halign.is_none() && self.valign.is_none() && self.font.as_ref().is_none_or(|f| f.is_plain())
+        self.fill.is_none() && self.border.is_none() && self.sides.iter().all(|s| s.is_none()) && self.pad.is_none() && self.halign.is_none() && self.valign.is_none() && self.font.as_ref().is_none_or(|f| f.is_plain()) && self.num.is_none()
     }
 }
 
@@ -3086,6 +3096,7 @@ impl TableData {
             merges: vec![],
             objects: vec![],
             cell_looks: vec![],
+            cond: vec![],
             view: None,
             part: None,
         }
@@ -3140,6 +3151,7 @@ impl TableData {
             .collect();
         t.objects = self.objects.iter().filter_map(|o| new_of(o.row).map(|r| CellObject { row: r, ..o.clone() })).collect();
         t.cell_looks = self.cell_looks.iter().filter_map(|l| new_of(l.row).map(|r| CellLook { row: r, ..l.clone() })).collect();
+        t.cond = crate::boardfmt::rules_for_part(&self.cond, &map);
         if head == 0 && start > 0 {
             t.header = false;
         } else if head > 0 {
@@ -3454,6 +3466,8 @@ impl TableData {
     }
     /// Every formula's references after rows or columns were inserted or deleted.
     fn shift_formulas(&mut self, rows: bool, at: usize, delta: i32) {
+        // The conditional formatting's ranges follow their cells too.
+        crate::boardfmt::shift_cond(&mut self.cond, rows, at, delta);
         for cell in &mut self.cells {
             if cell.starts_with('=') {
                 *cell = crate::formulas::shift_refs(cell, rows, at, delta);
@@ -3613,7 +3627,8 @@ impl TableData {
                 let v = self.display(r, col);
                 if v.trim().is_empty() {
                     None
-                } else if let Some(n) = crate::chart::parse_number(&v) {
+                } else if let Some(n) = crate::boardfmt::cell_number(self, r, col).or_else(|| crate::chart::parse_number(&v)) {
+                    // What the cell holds (a date or a formatted number sorts as its value).
                     Some(Key::Num(n))
                 } else {
                     Some(Key::Text(fold(&v)))

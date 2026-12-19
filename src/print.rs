@@ -719,7 +719,7 @@ pub fn compose_sheets(app_fonts: &crate::text::FontDb, tab: &DocTab, st: &PrintS
             let r = kurbo::Rect::new(margin, margin, pw - margin, ph - margin);
             stroke_rect(&mut sheet, r, k, 0.5, [140, 140, 140]);
         }
-        let numbers: Vec<String> = sp.cells.iter().filter_map(|c| c.page).map(|p| tab.doc.page_number(p).to_string()).collect();
+        let numbers: Vec<String> = sp.cells.iter().filter_map(|c| c.page).map(|p| crate::formpages::label(&tab.doc, p)).collect();
         let label = numbers.join(", ");
         let info = if numbers.len() == 1 { format!("{} — Lienzo {label}", tab.title()) } else { format!("{} — hoja {} · Lienzos {label}", tab.title(), sp.group + 1) };
         let cuts = if st.crop_marks { crop_segments(&sp.cells, bleed_s + st.crop_off.max(0.0) * MM, st.crop_len.max(1.0) * MM) } else { vec![] };

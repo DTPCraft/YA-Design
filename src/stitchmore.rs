@@ -511,18 +511,25 @@ fn bbox(b: &Block) -> Rect {
 /// that may go next, one of the thread already in the needle (nearest first), else the first in
 /// the layers. Stops (appliqué) keep their place among their own object's blocks.
 pub fn sew_order(blocks: Vec<Block>) -> Vec<Block> {
+    let order = sew_order_idx(&blocks.iter().collect::<Vec<_>>());
+    let mut slots: Vec<Option<Block>> = blocks.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|j| slots[j].take()).collect()
+}
+
+/// The same, as the numbers of the blocks in the order they are sewn (so the simulation and
+/// the thread's travel can follow the design without making copies of the stitches).
+pub fn sew_order_idx(blocks: &[&Block]) -> Vec<usize> {
     let n = blocks.len();
     if n < 3 {
-        return blocks;
+        return (0..n).collect();
     }
-    let boxes: Vec<Rect> = blocks.iter().map(bbox).collect();
+    let boxes: Vec<Rect> = blocks.iter().map(|b| bbox(b)).collect();
     let pad = 0.3 * MM;
     let overlaps = |i: usize, j: usize| {
         let (a, b) = (boxes[i], boxes[j]);
         a.x0 - pad < b.x1 && b.x0 - pad < a.x1 && a.y0 - pad < b.y1 && b.y0 - pad < a.y1
     };
     let mut done = vec![false; n];
-    let mut out: Vec<Block> = Vec::with_capacity(n);
     let mut order: Vec<usize> = vec![];
     let mut thread: Option<crate::model::Rgba> = None;
     let mut at: Option<Point> = None;
@@ -549,11 +556,5 @@ pub fn sew_order(blocks: Vec<Block>) -> Vec<Block> {
             order.push(j);
         }
     }
-    let mut slots: Vec<Option<Block>> = blocks.into_iter().map(Some).collect();
-    for j in order {
-        if let Some(b) = slots[j].take() {
-            out.push(b);
-        }
-    }
-    out
+    order
 }

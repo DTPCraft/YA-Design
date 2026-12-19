@@ -1247,10 +1247,9 @@ impl App {
             let own_profiles = profiles.len();
             profiles.extend(lib.profiles.iter().cloned());
             let pts_now = st.width_points();
+            // (A pen alone is «Caligrafía (Plumilla)», in «Motivo a lo largo del trazado».)
             let shown = if let Some(b) = brushes.iter().find(|b| b.apply(&st) == st && (!b.widths.is_empty() || !b.dash.is_empty() || b.nib.is_some())) {
                 b.name.clone()
-            } else if st.nib.is_some() {
-                "Caligrafía (Plumilla)".into()
             } else if let Some(b) = brushes.iter().find(|b| b.apply(&st) == st && (!b.widths.is_empty() || !b.dash.is_empty())) {
                 b.name.clone()
             } else if let Some(p) = pts_now.as_ref().and_then(|pts| profiles.iter().find(|p| p.widths == *pts)) {
@@ -1265,11 +1264,6 @@ impl App {
                     st.widths = vec![];
                     st.profile = None;
                     st.nib = None;
-                }
-                if ui.selectable_label(st.nib.is_some(), "Caligrafía (Plumilla)").tip("El grosor cambia con la dirección del trazo, como una plumilla").clicked() && st.nib.is_none() {
-                    st.nib = Some(Nib { angle: 40.0, thin: 0.2 });
-                    st.widths = vec![];
-                    st.profile = None;
                 }
                 ui.separator();
                 for (i, b) in brushes.iter().enumerate() {
@@ -1305,6 +1299,7 @@ impl App {
                     });
                 }
             });
+            crate::motifkinds::drop_idle_pen(&mut st);
             // The calligraphy pen: its angle and how thin it is (also on the Lienzo, beside the
             // object: the round handle turns it, the square one stretches it).
             if let Some(nb) = &mut st.nib {
@@ -1402,10 +1397,8 @@ impl App {
         // The arrowhead editor, or a motif made from the selection (asked for above).
         match ask {
             Some(crate::strokeui::StrokeAsk::EditArrow(place)) => self.open_arrow_editor(place),
-            Some(crate::strokeui::StrokeAsk::MotifFromSelection) => {
-                let now = ui.ctx().input(|i| i.time);
-                self.motif_from_selection(now);
-            }
+            Some(crate::strokeui::StrokeAsk::EditMotif(m)) => self.open_motif_editor(*m, ids.clone()),
+            Some(crate::strokeui::StrokeAsk::NewMotif) => self.open_motif_creator(),
             Some(crate::strokeui::StrokeAsk::ArrowFromSelection) => {
                 let now = ui.ctx().input(|i| i.time);
                 self.arrow_from_selection(now);
@@ -1796,7 +1789,8 @@ impl App {
         let users = if masters_view { tab.doc.master_users(page) } else { 0 };
         let has_sel = !tab.sel.is_empty();
         let mut act = None;
-        let title = if masters_view { format!("Maestro «{}»", pg.name) } else if n_pages > 1 { format!("Lienzo {}", page + 1) } else { "Lienzo".to_string() };
+        // A Form Lienzo by its own number (its section's style and prefix).
+        let title = if masters_view { format!("Maestro «{}»", pg.name) } else if n_pages > 1 && tab.doc.kind == DocKind::Layout { format!("Lienzo {}", crate::formpages::label(&tab.doc, page)) } else if n_pages > 1 { format!("Lienzo {}", page + 1) } else { "Lienzo".to_string() };
         let follows = !masters_view && pg.master.is_some() && !pg.own_setup;
         section(ui, &pal, &title, None, |ui| {
             let (mut w, mut h) = (pg.w, pg.h);
@@ -2231,6 +2225,7 @@ impl App {
             t if crate::tools::is_form_tool(t) => self.forms_options(ui),
             t if crate::tools::is_pixel_brush(t) => {
                 section(ui, &pal, "Pincel", None, |ui| self.context_bar(ui));
+                self.pressure_card(ui, t);
                 fold_section(ui, &pal, "prop-brushes", "Pinceles", true, |ui| self.panel_brushes(ui));
             }
             _ => {
@@ -2241,6 +2236,8 @@ impl App {
                 if tool == Tool::Calligraphic {
                     fold_section(ui, &pal, "cal-style", "Trazado", true, |ui| self.panel_outline(ui));
                 }
+                // Lápiz, Pluma, Línea, Pincel vectorial, Línea caligráfica (src/pressure.rs).
+                self.pressure_card(ui, tool);
             }
         }
         if draw_tool && self.persona == crate::app::Persona::Deck {

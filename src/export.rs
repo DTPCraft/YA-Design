@@ -430,6 +430,11 @@ fn svg_motifs(s: &ShapeData, out: &mut String, defs: &mut String, next: &mut usi
                 let attr = paint_attr(&p, kurbo::Shape::bounding_box(&b), defs, next, "fill");
                 out.push_str(&format!("<path d=\"{}\" {attr} fill-rule=\"{}\"/>", bez_d(&b), if outline { "nonzero" } else { "evenodd" }));
             }
+            // The motif editor's kinds: areas with their own paint.
+            crate::motifbend::MotifPiece::Area(b, p, winding) => {
+                let attr = paint_attr(&p, kurbo::Shape::bounding_box(&b), defs, next, "fill");
+                out.push_str(&format!("<path d=\"{}\" {attr} fill-rule=\"{}\"/>", bez_d(&b), if winding { "nonzero" } else { "evenodd" }));
+            }
             crate::motifbend::MotifPiece::Copy(xf) => {
                 out.push_str(&format!("<g transform=\"{}\">", affine_attr(xf)));
                 for (sh, (fill, line)) in m.shapes.iter().zip(&paints) {
@@ -540,6 +545,60 @@ fn svg_letter_strokes(fl: &crate::text::FrameLayout, xf: Affine, bend: Option<(&
     }
 }
 
+/// An extrusion's faces as the screen draws them (vfx.rs's `extrusion_faces`), in the object's
+/// units (`xf` places them): each side sealed with a hairline of its own paint (a quarter of a
+/// point on the page), a shaded one as a gradient; the sides round its holes show through them.
+fn svg_extrusion_faces(faces: Vec<crate::vfx::ExtrusionFace>, xf: Affine, out: &mut String, defs: &mut String, next: &mut usize) {
+    let scale = xf.determinant().abs().sqrt().max(1e-6);
+    let at = affine_attr(xf);
+    let hair = 0.25 / scale;
+    for f in faces {
+        let d = bez_d(&f.path);
+        let (h, a) = svg_color(f.color);
+        if f.cap {
+            out.push_str(&format!("<path transform=\"{at}\" d=\"{d}\" fill=\"{h}\" fill-opacity=\"{a:.3}\" fill-rule=\"evenodd\"/>"));
+            continue;
+        }
+        let (paint, op) = match f.shaded {
+            Some((p0, p1, c1)) => {
+                *next += 1;
+                let id = format!("g{next}");
+                let (h1, a1) = svg_color(c1);
+                defs.push_str(&format!("<linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{:.3}\" y1=\"{:.3}\" x2=\"{:.3}\" y2=\"{:.3}\"><stop offset=\"0\" stop-color=\"{h}\" stop-opacity=\"{a:.3}\"/><stop offset=\"1\" stop-color=\"{h1}\" stop-opacity=\"{a1:.3}\"/></linearGradient>", p0.x, p0.y, p1.x, p1.y));
+                (format!("url(#{id})"), 1.0)
+            }
+            None => (h, a),
+        };
+        out.push_str(&format!("<path transform=\"{at}\" d=\"{d}\" fill=\"{paint}\" fill-opacity=\"{op:.3}\" stroke=\"{paint}\" stroke-opacity=\"{op:.3}\" stroke-width=\"{hair:.4}\" stroke-linejoin=\"round\"/>"));
+    }
+}
+
+/// A shape's extrusion as the screen draws it (render.rs): its faces behind the shape (`front`
+/// false), or in front of it, closed by the shape again at its far face (`fill` and `stroke`
+/// its SVG attributes); with `front`, its bevel round it too.
+#[allow(clippy::too_many_arguments)]
+fn svg_shape_extrusion(n: &Node, s: &ShapeData, fill: &str, stroke: &str, front: bool, out: &mut String, defs: &mut String, next: &mut usize) {
+    let Some(e) = n.vfx.extrude.as_ref() else { return };
+    let raw = s.geom.to_bez();
+    let local = if n.vfx.warps() { n.vfx.warp_path(&raw, s.local_bounds()) } else { raw };
+    let a = s.xf.a();
+    let tol = (0.1 / a.determinant().abs().sqrt().max(1e-6)).max(0.01);
+    let colour = s.fill.main_color();
+    if e.front == front {
+        let opaque = crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999;
+        svg_extrusion_faces(crate::vfx::extrusion_faces(&local, Some(&s.stroke), true, colour, opaque, e, tol), a, out, defs, next);
+        if let Some(far) = crate::vfx::extrusion_far(&local, Some(&s.stroke), e, tol).filter(|_| front) {
+            out.push_str(&format!("<path transform=\"{}\" d=\"{}\" {fill} {stroke} fill-rule=\"evenodd\"/>", affine_attr(a * far), bez_d(&local)));
+        }
+    }
+    if front {
+        for (p, c) in crate::vfx::bevel_faces(&local, true, colour, e, tol) {
+            let (h, op) = svg_color(c);
+            out.push_str(&format!("<path transform=\"{}\" d=\"{}\" fill=\"{h}\" fill-opacity=\"{op:.3}\"/>", affine_attr(a), bez_d(&p)));
+        }
+    }
+}
+
 /// A text's extrusion as the screen draws it (src/textfx.rs), in the text's units (`xf` places
 /// it): its faces behind the letters (`front` false), or in front of them, closed by the letters
 /// again at its far face; with `front`, its bevel round them too.
@@ -552,27 +611,7 @@ fn svg_text_extrusion(n: &Node, fl: &crate::text::FrameLayout, rect: kurbo::Rect
     let tol = (0.1 / scale).max(0.01);
     let at = affine_attr(xf);
     if e.front == front {
-        // Each side sealed with a hairline of its own paint (a quarter of a point on the page).
-        let hair = 0.25 / scale;
-        for f in crate::vfx::extrusion_faces(&letters, None, colour, opaque, e, tol) {
-            let d = bez_d(&f.path);
-            let (h, a) = svg_color(f.color);
-            if f.cap {
-                out.push_str(&format!("<path transform=\"{at}\" d=\"{d}\" fill=\"{h}\" fill-opacity=\"{a:.3}\" fill-rule=\"evenodd\"/>"));
-                continue;
-            }
-            let (paint, op) = match f.shaded {
-                Some((p0, p1, c1)) => {
-                    *next += 1;
-                    let id = format!("g{next}");
-                    let (h1, a1) = svg_color(c1);
-                    defs.push_str(&format!("<linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{:.3}\" y1=\"{:.3}\" x2=\"{:.3}\" y2=\"{:.3}\"><stop offset=\"0\" stop-color=\"{h}\" stop-opacity=\"{a:.3}\"/><stop offset=\"1\" stop-color=\"{h1}\" stop-opacity=\"{a1:.3}\"/></linearGradient>", p0.x, p0.y, p1.x, p1.y));
-                    (format!("url(#{id})"), 1.0)
-                }
-                None => (h, a),
-            };
-            out.push_str(&format!("<path transform=\"{at}\" d=\"{d}\" fill=\"{paint}\" fill-opacity=\"{op:.3}\" stroke=\"{paint}\" stroke-opacity=\"{op:.3}\" stroke-width=\"{hair:.4}\" stroke-linejoin=\"round\"/>"));
-        }
+        svg_extrusion_faces(crate::vfx::extrusion_faces(&letters, None, false, colour, opaque, e, tol), xf, out, defs, next);
         // In front: the letters again where it ends, with their strokes and fills.
         if let Some(far) = crate::vfx::extrusion_far(&letters, None, e, tol).filter(|_| front) {
             let fx = xf * far;
@@ -593,7 +632,7 @@ fn svg_text_extrusion(n: &Node, fl: &crate::text::FrameLayout, rect: kurbo::Rect
         }
     }
     if front {
-        for (p, c) in crate::vfx::bevel_faces(&letters, colour, e, tol) {
+        for (p, c) in crate::vfx::bevel_faces(&letters, false, colour, e, tol) {
             let (h, a) = svg_color(c);
             out.push_str(&format!("<path transform=\"{at}\" d=\"{}\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>", bez_d(&p)));
         }
@@ -626,7 +665,7 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
             let stroke = stroke_attrs(&s.stroke, bbox, defs, next);
             let d = bez_d(&s.geom.to_bez());
             out.push_str(&format!("<g id=\"{}\"{style}><path transform=\"{}\" d=\"{d}\" {fill} {stroke}/>", xml(&n.name), affine_attr(s.xf.a())));
-            svg_chart(c, s.xf.a(), out);
+            svg_chart(c, s.xf.a(), out, defs, next);
             out.push_str("</g>");
         }
         // A package (Pack): its printed area, then its dieline (bleed, creases and cut).
@@ -663,6 +702,16 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
                 }
                 o
             };
+            // An extrusion: its faces behind the shape (or in front of it, below), the shape's
+            // opacity and blend mode over them all.
+            let extruded = n.vfx.extrude.is_some();
+            let style = if extruded {
+                out.push_str(&format!("<g{style}>"));
+                svg_shape_extrusion(n, s, &fill, &stroke, false, out, defs, next);
+                String::new()
+            } else {
+                style.clone()
+            };
             if let Some((true, steps)) = &contour {
                 out.push_str(&contour_svg(steps));
             }
@@ -689,6 +738,10 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
             svg_appearance(n, &d, bbox, s.xf.a(), out, defs, next);
             if let Some((false, steps)) = &contour {
                 out.push_str(&contour_svg(steps));
+            }
+            if extruded {
+                svg_shape_extrusion(n, s, &fill, &stroke, true, out, defs, next);
+                out.push_str("</g>");
             }
         }
         Kind::Text(t) => {
@@ -886,8 +939,9 @@ fn svg_diagram(d: &crate::graph::Diagram, xf: Affine, style: &str, out: &mut Str
     out.push_str("</g>");
 }
 
-/// A chart as SVG: its filled and stroked pieces and its text (real text, in the chart's type).
-fn svg_chart(c: &crate::chart::Chart, xf: Affine, out: &mut String) {
+/// A chart as SVG: its filled and stroked pieces and its text (real text, in the chart's type),
+/// and the pictures between them (src/chartmore.rs).
+fn svg_chart(c: &crate::chart::Chart, xf: Affine, out: &mut String, defs: &mut String, next: &mut usize) {
     let Some(b) = c.built.as_ref() else { return };
     let colour = |c: Rgba| {
         let (h, a) = svg_color(c);
@@ -895,7 +949,23 @@ fn svg_chart(c: &crate::chart::Chart, xf: Affine, out: &mut String) {
     };
     let family = xml(&c.font);
     out.push_str(&format!("<g transform=\"{}\">", affine_attr(xf)));
-    for p in &b.prims {
+    let mut runs: Vec<&[crate::chart::Prim]> = vec![];
+    for piece in crate::chart::chartmore::pieces(b) {
+        match piece {
+            crate::chart::chartmore::Piece::Prims(ps) => runs.push(ps),
+            crate::chart::chartmore::Piece::Pic(path, paint) => {
+                svg_chart_prims(runs.drain(..).flatten(), &colour, &family, out);
+                let fill = paint_attr(paint, kurbo::Shape::bounding_box(path), defs, next, "fill");
+                out.push_str(&format!("<path d=\"{}\" {fill} stroke=\"none\"/>", bez_d(path)));
+            }
+        }
+    }
+    svg_chart_prims(runs.drain(..).flatten(), &colour, &family, out);
+    out.push_str("</g>");
+}
+
+fn svg_chart_prims<'a>(prims: impl Iterator<Item = &'a crate::chart::Prim>, colour: &dyn Fn(Rgba) -> String, family: &str, out: &mut String) {
+    for p in prims {
         match p {
             crate::chart::Prim::Fill { path, color } => out.push_str(&format!("<path d=\"{}\" fill={} fill-rule=\"evenodd\"/>", bez_d(path), colour(*color))),
             crate::chart::Prim::Line { path, color, width, dash } => {
@@ -903,6 +973,11 @@ fn svg_chart(c: &crate::chart::Chart, xf: Affine, out: &mut String) {
                 out.push_str(&format!("<path d=\"{}\" fill=\"none\" stroke={} stroke-width=\"{width:.2}\" stroke-linejoin=\"round\"{dash}/>", bez_d(path), colour(*color)));
             }
             crate::chart::Prim::Text(t) => {
+                // A text in a type of its own (src/charttext.rs).
+                if let Some(s) = crate::chart::charttext::svg(t, &colour) {
+                    out.push_str(&s);
+                    continue;
+                }
                 let anchor = if t.align < 0.25 {
                     "start"
                 } else if t.align > 0.75 {
@@ -923,7 +998,6 @@ fn svg_chart(c: &crate::chart::Chart, xf: Affine, out: &mut String) {
             }
         }
     }
-    out.push_str("</g>");
 }
 
 /// An object's fills and strokes added in Appearance, over its own, as more paths.
@@ -957,8 +1031,8 @@ pub fn svg_page(tab: &DocTab, i: usize) -> String {
         let (h, a) = svg_color(bg);
         body.push_str(&format!("<rect width=\"{:.3}\" height=\"{:.3}\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>", p.w, p.h));
     }
-    if let Some(m) = p.master.and_then(|m| tab.doc.masters.get(m)) {
-        for n in &m.layers {
+    if let Some(layers) = crate::formpages::master_layers(&tab.doc, p) {
+        for n in layers.iter() {
             svg_node(tab, n, &mut body, &mut defs, &mut next);
         }
     }

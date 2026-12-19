@@ -217,59 +217,7 @@ impl App {
                     }
                 });
             }
-            Dialog::FindReplace { find, replace, case, grep, found } => {
-                close = escape;
-                let bad = *grep && !find.is_empty() && crate::compose::grep_regex(find).is_none();
-                egui::Grid::new("findrep").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label("Buscar");
-                    ui.add(egui::TextEdit::singleline(find).desired_width(300.0).text_color_opt(bad.then_some(pal.warn))).tip(if *grep { "Un patrón: \\d+ cifras, \\s espacios, [A-Z]+ mayúsculas, (…) grupos" } else { "El texto tal cual" });
-                    ui.end_row();
-                    ui.label("Cambiar por");
-                    ui.add(egui::TextEdit::singleline(replace).desired_width(300.0)).tip(if *grep { "$1, $2… lo que halló cada grupo" } else { "El texto nuevo" });
-                    ui.end_row();
-                    ui.label("");
-                    ui.horizontal(|ui| {
-                        crate::theme::checkbox(ui, case, "Distinguir mayúsculas y minúsculas");
-                        crate::theme::checkbox(ui, grep, "GREP").tip("Buscar con patrones");
-                    });
-                    ui.end_row();
-                });
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if secondary(ui, "Cerrar") {
-                        close = true;
-                    }
-                    if secondary(ui, "Buscar siguiente") && !find.is_empty() && !bad {
-                        *found = if *grep { self.find_next_grep(find, *case, *found) } else { self.find_next(find, *case, *found) };
-                        if found.is_none() {
-                            self.notify("No se encontró el texto.", now);
-                        }
-                    }
-                    if primary(ui, &pal, "Cambiar todo") && !find.is_empty() && !bad {
-                        let n = if *grep { self.replace_all_grep(find, replace, *case) } else { self.replace_all(find, replace, *case) };
-                        self.notify(format!("{n} cambio{}.", if n == 1 { "" } else { "s" }), now);
-                    }
-                });
-            }
-            Dialog::InsertPages { count } => {
-                close = escape;
-                ui.horizontal(|ui| {
-                    ui.label("Lienzos");
-                    crate::theme::num_field!(ui, count, 1..=500, ui.add(crate::units::Num::new(count).range(1..=500)));
-                    ui.label("después de la actual");
-                });
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if secondary(ui, "Cancelar") {
-                        close = true;
-                    }
-                    if primary(ui, &pal, "Insertar") {
-                        let c = *count;
-                        self.add_pages(c);
-                        close = true;
-                    }
-                });
-            }
+            // «Buscar y cambiar» and «Insertar Lienzos» are Form's windows (src/formdialogs.rs).
             Dialog::GoToPage { page } => {
                 close = escape;
                 let n = self.tab().map(|t| t.pages().len()).unwrap_or(1);
@@ -289,24 +237,6 @@ impl App {
                             t.page = (p.max(1) - 1).min(n - 1);
                             t.need_fit = true;
                         }
-                        close = true;
-                    }
-                });
-            }
-            Dialog::Numbering { start } => {
-                close = escape;
-                ui.horizontal(|ui| {
-                    ui.label("Empezar en");
-                    crate::theme::num_field!(ui, start, 1..=9999, ui.add(crate::units::Num::new(start).range(1..=9999)));
-                });
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if secondary(ui, "Cancelar") {
-                        close = true;
-                    }
-                    if primary(ui, &pal, "Aplicar") {
-                        let s = *start;
-                        self.edit("Numeración", |t| t.doc.start_number = s);
                         close = true;
                     }
                 });
@@ -374,6 +304,10 @@ impl App {
                     ui.end_row();
                     ui.label("");
                     crate::theme::checkbox(ui, &mut opts.autosize, "El marco crece con su texto (ajuste automático de altura)");
+                    ui.end_row();
+                    // Form: balanced columns (src/formtext.rs).
+                    ui.label("");
+                    ui.add_enabled_ui(*columns > 1 && !opts.autosize, |ui| crate::theme::checkbox(ui, &mut opts.balance, "Equilibrar columnas").tip("Donde acaba la historia, sus columnas terminan a la misma altura"));
                     ui.end_row();
                 });
                 ui.add_space(12.0);
@@ -526,142 +460,4 @@ impl App {
         }
     }
 
-    fn find_next(&mut self, find: &str, case: bool, from: Option<(u64, usize, usize)>) -> Option<(u64, usize, usize)> {
-        let tab = self.tab()?;
-        let norm = |s: &str| if case { s.to_string() } else { s.to_lowercase() };
-        let needle = norm(find);
-        let mut seen_from = from.is_none();
-        let mut hit = None;
-        'outer: for s in &tab.doc.stories {
-            for (pi, p) in s.paras.iter().enumerate() {
-                let hay = norm(&p.text);
-                let mut start = 0usize;
-                while start <= hay.len() {
-                    let Some(b) = hay[start..].find(&needle) else { break };
-                    let byte = start + b;
-                    let ci = hay[..byte].chars().count();
-                    let here = (s.id, pi, ci);
-                    if seen_from {
-                        hit = Some(here);
-                        break 'outer;
-                    }
-                    if Some(here) == from {
-                        seen_from = true;
-                    }
-                    start = byte + needle.len().max(1);
-                }
-            }
-        }
-        let (sid, pi, ci) = hit?;
-        let frame = tab.doc.story(sid)?.frames.first().copied()?;
-        let len = find.chars().count();
-        let t = self.tab_mut()?;
-        t.text = Some(crate::app::TextEdit { node: frame, story: sid, caret: (pi, ci + len), anchor: (pi, ci) });
-        t.sel = vec![frame];
-        if let Some(p) = t.page_of(frame) {
-            t.page = p;
-        }
-        Some((sid, pi, ci))
-    }
-
-    /// The pattern as asked: without telling capitals apart unless `case`.
-    fn grep_for(find: &str, case: bool) -> Option<regex::Regex> {
-        crate::compose::grep_regex(&if case { find.to_string() } else { format!("(?i){find}") })
-    }
-
-    fn find_next_grep(&mut self, find: &str, case: bool, from: Option<(u64, usize, usize)>) -> Option<(u64, usize, usize)> {
-        let re = App::grep_for(find, case)?;
-        let tab = self.tab()?;
-        let mut seen_from = from.is_none();
-        let mut hit = None;
-        'outer: for s in &tab.doc.stories {
-            for (pi, p) in s.paras.iter().enumerate() {
-                for m in re.find_iter(&p.text) {
-                    if m.as_str().is_empty() {
-                        continue;
-                    }
-                    let ci = p.text[..m.start()].chars().count();
-                    let here = (s.id, pi, ci);
-                    if seen_from {
-                        hit = Some((here, m.as_str().chars().count()));
-                        break 'outer;
-                    }
-                    if Some(here) == from {
-                        seen_from = true;
-                    }
-                }
-            }
-        }
-        let ((sid, pi, ci), len) = hit?;
-        let frame = self.tab()?.doc.story(sid)?.frames.first().copied()?;
-        let t = self.tab_mut()?;
-        t.text = Some(crate::app::TextEdit { node: frame, story: sid, caret: (pi, ci + len), anchor: (pi, ci) });
-        t.sel = vec![frame];
-        if let Some(p) = t.page_of(frame) {
-            t.page = p;
-        }
-        Some((sid, pi, ci))
-    }
-
-    /// Every match of the pattern changed ($1… are its groups), each keeping its text's format.
-    fn replace_all_grep(&mut self, find: &str, replace: &str, case: bool) -> usize {
-        let Some(re) = App::grep_for(find, case) else { return 0 };
-        let replace = replace.to_string();
-        let mut total = 0usize;
-        self.edit("Cambiar todo (GREP)", |t| {
-            for s in &mut t.doc.stories {
-                for p in &mut s.paras {
-                    let text = p.text.clone();
-                    let mut edits: Vec<(usize, usize, String)> = vec![];
-                    for caps in re.captures_iter(&text) {
-                        let Some(m) = caps.get(0) else { continue };
-                        if m.as_str().is_empty() {
-                            continue;
-                        }
-                        let mut out = String::new();
-                        caps.expand(&replace, &mut out);
-                        let ci = text[..m.start()].chars().count();
-                        edits.push((ci, m.as_str().chars().count(), out));
-                    }
-                    for (ci, n, out) in edits.into_iter().rev() {
-                        let f = p.fmt_at(ci).clone();
-                        p.delete(ci, ci + n);
-                        p.insert(ci, &out, f);
-                        total += 1;
-                    }
-                }
-            }
-        });
-        total
-    }
-
-    fn replace_all(&mut self, find: &str, replace: &str, case: bool) -> usize {
-        let (find, replace) = (find.to_string(), replace.to_string());
-        let mut total = 0usize;
-        let loops = replace.to_lowercase().contains(&find.to_lowercase());
-        self.edit("Cambiar todo", |t| {
-            for s in &mut t.doc.stories {
-                for p in &mut s.paras {
-                    let mut from = 0usize;
-                    loop {
-                        let hay: String = if case { p.text.clone() } else { p.text.to_lowercase() };
-                        let needle = if case { find.clone() } else { find.to_lowercase() };
-                        let tail_start = hay.char_indices().nth(from).map(|(b, _)| b).unwrap_or(hay.len());
-                        let Some(b) = hay[tail_start..].find(&needle) else { break };
-                        let ci = hay[..tail_start + b].chars().count();
-                        let n = find.chars().count();
-                        let f = p.fmt_at(ci).clone();
-                        p.delete(ci, ci + n);
-                        p.insert(ci, &replace, f);
-                        from = ci + replace.chars().count();
-                        total += 1;
-                        if total > 100_000 || (loops && replace.is_empty()) {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        total
-    }
 }

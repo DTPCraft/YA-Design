@@ -698,6 +698,62 @@ página es el bastidor.
   editan con los mismos paneles Carácter y Párrafo de Draw; lo que su modelo no admite aparece
   atenuado. En Pixel, las herramientas y objetos vectoriales usan el relleno y trazado de Draw.
   Comprobación de anchos: 0 de 1648 pasos con algo que no cabe.
+- Chart: «Vista 3D» para los gráficos con ejes, circular, anillo, embudo, rectángulos y radial
+  (Isométrica, Perspectiva, Oblicua, Frontal; giro, inclinación, perspectiva, profundidad, luz,
+  suelo y paredes con cuadrícula; src/chart3d.rs), tarjeta «Estilos» con 9 estilos y acabado
+  (degradado, sombra, etiquetas con fondo, título, leyenda redonda; src/chartfinish.rs,
+  src/chartlook.rs). Los gráficos nuevos usan el estilo «Moderno»; los guardados no cambian.
+- Form: numeración y secciones, panel Lienzos con maestros y pliegos (arrastrar para ordenar y
+  para aplicar un maestro), anular elementos maestros, equilibrar columnas y «Encajar marco a
+  contenido» en marcos de texto, comprobación en vivo, vínculos de imágenes, «Buscar y cambiar»
+  completo e «Insertar Lienzos» (src/formpages.rs, formdialogs.rs, formcheck.rs, formtext.rs).
+- Board: formato de número, formato condicional, datos y resumen, importar CSV, ordenar y
+  filtrar y unas 100 funciones más. Code: evento de calendario y WhatsApp, hueco para logotipo
+  en el QR con comprobación, texto bajo el código y marco, «Comprobar lectura», serie de códigos.
+  Graph: «Línea de tiempo» y «Diagrama de carriles», esquinas redondeadas, líneas que esquivan
+  los nodos. Math: plantillas, fórmulas conocidas, numeración, copiar MathML, tabla de valores.
+  Trace: preparar la imagen, ajustes guardados, vectorizar varias imágenes, fusionar parecidos.
+- Deck: consola del presentador, vista general, pantalla negra, pausa, tira de vistas, PDF de
+  diapositivas, avance automático y web con deslizar y notas. Font: espaciado, interletrado,
+  características OpenType, letras acentuadas, importar SVG y vista previa. Pack: funda,
+  etiqueta colgante, hoja de producción con varios troqueles y exportación por capas (corte,
+  hendido, pegado, sangrado, registro). AI: acciones rápidas, biblioteca de indicaciones y
+  estados claros sin clave o sin conexión.
+- Stitch, revisado frente a los programas profesionales de bordado: satén con esquinas en
+  abanico y columnas anchas partidas, refuerzos por tipo o por ancho, rellenos tatami, filas de
+  satén, contornos y espiral con densidad variable, punto de cruz y festón, revisión del diseño
+  con mapa de densidad, cartas de hilos con nombres, bastidores, hoja de producción en PDF,
+  puntadas editables y «Quitar solapes» (src/stitchpro.rs, stitchcheck.rs, stitchlib.rs,
+  stitchsheet.rs, stitchcards.rs, stitchknock.rs).
+
+## Pedidos del 16 de diciembre de 2026, segunda tanda
+
+Hecho (unido el 19 de diciembre):
+- Chart: cada pieza (título, subtítulo, títulos y etiquetas de ejes, leyenda y cada entrada,
+  etiquetas de datos, notas) con su propio Carácter completo de Draw (familia y cualquier estilo
+  de la familia) y Párrafo (src/charttext.rs, src/chartplus.rs); clic en el Lienzo elige cada
+  pieza. Vista 3D con control de giro en el Lienzo (arrastrar gira e inclina, con la lectura de
+  los ángulos), luces Normal, Suave, Brillante, Metálico, Plástico y Mate, bisel y sombra en el
+  suelo; tipos nuevos «Rayos de sol» y «Medidor»; etiquetas en llamada, superposición de barras,
+  líneas de máximos y mínimos, tabla de datos y notas; galería «Estilos» arriba de las opciones
+  con temas de color y la tarjeta «Acabado».
+- Graph: el texto de cada nodo y de cada etiqueta de línea se compone con el motor de texto de
+  Draw (src/graphtext.rs): Carácter y Párrafo completos por nodo (pendiente de unir).
+- Extrusión: las caras se ven a través de los huecos de objetos combinados y de las letras
+  huecas, en el Lienzo, PDF, SVG y al crear contornos (src/vfx.rs, src/pulidotest.rs).
+- Board: marcadores de celdas nuevos (barras flotantes redondeadas, filas y columnas elegidas en
+  el color de acento, anillo de selección con brillo suave y tiradores, pestañas «+» para
+  insertar; src/tablepointer.rs).
+- Lápiz y tableta con presión (src/pressure.rs y vendor/winit en macOS): grosor variable en
+  Lápiz, Pincel vectorial, Línea, Pluma y Caligrafía; tamaño y opacidad en los pinceles de
+  Pixel; tarjeta «Presión del lápiz» (usar la presión, mínimo, sensibilidad). Probado con
+  presión simulada; falta probarlo con una tableta real.
+- Editor de motivos (src/motifedit.rs, src/motifkinds.rs): Caligrafía, Difusión, Arte, Pincel
+  y Mosaico (cinco casillas con vista previa de los objetos elegidos); «Crear motivo» y edición
+  al elegir un motivo de la lista «Motivo a lo largo del trazado».
+
+Pendiente: Gantt editable, 3D y galerías de Graph (en curso), imágenes en los gráficos,
+memoria para equipos modestos.
 
 ## Plataformas
 

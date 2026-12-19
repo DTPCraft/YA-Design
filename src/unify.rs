@@ -83,7 +83,7 @@ pub fn takes(what: &str) -> bool {
             "Tamaño" => t.size,
             "Color" => t.color,
             "Estilo" => t.style,
-            _ => false,
+            _ => crate::chartplus::para_row(what),
         },
     }
 }
@@ -160,55 +160,15 @@ impl Change {
     }
 }
 
-/// A chart's text as Draw's format: one piece's own, or the chart's (its labels' size and ink).
-/// Its family is the whole chart's.
+/// A chart's text as Draw's format: one piece's own (family and style too), or the whole
+/// chart's; every Carácter field acts on it (src/charttext.rs, src/chartplus.rs).
 pub fn chart_fmt(c: &Chart, part: Option<Part>) -> (CharFmt, Takes) {
-    let mut f = CharFmt { family: c.font.clone(), style: "Regular".into(), size: c.size, color: c.ink, ..CharFmt::default() };
-    let mut t = Takes { family: true, size: true, color: true, ..Takes::default() };
-    if let Some(p) = part {
-        let l = c.look(p);
-        // As the chart sets them: the title larger and bold, the legend and axis titles a little
-        // smaller.
-        let k = match p {
-            Part::Title => 1.45,
-            Part::Legend | Part::XTitle | Part::YTitle => 0.95,
-            _ => 1.0,
-        };
-        f.size = l.size.unwrap_or(c.size * k);
-        f.color = l.color.unwrap_or(c.ink);
-        f.style = plain_name(l.bold.unwrap_or(p == Part::Title), false).into();
-        t.style = true;
-    }
-    (f, t)
+    (c.char_fmt(part), Takes { family: true, style: true, size: true, color: true, align: Chart::para_takes(part).0 })
 }
 
 pub fn chart_set(c: &mut Chart, part: Option<Part>, ch: &Change) {
-    if let Some(f) = &ch.family {
-        c.font = f.clone();
-    }
-    match part {
-        Some(p) => {
-            let mut l = c.look(p);
-            if let Some((bold, _)) = ch.flags() {
-                l.bold = Some(bold);
-            }
-            if let Some(s) = ch.size {
-                l.size = Some(s);
-            }
-            if let Some(col) = ch.color {
-                l.color = Some(col);
-            }
-            c.set_look(p, l);
-        }
-        None => {
-            if let Some(s) = ch.size {
-                c.size = s;
-            }
-            if let Some(col) = ch.color {
-                c.ink = col;
-            }
-        }
-    }
+    let t = crate::chart::charttext::TextFmt { family: ch.family.clone(), style: ch.style.clone(), size: ch.size, color: ch.color, align: ch.align, ..Default::default() };
+    c.set_fmt(part, &t);
 }
 
 /// A diagram's node alignment (0 centre, 1 left, 2 right) as a paragraph's.
@@ -506,6 +466,9 @@ impl App {
 
     /// Draw's Carácter fields on the text of `h`, what it can't keep dimmed.
     pub(crate) fn host_character_of(&mut self, ui: &mut egui::Ui, h: Host) {
+        if let Host::Chart(id, part) = h {
+            return self.chart_character(ui, id, part);
+        }
         let Some((cf, _, t)) = self.host_formats(h) else { return };
         let unit = self.tab().map(|t| t.doc.units.text).unwrap_or(Unit::Pt);
         let mut v = cf.clone();
@@ -524,6 +487,9 @@ impl App {
     /// Draw's Párrafo fields on the text of `h`: its alignment, when it has paragraphs; the rest
     /// dimmed.
     pub(crate) fn host_paragraph_of(&mut self, ui: &mut egui::Ui, h: Host) {
+        if let Host::Chart(id, part) = h {
+            return self.chart_paragraph(ui, id, part);
+        }
         let Some((_, pf, t)) = self.host_formats(h) else { return };
         let unit = self.tab().map(|t| t.doc.units.text).unwrap_or(Unit::Pt);
         let mut v = pf.clone();

@@ -1191,6 +1191,8 @@ impl App {
                 if let Some(id) = node {
                     if let Some(n) = tab.doc.get_mut(*id) {
                         update_created(n, *tool, end, r);
+                        // Línea: its ends as wide as the pen pressed (src/pressure.rs).
+                        self.pressure.line_update(n, *tool);
                         if let (Some(us), Kind::Shape(s)) = (&user, &mut n.kind) {
                             let (g, xf) = crate::shapelib::shape_geom(us, r);
                             s.geom = g;
@@ -1230,10 +1232,12 @@ impl App {
                     tab.touch();
                 }
             }
-            Drag::Free { page, pts, .. } => {
+            Drag::Free { page, pts, tool } => {
                 let pt = self.to_page(*page, pos);
                 if pts.last().map(|l| (*l - pt).hypot() * zoom > 1.5).unwrap_or(true) {
                     pts.push(pt);
+                    // The pen's pressure there (src/pressure.rs).
+                    self.pressure.free_point(*tool, pts.len());
                 }
             }
             Drag::NodeEdit { node, sub, idx, part, start, orig } => {
@@ -1581,6 +1585,8 @@ impl App {
             Drag::Free { page, tool: t, pts } => {
                 if pts.len() >= 2 {
                     let (stroke0, fill0, vw) = (self.stroke.clone(), self.fill.clone(), self.shape_opts.vbrush_width);
+                    // Drawn with a pen: its pressure along the line, as width points.
+                    let pen = self.pressure.free_widths(t, &pts);
                     let tab = &mut self.docs[ai];
                     let acc = (1.2 / tab.zoom).max(0.2);
                     let path = fit_freehand(&pts, acc);
@@ -1597,6 +1603,7 @@ impl App {
                     } else {
                         StrokeStyle::solid(Rgba::BLACK, 1.0)
                     };
+                    let stroke = crate::pressure::with_widths(stroke, pen);
                     let name = match t {
                         Tool::VBrush => "Línea de pincel",
                         Tool::Calligraphic => "Línea caligráfica",
@@ -1936,7 +1943,9 @@ impl App {
         };
         let Some((x, y)) = self.layer_px(lid, pt) else { return };
         let pencil = tool == Tool::PixelPencil;
-        let bp = BrushParams { size: b.size, hardness: if pencil { 1.0 } else { b.hardness }, opacity: b.opacity, flow: if pencil { 1.0 } else { b.flow }, spacing: b.spacing, color: fg, mode, strength: b.strength };
+        // The pen's pressure: the dabs' size and opacity (src/pressure.rs).
+        let pen = self.pen_dabs(tool);
+        let bp = BrushParams { size: b.size, hardness: if pencil { 1.0 } else { b.hardness }, opacity: b.opacity, flow: if pencil { 1.0 } else { b.flow }, spacing: b.spacing, color: fg, mode, strength: b.strength, pen };
         let tab = &mut self.docs[self.active];
         let sel = tab.psel.clone();
         let Some(n) = tab.doc.get_mut(lid) else { return };

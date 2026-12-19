@@ -230,12 +230,14 @@ impl App {
                 // The chosen guide too: back to its own colour.
                 self.guide_ui.chosen = None;
             }
-            A::FindReplace => self.dialog = Some(Dialog::FindReplace { find: String::new(), replace: String::new(), case: false, grep: false, found: None }),
+            // «Buscar y cambiar» (src/formdialogs.rs).
+            A::FindReplace => self.open_find_dialog(),
             A::FillSelection => self.fill_pixel_selection(false, now),
             A::StrokeSelection => self.fill_pixel_selection(true, now),
             A::FreeTransform => self.set_tool(crate::tools::Tool::Move),
             A::AddPage => self.add_pages(1),
-            A::InsertPages => self.dialog = Some(Dialog::InsertPages { count: 2 }),
+            // How many, where and with which master (src/formdialogs.rs).
+            A::InsertPages => self.open_insert_dialog(),
             A::DuplicatePage => self.duplicate_page(),
             A::DeletePage => {
                 // A master can go even when it's the last one (the pages keep their setup).
@@ -280,6 +282,10 @@ impl App {
                     let i = t.page;
                     let origin = m.and_then(|m| t.doc.masters.get(m)).map(|m| m.origin);
                     if let Some(p) = t.doc.pages.get_mut(i) {
+                        // Another master: the copies of the old one's items stay as the page's own.
+                        if p.master != m {
+                            p.overrides.clear();
+                        }
                         p.master = m;
                         p.own_setup = false;
                         if let Some(o) = origin {
@@ -293,6 +299,9 @@ impl App {
             A::ApplyMasterAll(m) => self.edit("Aplicar el Lienzo Maestro a todos los Lienzos", |t| {
                 let origin = m.and_then(|m| t.doc.masters.get(m)).map(|m| m.origin);
                 for p in t.doc.pages.iter_mut() {
+                    if p.master != m {
+                        p.overrides.clear();
+                    }
                     p.master = m;
                     p.own_setup = false;
                     if let Some(o) = origin {
@@ -388,7 +397,12 @@ impl App {
                     p.guides.clear();
                 }
             }),
-            A::Numbering => self.dialog = Some(Dialog::Numbering { start: self.tab().map(|t| t.doc.start_number).unwrap_or(1) }),
+            // The section of the Lienzo in view (src/formdialogs.rs).
+            A::Numbering => {
+                let page = self.tab().map(|t| if t.masters_view { 0 } else { t.page }).unwrap_or(0);
+                self.open_section_dialog(page);
+            }
+            A::FormCmd(k) => self.form_cmd(k, now),
             // The chosen picture's pixels and canvas (not the Lienzo's).
             A::ImageSize | A::CanvasSize => {
                 let d = self.tab().and_then(|t| {
@@ -600,7 +614,7 @@ impl App {
             A::CompoundPath => self.compound(now),
             A::MakeSymbol => self.symbol_from_selection(now),
             A::MakePattern => self.pattern_from_selection(now),
-            A::MakeMotif => self.motif_from_selection(now),
+            A::MakeMotif => self.open_motif_creator(),
             A::MakeArrow => self.arrow_from_selection(now),
             A::TextOnPath => self.text_on_path(now),
             A::TextOffPath => self.text_off_path(now),

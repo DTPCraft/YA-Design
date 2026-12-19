@@ -1231,6 +1231,10 @@ impl App {
     }
 
     pub(crate) fn panel_preflight(&mut self, ui: &mut egui::Ui) {
+        // Form: the problems found live and the pictures' files (src/formcheck.rs).
+        if self.tab().is_some_and(|t| t.doc.kind == DocKind::Layout) {
+            return self.form_preflight_panel(ui);
+        }
         let pal = self.pal;
         let Some(tab) = self.tab() else { return };
         let mut issues: Vec<(String, Option<u64>, usize)> = vec![];

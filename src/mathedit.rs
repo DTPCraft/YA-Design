@@ -404,10 +404,28 @@ fn typst_el(el: &El, out: &mut String) {
                 .collect();
             if env == "cases" {
                 out.push_str(&format!("cases({}) ", cells.join(", ")));
+            } else if matches!(env.as_str(), "aligned" | "align" | "align*" | "split") {
+                // Typst's alignment: «&» where the cells meet, «\» between lines.
+                let lines: Vec<String> = rows
+                    .iter()
+                    .map(|r| {
+                        r.iter()
+                            .map(|c| {
+                                let mut s = String::new();
+                                typst_row(c, &mut s);
+                                s.trim().to_string()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" & ")
+                    })
+                    .collect();
+                out.push_str(&format!("{} ", lines.join(" \\ ")));
             } else {
                 let delim = match env.as_str() {
                     "bmatrix" => "delim: \"[\", ",
+                    "Bmatrix" => "delim: \"{\", ",
                     "vmatrix" => "delim: \"|\", ",
+                    "Vmatrix" => "delim: \"||\", ",
                     "matrix" => "delim: #none, ",
                     _ => "",
                 };
@@ -594,14 +612,24 @@ impl Reader {
                             a.iter().map(|e| if let El::Ch(c) = e { *c } else { ' ' }).collect()
                         };
                         let mut rows: Vec<Vec<Row>> = vec![vec![]];
+                        // Rows with nothing written in them (what a last «\\» leaves) go; an empty
+                        // group «{}» is something written (a slot to fill in).
+                        let mut blank: Vec<bool> = vec![true];
                         loop {
+                            let before = self.i;
                             let cell = self.row(&[]);
+                            if self.s[before..self.i].iter().any(|c| !c.is_whitespace()) {
+                                if let Some(b) = blank.last_mut() {
+                                    *b = false;
+                                }
+                            }
                             rows.last_mut().unwrap().push(cell);
                             if self.peek() == Some('&') {
                                 self.i += 1;
                             } else if self.starts("\\\\") {
                                 self.i += 2;
                                 rows.push(vec![]);
+                                blank.push(true);
                             } else if self.starts("\\end") {
                                 self.command();
                                 self.arg();
@@ -610,7 +638,12 @@ impl Reader {
                                 break;
                             }
                         }
-                        rows.retain(|r| !r.is_empty() && !(r.len() == 1 && r[0].is_empty()));
+                        let mut k = 0;
+                        rows.retain(|r| {
+                            let b = blank.get(k).copied().unwrap_or(true);
+                            k += 1;
+                            !r.is_empty() && !(r.len() == 1 && r[0].is_empty() && b)
+                        });
                         let cols = rows.iter().map(|r| r.len()).max().unwrap_or(1);
                         for row in &mut rows {
                             row.resize(cols, vec![]);

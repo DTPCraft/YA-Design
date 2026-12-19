@@ -263,6 +263,8 @@ impl App {
                 segmented(ui, &pal, &mut code.eyes, &[(0, "Cuadradas"), (1, "Redondeadas"), (2, "Circulares")], ui.available_width());
             }
         });
+        // The logo area and frame, the reading check and the series (codeplus.rs).
+        self.code_extras(ui, &mut code, ink, target, &built);
         ui.add_space(4.0);
         let mut place = false;
         let mut curves = false;

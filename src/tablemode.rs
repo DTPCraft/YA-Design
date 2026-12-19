@@ -298,19 +298,10 @@ impl App {
         true
     }
 
-    /// The chosen cells on the Lienzo: tinted, with a frame round them.
+    /// The chosen cells on the Lienzo: tinted, with a ring and handles round them
+    /// (tablepointer.rs).
     pub(crate) fn paint_cells(&self, painter: &egui::Painter, view: egui::Rect) {
-        let Some((id, a, b, c, d)) = self.cell_range() else { return };
-        let Some((t, xf, page)) = self.table_of(id) else { return };
-        let Some(tab) = self.tab() else { return };
-        if !tab.sel.contains(&id) {
-            return;
-        }
-        let r = kurbo::Rect::new(t.col_x(b), t.row_y(a), t.col_x(d + 1), t.row_y(c + 1));
-        let q: Vec<Pos2> = [Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)].iter().map(|p| crate::canvas::page_to_screen(tab, view, page, xf * *p)).collect();
-        let accent = self.pal.accent;
-        painter.add(egui::Shape::convex_polygon(q.clone(), accent.gamma_multiply(0.14), Stroke::NONE));
-        painter.add(egui::Shape::closed_line(q, Stroke::new(2.0, accent)));
+        self.paint_cell_ring(painter, view);
     }
 
     /// Typing into a cell on the Lienzo: a field over it, with the cell's text (a formula as
@@ -662,6 +653,7 @@ impl App {
                         self.cell_typing = None;
                     }
                 }
+                self.board_import_button(ui);
             });
             // Its header rows (and their colours), splitting, alternate rows and background:
             // dimmed with no table chosen.
@@ -816,6 +808,8 @@ impl App {
         self.cell_props_card(ui, id, &t0, range);
         // Draw's Carácter and Párrafo on the chosen cells, or the whole table (src/unify.rs).
         self.host_text_cards(ui);
+        // Number format, conditional formatting and the data's summary and CSV (boardui2.rs).
+        self.board_extras(ui, id, &t0, range);
         // The chosen cell's picture or graphic: its fit, size, turn, slant, flips, place and mask.
         if let Some((r, c, _, _)) = range {
             let (r, c) = t0.anchor(r, c);

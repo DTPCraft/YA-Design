@@ -11,16 +11,12 @@ use crate::theme::Tip;
 /// What the panel asks for after drawing (it can't while the stroke is being edited).
 pub enum StrokeAsk {
     EditArrow(u8),
-    MotifFromSelection,
+    /// The motif editor on this motif (src/motifedit.rs).
+    EditMotif(Box<Motif>),
+    /// The motif editor for a new motif («Crear motivo»).
+    NewMotif,
     /// An arrowhead (and node marker) made from the objects chosen.
     ArrowFromSelection,
-}
-
-/// The built-in motifs and the document's.
-pub fn motif_choices(lib: &StrokeLibrary) -> Vec<Motif> {
-    let mut out: Vec<Motif> = builtin_motifs();
-    out.extend(lib.motifs.iter().cloned());
-    out
 }
 
 /// A line's arrowhead or marker as shown: its own marker, or its built-in arrowhead.
@@ -94,85 +90,10 @@ impl App {
             ask = Some(StrokeAsk::ArrowFromSelection);
         }
         // The rough edge is in «Dibujo», after «Línea».
-        // Motifs along the line.
+        // Motifs along the line, of every kind, with their editor (src/motifedit.rs).
         ui.add_space(2.0);
-        if crate::theme::fold_header(ui, &pal, "stroke-motif", "Motivo a lo largo del trazado", st.motif.is_some()) {
-            let motifs = motif_choices(lib);
-            let mut on = st.motif.is_some();
-            if crate::theme::checkbox(ui, &mut on, RichText::new("Motivos en vez de la línea").size(12.0)).changed() {
-                st.motif = if on { motifs.first().cloned() } else { None };
-            }
-            if let Some(m) = &mut st.motif {
-                let name = if m.name.is_empty() { "Motivo".to_string() } else { m.name.clone() };
-                crate::theme::combo("stroke-motif-pick").width(200.0).selected_text(name).show_ui(ui, |ui| {
-                    for c in &motifs {
-                        if ui.selectable_label(c.name == m.name && c.shapes == m.shapes, &c.name).clicked() {
-                            // A new motif keeps how it goes along the line.
-                            let keep = (m.mode, m.size, m.spacing, m.rotate, m.scatter, m.jitter, m.keep_line, m.tint);
-                            *m = c.clone();
-                            if !c.name.is_empty() && lib.motifs.iter().any(|x| x.name == c.name) {
-                                (m.mode, m.size, m.spacing, m.rotate, m.scatter, m.jitter, m.keep_line, m.tint) = keep;
-                            }
-                        }
-                    }
-                });
-                let w = ui.available_width();
-                crate::theme::segmented(ui, &pal, &mut m.mode, &[(MotifMode::Repeat, "Repetir"), (MotifMode::Stretch, "Estirar"), (MotifMode::Scatter, "Dispersar")], w);
-                crate::theme::pslider(ui, "Tamaño", &mut m.size, 0.2..=30.0, "×", 1, false).tip("El alto del motivo, en grosores de línea");
-                if m.mode != MotifMode::Stretch {
-                    crate::theme::pslider(ui, "Espaciado", &mut m.spacing, -0.6..=4.0, "", 2, false).tip("El hueco entre copias, en largos de copia");
-                }
-                if m.mode == MotifMode::Scatter {
-                    crate::theme::pslider(ui, "Dispersión", &mut m.scatter, 0.0..=5.0, "", 2, false).tip("Lo lejos que se apartan las copias de la línea");
-                    crate::theme::pslider(ui, "Variación", &mut m.jitter, 0.0..=1.0, "", 2, false).tip("Cuánto cambian el tamaño y el giro de cada copia");
-                    let mut seed = m.seed as f64;
-                    if crate::theme::pslider(ui, "Semilla", &mut seed, 0.0..=99.0, "", 0, false).changed() {
-                        m.seed = seed as u32;
-                    }
-                }
-                ui.horizontal_wrapped(|ui| {
-                    crate::theme::checkbox(ui, &mut m.rotate, RichText::new("Gira con la línea").size(12.0));
-                    ui.add_space(8.0);
-                    crate::theme::checkbox(ui, &mut m.keep_line, RichText::new("Línea debajo").size(12.0));
-                    ui.add_space(8.0);
-                    crate::theme::checkbox(ui, &mut m.tint, RichText::new("Color del trazado").size(12.0));
-                });
-                // Its own colours, each one editable (they change everywhere it's used in the motif).
-                if !m.tint && m.image.is_none() {
-                    let mut colours: Vec<Rgba> = vec![];
-                    for s in &m.shapes {
-                        for p in [Some(&s.fill), s.stroke.as_ref().map(|x| &x.0)].into_iter().flatten() {
-                            if let Paint::Solid(c) = p {
-                                if !colours.contains(c) && colours.len() < 6 {
-                                    colours.push(*c);
-                                }
-                            }
-                        }
-                    }
-                    if !colours.is_empty() {
-                        ui.label(RichText::new("Colores del motivo").size(11.0).color(pal.muted)).tip("Cada color del motivo; cámbialo y cambia en todas sus partes");
-                        for (i, c0) in colours.iter().enumerate() {
-                            let mut c = *c0;
-                            let changed = ui.push_id(("motif-colour", i), |ui| crate::colorui::edit(ui, &mut c)).inner;
-                            if changed && c != *c0 {
-                                for s in &mut m.shapes {
-                                    if s.fill == Paint::Solid(*c0) {
-                                        s.fill = Paint::Solid(c);
-                                    }
-                                    if let Some((p, _)) = &mut s.stroke {
-                                        if *p == Paint::Solid(*c0) {
-                                            *p = Paint::Solid(c);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if ui.button("Crear motivo con la selección").tip("Los objetos elegidos se guardan en el documento como motivo para líneas").clicked() {
-                ask = Some(StrokeAsk::MotifFromSelection);
-            }
+        if let Some(a) = self.motif_fold(ui, st, lib) {
+            ask = Some(a);
         }
         ask
     }

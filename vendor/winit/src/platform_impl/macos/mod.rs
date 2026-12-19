@@ -11,6 +11,8 @@ mod ffi;
 mod menu;
 mod monitor;
 mod observer;
+// YA! Design: a graphics tablet's pressure and tilt.
+mod tablet;
 mod view;
 mod window;
 mod window_delegate;
@@ -23,6 +25,7 @@ pub(crate) use self::event_loop::{
     PlatformSpecificEventLoopAttributes,
 };
 pub(crate) use self::monitor::{MonitorHandle, VideoModeHandle};
+pub use self::tablet::take_tablet_samples;
 pub(crate) use self::window::WindowId;
 pub(crate) use self::window_delegate::PlatformSpecificWindowAttributes;
 use crate::event::DeviceId as RootDeviceId;

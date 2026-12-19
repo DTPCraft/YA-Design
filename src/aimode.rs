@@ -290,6 +290,8 @@ fn colour(v: &Value) -> Option<Option<Rgba>> {
 pub struct ChatLine {
     pub mine: bool,
     pub text: String,
+    /// The quick action this answer is the result of (it offers Insertar, Reemplazar, Copiar).
+    pub action: Option<crate::aimore::QuickAction>,
 }
 
 /// The assistant's conversation and settings.
@@ -309,6 +311,8 @@ pub struct AiState {
     pub rounds: u8,
     pub show_settings: bool,
     pub error: Option<String>,
+    /// Quick actions, the prompt library and the service's state (src/aimore.rs).
+    pub more: crate::aimore::AiMore,
 }
 
 impl App {
@@ -402,7 +406,12 @@ impl App {
     }
 
     /// Sends the conversation to the model (in the background).
-    fn ai_request(&mut self) {
+    pub(crate) fn ai_request(&mut self) {
+        // Checks never reach a service: its answer is made here (src/aimore.rs).
+        if std::env::var_os("YADESIGN_TEST").is_some() {
+            self.ai_fake_request();
+            return;
+        }
         let cfg = self.ai_cfg();
         let Some(key) = read_key(cfg.provider).or_else(|| (cfg.provider == Provider::OpenAi && !cfg.base_url.contains("openai.com")).then(String::new)) else {
             self.ai.error = Some("Falta la clave del servicio: escríbela en Ajustes del asistente.".into());
@@ -438,13 +447,21 @@ impl App {
 
     /// What the person wrote goes to the model.
     fn ai_send(&mut self, text: String) {
-        let text = text.trim().to_string();
-        if text.is_empty() || self.ai.busy {
+        self.ai.more.pending = None;
+        self.ai_send_as(text.clone(), text);
+    }
+
+    /// `prompt` goes to the model while the conversation shows `shown` (a quick action sends
+    /// the chosen text but shows only what was asked).
+    pub(crate) fn ai_send_as(&mut self, shown: String, prompt: String) {
+        let (shown, prompt) = (shown.trim().to_string(), prompt.trim().to_string());
+        if prompt.is_empty() || self.ai.busy {
             return;
         }
-        self.ai.chat.push(ChatLine { mine: true, text: text.clone() });
-        self.ai.messages.push(json!({"role": "user", "content": text}));
+        self.ai.chat.push(ChatLine { mine: true, text: shown, action: None });
+        self.ai.messages.push(json!({"role": "user", "content": prompt}));
         self.ai.rounds = 0;
+        self.ai.more.problem = None;
         self.ai_request();
     }
 
@@ -465,11 +482,18 @@ impl App {
         let v = match res {
             Ok(v) => v,
             Err(e) => {
-                self.ai.error = Some(e);
+                // A lost connection or a key the service refuses are told apart (and the last
+                // request can be tried again).
+                let (msg, st) = crate::aimore::explain_error(&e);
+                self.ai.more.problem = (st != crate::aimore::Status::Ready).then_some(st);
+                self.ai.more.pending = None;
+                self.ai.error = Some(msg);
                 return;
             }
         };
+        self.ai.more.problem = None;
         let provider = self.ai_cfg().provider;
+        let action = self.ai.more.pending;
         let mut calls: Vec<(String, String, Value)> = vec![];
         match provider {
             Provider::Anthropic => {
@@ -478,7 +502,7 @@ impl App {
                     match b.get("type").and_then(|t| t.as_str()) {
                         Some("text") => {
                             if let Some(t) = b.get("text").and_then(|t| t.as_str()).filter(|t| !t.trim().is_empty()) {
-                                self.ai.chat.push(ChatLine { mine: false, text: t.trim().to_string() });
+                                self.ai.chat.push(ChatLine { mine: false, text: t.trim().to_string(), action });
                             }
                         }
                         Some("tool_use") => calls.push((b["id"].as_str().unwrap_or("").to_string(), b["name"].as_str().unwrap_or("").to_string(), b["input"].clone())),
@@ -490,7 +514,7 @@ impl App {
             Provider::OpenAi => {
                 let msg = v.pointer("/choices/0/message").cloned().unwrap_or(json!({}));
                 if let Some(t) = msg.get("content").and_then(|t| t.as_str()).filter(|t| !t.trim().is_empty()) {
-                    self.ai.chat.push(ChatLine { mine: false, text: t.trim().to_string() });
+                    self.ai.chat.push(ChatLine { mine: false, text: t.trim().to_string(), action });
                 }
                 for c in msg.get("tool_calls").and_then(|c| c.as_array()).into_iter().flatten() {
                     let args = c.pointer("/function/arguments").and_then(|a| a.as_str()).and_then(|a| serde_json::from_str(a).ok()).unwrap_or(json!({}));
@@ -500,6 +524,7 @@ impl App {
             }
         }
         if calls.is_empty() {
+            self.ai.more.pending = None;
             return;
         }
         let mut results: Vec<(String, String)> = vec![];
@@ -762,7 +787,9 @@ impl App {
         let mut cfg = self.ai_cfg();
         let before = (cfg.provider, cfg.model.clone(), cfg.openai_model.clone(), cfg.base_url.clone());
         if self.ai.key_known.map(|k| k.0) != Some(cfg.provider) {
-            self.ai.key_known = Some((cfg.provider, read_key(cfg.provider).is_some()));
+            // Checks never look in the keychain: no key, unless the check says otherwise.
+            let known = std::env::var_os("YADESIGN_TEST").is_none() && read_key(cfg.provider).is_some();
+            self.ai.key_known = Some((cfg.provider, known));
         }
         let has_key = self.ai.key_known.is_some_and(|k| k.1);
         let w = ui.available_width();
@@ -785,9 +812,13 @@ impl App {
                         self.ai.error = None;
                         self.ai.rx = None;
                         self.ai.busy = false;
+                        self.ai.more.problem = None;
+                        self.ai.more.pending = None;
                     }
                 });
             });
+            // How the service is: ready, without a key, offline, thinking.
+            self.ai_status_row(ui);
             if self.ai.show_settings || !has_key {
                 ui.add_space(4.0);
                 crate::theme::segmented(ui, &pal, &mut cfg.provider, &[(Provider::Anthropic, "Claude (Anthropic)"), (Provider::OpenAi, "Otro modelo")], ui.available_width());
@@ -841,9 +872,13 @@ impl App {
             self.ai.cfg = Some(cfg.clone());
             self.ai.key_known = None;
         }
+        // Quick actions on what is chosen.
+        self.ai_actions_card(ui);
         // The conversation.
         let input_h = 118.0;
         let chat_h = (ui.available_height() - input_h - 30.0).max(160.0);
+        let (can_replace, can_insert) = self.tab().map(|t| (crate::aimore::single_text(t).is_some(), true)).unwrap_or((false, false));
+        let mut line_act: Option<crate::aimore::LineAct> = None;
         egui::Frame::NONE.fill(pal.card).corner_radius(10.0).inner_margin(8.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::ScrollArea::vertical().id_salt("ai-chat").max_height(chat_h).min_scrolled_height(chat_h).stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
@@ -866,7 +901,17 @@ impl App {
                     ui.with_layout(layout, |ui| {
                         egui::Frame::NONE.fill(bg).corner_radius(9.0).inner_margin(egui::Margin::symmetric(9, 6)).show(ui, |ui| {
                             ui.set_max_width(ui.available_width() * 0.86);
-                            ui.add(egui::Label::new(RichText::new(&line.text).size(12.5).color(fg)).wrap().selectable(true));
+                            // A list of headlines shows as its items, each with its own buttons.
+                            let list = line.action == Some(crate::aimore::QuickAction::Headlines) && !crate::aimore::list_items(&line.text).is_empty();
+                            if !list {
+                                ui.add(egui::Label::new(RichText::new(&line.text).size(12.5).color(fg)).wrap().selectable(true));
+                            }
+                            // What an answer can do with the document: insert, replace, copy.
+                            if !line.mine && line.action.is_some() {
+                                if let Some(a) = crate::aimore::line_buttons(ui, &pal, &line.text, line.action, can_replace, can_insert) {
+                                    line_act = Some(a);
+                                }
+                            }
                         });
                     });
                     ui.add_space(4.0);
@@ -882,6 +927,9 @@ impl App {
                 }
             });
         });
+        if let Some(a) = line_act {
+            self.ai_line_act(&ctx, a);
+        }
         ui.add_space(6.0);
         let mut send = false;
         let hint = crate::keys::os("Escribe aquí… (⌘ Intro envía)");
@@ -903,5 +951,7 @@ impl App {
             let text = std::mem::take(&mut self.ai.input);
             self.ai_send(text);
         }
+        // The prompts the person keeps.
+        self.ai_library_card(ui);
     }
 }

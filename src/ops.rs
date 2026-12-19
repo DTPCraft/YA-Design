@@ -1082,12 +1082,15 @@ impl App {
         self.edit("Duplicar Lienzo", |t| {
             let i = t.page;
             let Some(mut p) = t.pages().get(i).cloned() else { return };
+            let old = p.clone();
             let mut next = t.doc.next_id + 1;
             p.id = next;
             next += 1;
             for l in &mut p.layers {
                 l.reassign_ids(&mut next);
             }
+            // Its overridden master items stay overridden by its own copies; no section of its own.
+            crate::formpages::after_duplicate(&old, &mut p);
             t.doc.next_id = next;
             let ids: Vec<u64> = p.layers.iter().map(|l| l.id).collect();
             let masters = t.masters_view;
@@ -1143,7 +1146,10 @@ impl App {
     pub fn fit_content(&mut self, f: Fit) {
         let Some(tab) = self.tab() else { return };
         let ids = tab.sel.clone();
+        // Text frames as tall as their text (src/formtext.rs).
+        let heights = if f == Fit::FrameToContent { crate::formtext::fit_heights(&tab.doc, &self.fonts, &tab.layouts, &ids) } else { vec![] };
         self.edit("Encaje", |t| {
+            crate::formtext::set_heights(&mut t.doc, &heights);
             for id in ids {
                 let Some(n) = t.doc.get_mut(id) else { continue };
                 let Kind::Shape(s) = &n.kind else { continue };

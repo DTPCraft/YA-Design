@@ -58,6 +58,10 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         Ok(t) if t.starts_with("tool:") || t.starts_with("palette:") || matches!(t, "guides" | "seltext" | "widths" | "startform" | "docsetup" | "textframe" | "canvassize" | "imagesize" | "pages" | "tracecurves" | "traceresult" | "traceapply" | "traceplace" | "textpath" | "tabruler" | "fillgizmo" | "gradmove" | "arrowedit" | "strokepanel" | "dashes" | "effects" | "repeat" | "repeatgrid" | "scrollstrips" | "graphkinds" | "graphedit" | "graphtype" | "graphexpand" | "chartkinds" | "chartdata" | "chartsel" | "chartpart" | "chartexpand" | "graphline" | "graphmove" | "tablemode" | "tabledialog" | "tablestyles" | "overflow" | "cornerlines" | "linepatterns" | "fxwarp" | "stylecolor" | "threads" | "gradplus" | "stepper" | "packkinds" | "pack3d" | "stitchsample" | "stitchsim" | "stitchdesign" | "stitchkinds" | "chartframe" | "graphframe" | "arrowmade" | "arrowmenu" | "arrowmenupic" | "objmenu" | "objmenupic" | "cornereditor" | "cornercustom" | "outlinefit") || t.starts_with("pack3d:") || t.starts_with("graphshow:") => return,
         // Math mode reading a picture, and its Fórmula tool: mathui.rs does the steps.
         Ok(t) if t.starts_with("math") => return,
+        // The secondary modes' later additions (src/modulos1test.rs).
+        Ok(t) if t.starts_with("m1:") => return,
+        // Deck, Font, Pack and AI: src/modulos2test.rs prepares each capture.
+        Ok(t) if t.starts_with("m2-") => return,
         // Pixel's pictures with layers send their own events (src/picture.rs, src/nestedtest.rs).
         Ok(t) if t.starts_with("pic") || t.starts_with("anid") => return,
         // The tab ruler (topbar.rs types in the first text frame): =tabdrag takes the first tab
@@ -111,6 +115,9 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         Ok(t) if t.starts_with("mezclar") || t.starts_with("orient") || t.starts_with("pagedrag") || t.starts_with("corte") || t.starts_with("generador") || t.starts_with("trazotexto") => return,
         // The Pen and the node operations send their own events (src/pennodes.rs).
         Ok(t) if t.starts_with("pluma:") => return,
+        Ok(t) if crate::chartlook::is_test(t) => return,
+        // The motif editor's screenshots drive themselves (src/motifedit.rs).
+        Ok(t) if t.starts_with("motivos") => return,
         Ok("pixelview") => {
             // The Pixels view button, then the Zoom tool on the badge three times.
             let (view, badge) = (p(1264.0, 16.0), p(840.0, 256.0));
@@ -345,6 +352,8 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         // (src/fontmode.rs) only opens a window.
         Ok("guiderot" | "guidemenu" | "guideeditor" | "guideline" | "guidefont" | "guideobjmenu" | "guidectx" | "guidenames" | "guidedeselect" | "fontfamily") => return,
         Ok(t) if crate::storyeditor::is_test(t) => return,
+        // Form's review captures take their own steps (src/formtest.rs).
+        Ok(t) if t.starts_with("formrev:") => return,
         Ok("modes") => {
             let bar = p(396.0, 16.0);
             match frame {
@@ -1235,7 +1244,7 @@ pub fn run() -> bool {
         let mut pm = base.clone();
         let mut sb = crate::raster::StrokeBuf::new(pm.clone());
         sb.clone_offset = (20.0, 10.0);
-        let bp = crate::raster::BrushParams { size: 20.0, hardness: 0.5, opacity: 1.0, flow: 1.0, spacing: 0.1, color: Rgba::hex(0x00FF00), mode, strength: 1.0 };
+        let bp = crate::raster::BrushParams { size: 20.0, hardness: 0.5, opacity: 1.0, flow: 1.0, spacing: 0.1, color: Rgba::hex(0x00FF00), mode, strength: 1.0, pen: None };
         for i in 0..20 {
             crate::raster::stroke_to(&mut pm, &mut sb, 20.0 + i as f32 * 5.0, 60.0, &bp, &|_, _| 1.0);
         }
@@ -2067,7 +2076,8 @@ fn pack_stitch_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     let closed = n.cuts.iter().any(|c| matches!(c.elements().last(), Some(kurbo::PathEl::ClosePath)));
     let view = crate::pack::View3d { fold: 1.0, yaw: -34.0, pitch: 22.0, outside: Rgba::WHITE, inside: Rgba::hex(0xDDDDDD) };
     let drawn = crate::pack::render_3d(&n, &view, None, 160, 120).is_some_and(|pm| pm.pixels().iter().filter(|c| c.alpha() > 0).count() > 2000);
-    let (dxf, pdf, svg) = (crate::pack::dxf(&n), crate::pack::pdf(&n, &p), crate::pack::svg_file(&n, &p));
+    let (art, opts) = (crate::packmore::art_single(&n, &p, &Default::default()), crate::packmore::ExportOpts::default());
+    let (dxf, pdf, svg) = (crate::packmore::art_dxf(&art, &opts), crate::packmore::art_pdf(&art, &opts), crate::packmore::art_svg(&art, &opts));
     let exports = dxf.contains("CORTE") && dxf.contains("HENDIDO") && dxf.ends_with("EOF\n") && pdf.starts_with(b"%PDF-") && pdf.windows(6).any(|w| w == b"/Corte") && pdf.ends_with(b"%%EOF\n") && svg.contains("id=\"Corte\"") && svg.contains("id=\"Hendido\"");
     check(&format!("envases: caja de solapas con su corte cerrado, plegada en 3D y troquel en PDF, DXF y SVG (corte {closed}, 3D {drawn}, archivos {exports})"), closed && drawn && exports, r);
     // Stitch: a filled square becomes rows of fill inside it, and the machine files read back.
@@ -3158,6 +3168,8 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     }
     for (n, ok) in crate::storyeditor::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::unifytest::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
     // Generador de formas: regions, joining and taking away, lines and gaps.
     for (name, ok) in crate::shapebuilder::self_checks() {
         check(&name, ok, r);
@@ -3171,11 +3183,16 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
         check(&name, ok, r);
     }
     pack_stitch_checks(fonts, r);
+    for (n, ok) in crate::modulos2test::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::stitchtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::filters_more::selftest_checks() { check(&n, ok, r); }
+    for (n, ok) in crate::modulos1test::selftest_checks(fonts) { check(&n, ok, r); }
     trace_checks(r);
     trace_subpixel_check(r);
     graph_checks(fonts, r);
     chart_checks(fonts, r);
+    for (n, ok) in crate::chartlook::self_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::chartplus::self_checks(fonts) { check(&n, ok, r); }
     for (name, ok) in crate::mathocr::samples::checks() {
         check(&name, ok, r);
     }
@@ -3186,6 +3203,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
         check(&name, ok, r);
     }
     for (n, ok) in crate::nestedtest::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::pulidotest::selftest_checks(fonts) { check(&n, ok, r); }
     // Pixel: live adjustments and filters, channels and colour spaces (src/pixfx.rs).
     for (n, ok) in crate::pixfx::selftest_checks(fonts) {
         check(&n, ok, r);
@@ -3194,6 +3212,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     cut_fit_checks(r);
     exact_cut_checks(fonts, r);
     motif_bend_checks(fonts, r);
+    for (n, ok) in crate::motifedit::selftest_checks(fonts) { check(&n, ok, r); }
     onpath_checks(fonts, r);
     text_contour_checks(fonts, r);
     // A rectangle turned 30°: its box turns with it, and scaling along its own sides changes its

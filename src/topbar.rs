@@ -1082,7 +1082,15 @@ impl App {
         let p = ui.painter();
         if self.settings.info_bar {
             let k = tab.doc.unit.pts(tab.doc.dpi);
-            let mut text = if tab.masters_view { "Lienzos maestros".to_string() } else { format!("Lienzo {} de {}", tab.page + 1, tab.pages().len()) };
+            // A Lienzo numbered otherwise than by its place (sections) shows its own number too.
+            let own = if tab.doc.kind == crate::model::DocKind::Layout { crate::formpages::label(&tab.doc, tab.page) } else { String::new() };
+            let mut text = if tab.masters_view {
+                "Lienzos maestros".to_string()
+            } else if !own.is_empty() && own != (tab.page + 1).to_string() {
+                format!("Lienzo {own} ({} de {})", tab.page + 1, tab.pages().len())
+            } else {
+                format!("Lienzo {} de {}", tab.page + 1, tab.pages().len())
+            };
             text.push_str(&format!("  ·  {:.0} %", tab.zoom * 100.0));
             if let Some((pg, p)) = self.cursor_pt {
                 let z = tab.zero_of(pg);
@@ -1093,6 +1101,8 @@ impl App {
             p.rect_filled(r, CornerRadius::same(7), if pal.dark { Color32::from_rgba_unmultiplied(30, 30, 31, 220) } else { Color32::from_rgba_unmultiplied(250, 250, 252, 230) });
             p.rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
             p.galley(r.min + Vec2::new(8.0, 4.0), g, pal.muted);
+            // Form: the live check's badge beside it (src/formcheck.rs).
+            crate::formcheck::hud_badge(self, ui, r);
         }
         if let Some((n, _)) = &self.notice {
             let g = p.layout_no_wrap(n.clone(), FontId::proportional(12.0), pal.ink);

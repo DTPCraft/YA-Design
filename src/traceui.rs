@@ -64,6 +64,15 @@ pub struct TraceState {
     started_at: f64,
     /// What the current picture and options make (a result must match it).
     key: u64,
+    /// Vectorizing several pictures in a row: those still to do, how many there were and how many
+    /// are done.
+    queue: Vec<u64>,
+    batch_total: usize,
+    batch_done: usize,
+    /// How alike two colours may look to be merged («Fusionar parecidos», ΔE).
+    similar: f32,
+    /// The name being typed for the settings to keep («Mis ajustes»).
+    preset_name: String,
 }
 
 impl TraceState {
@@ -98,6 +107,11 @@ impl Default for TraceState {
             saved_at: 0.0,
             started_at: 0.0,
             key: 0,
+            queue: vec![],
+            batch_total: 0,
+            batch_done: 0,
+            similar: 10.0,
+            preset_name: String::new(),
         }
     }
 }
@@ -125,6 +139,42 @@ fn thousands(n: usize) -> String {
         out.push(ch);
     }
     out
+}
+
+thread_local! {
+    /// The settings kept with a name (read from their file once).
+    static KEPT: std::cell::RefCell<Option<Vec<(String, crate::trace::TraceOpts)>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn presets_file() -> Option<std::path::PathBuf> {
+    crate::brand::settings_dir().map(|d| d.join("trace-presets.json"))
+}
+
+/// The settings kept with a name («Mis ajustes»).
+fn saved_presets() -> Vec<(String, crate::trace::TraceOpts)> {
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        if k.is_none() {
+            *k = Some(presets_file().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
+        }
+        k.clone().unwrap_or_default()
+    })
+}
+
+/// Keeps the settings with a name (checks write nothing, as with the other settings).
+fn store_presets(v: Vec<(String, crate::trace::TraceOpts)>) {
+    let check = std::env::var_os("YADESIGN_TEST").is_some() || std::env::args().any(|a| a == "--screenshot" || a == "--selftest");
+    if !check {
+        if let Some(p) = presets_file() {
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            if let Ok(b) = serde_json::to_vec_pretty(&v) {
+                let _ = std::fs::write(p, b);
+            }
+        }
+    }
+    KEPT.with(|k| *k.borrow_mut() = Some(v));
 }
 
 /// The picture object a node is, or holds (a picture in a frame).
@@ -241,6 +291,8 @@ impl App {
                 r.cancel.store(true, Ordering::Relaxed);
             }
             self.trace.picking = false;
+            self.trace.queue.clear();
+            self.trace.apply_when_ready = false;
             return;
         }
         let now = ctx.input(|i| i.time);
@@ -573,8 +625,24 @@ impl App {
             return;
         }
         self.trace.apply_when_ready = false;
-        let (Some(res), Some(id)) = (self.trace.result.clone(), self.trace.source) else { return };
+        let (Some(res), Some(id)) = (self.trace.result.clone(), self.trace.source) else {
+            self.trace.queue.clear();
+            return;
+        };
         if res.shapes.is_empty() {
+            // In a row of pictures, this one is left and the next goes on.
+            if !self.trace.queue.is_empty() {
+                let next = self.trace.queue.remove(0);
+                self.trace.skip = Some(id);
+                self.trace.source = None;
+                if let Some(t) = self.tab_mut() {
+                    t.sel = vec![next];
+                }
+                self.trace.apply_when_ready = true;
+                return;
+            }
+            self.trace.batch_total = 0;
+            self.trace.batch_done = 0;
             self.notify("Con estos ajustes no queda nada que vectorizar: prueba con más detalle o sin quitar el fondo.", now);
             return;
         }
@@ -654,7 +722,29 @@ impl App {
             self.trace.skip = Some(id);
             self.trace.source = None;
             self.settings.save();
-            self.notify(format!("Vectorizado: {} trazados con {} nodos, agrupados sobre la imagen. Edítalos en Draw.", thousands(res.shapes.len()), thousands(res.nodes)), now);
+            // Several pictures in a row: on to the next (the notice comes with the last).
+            self.trace.batch_done += 1;
+            if !self.trace.queue.is_empty() {
+                let next = self.trace.queue.remove(0);
+                if let Some(t) = self.tab_mut() {
+                    t.sel = vec![next];
+                }
+                self.trace.apply_when_ready = true;
+            } else if self.trace.batch_total > 1 {
+                let n = self.trace.batch_total;
+                self.trace.batch_total = 0;
+                self.trace.batch_done = 0;
+                self.notify(format!("Vectorizadas {n} imágenes, cada una agrupada sobre la suya. Edítalas en Draw."), now);
+            } else {
+                self.trace.batch_total = 0;
+                self.trace.batch_done = 0;
+                self.notify(format!("Vectorizado: {} trazados con {} nodos, agrupados sobre la imagen. Edítalos en Draw.", thousands(res.shapes.len()), thousands(res.nodes)), now);
+            }
+        } else {
+            // Nothing came out of this one: the rest of the row stops.
+            self.trace.queue.clear();
+            self.trace.batch_total = 0;
+            self.trace.batch_done = 0;
         }
     }
 
@@ -725,6 +815,71 @@ impl App {
                     ui.add_enabled_ui(n > 0, |ui| crate::theme::checkbox(ui, &mut o.swatches, format!("Usar las muestras del documento ({n})")));
                 }
             }
+        });
+        // Settings kept with a name, to use again with other pictures.
+        let mut kept = saved_presets();
+        let (mut apply, mut remove, mut keep) = (None::<usize>, None::<usize>, false);
+        section(ui, &pal, "Mis ajustes", None, |ui| {
+            for (i, (name, _)) in kept.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let bw = (ui.available_width() - 24.0).max(40.0);
+                    if ui.add_sized([bw, 22.0], egui::Button::new(RichText::new(name).size(12.0)).truncate()).tip("Usa estos ajustes").clicked() {
+                        apply = Some(i);
+                    }
+                    if crate::theme::icon_button(ui, &pal, "x", 18.0, false, "Quitar estos ajustes").clicked() {
+                        remove = Some(i);
+                    }
+                });
+            }
+            if kept.is_empty() {
+                crate::theme::note(ui, "Guarda los ajustes de ahora con un nombre para usarlos con otras imágenes.");
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let tw = (ui.available_width() - 70.0).max(50.0);
+                ui.add(egui::TextEdit::singleline(&mut self.trace.preset_name).desired_width(tw).hint_text("Nombre"));
+                ui.add_enabled_ui(!self.trace.preset_name.trim().is_empty(), |ui| {
+                    if ui.button("Guardar").tip("Guarda los ajustes de ahora con este nombre").clicked() {
+                        keep = true;
+                    }
+                });
+            });
+        });
+        if let Some(s) = apply.and_then(|i| kept.get(i)).map(|k| k.1.clone()) {
+            o = s;
+            o.preset = Preset::Custom;
+        }
+        if remove.is_some_and(|i| i < kept.len()) {
+            kept.remove(remove.unwrap_or(0));
+            store_presets(kept.clone());
+        }
+        if keep {
+            let name: String = self.trace.preset_name.trim().chars().take(40).collect();
+            let mut mine = o.clone();
+            mine.preset = Preset::Custom;
+            match kept.iter().position(|(n, _)| *n == name) {
+                Some(i) => kept[i].1 = mine,
+                None => kept.push((name.clone(), mine)),
+            }
+            store_presets(kept.clone());
+            self.trace.preset_name.clear();
+            self.notify(format!("Ajustes guardados como «{name}»."), now);
+        }
+        // The picture made ready before it is traced.
+        section(ui, &pal, "Preparar la imagen", None, |ui| {
+            pslider(ui, "Reducir ruido", &mut o.denoise, 0.0..=100.0, "", 0, false).tip("Quita motas y grano de fotos y escaneos antes de trazar");
+            pslider(ui, "Enfocar", &mut o.sharpen, 0.0..=100.0, "", 0, false).tip("Afila los bordes de una imagen borrosa");
+            pslider(ui, "Brillo", &mut o.brightness, -100.0..=100.0, "", 0, false);
+            pslider(ui, "Contraste", &mut o.contrast, -100.0..=100.0, "", 0, false);
+            crate::theme::checkbox(ui, &mut o.auto_levels, "Contraste automático").tip("Estira los tonos: lo más oscuro pasa a negro y lo más claro a blanco");
+            crate::theme::checkbox(ui, &mut o.invert, "Invertir colores").tip("Traza el negativo: útil para dibujos claros sobre fondo oscuro");
+            let ready = !o.prepared_is_plain();
+            ui.add_enabled_ui(ready, |ui| {
+                if ui.button("Restablecer").tip("Deja la imagen como está").clicked() {
+                    o.clear_preparation();
+                }
+            });
         });
         section(ui, &pal, "Ajustes", None, |ui| {
             pslider(ui, "Detalles", &mut o.detail, 0.0..=100.0, "", 0, false).tip("Menos trazados (más fáciles de editar) ↔ más detalles");
@@ -831,6 +986,7 @@ impl App {
                 let mut edit: Option<(usize, [u8; 3])> = None;
                 let mut merge = false;
                 let mut reset = false;
+                let mut similar = false;
                 fold_section(ui, &pal, "trace-colours", "Colores", false, |ui| {
                     let mut order: Vec<usize> = (0..res.palette.len()).filter(|i| res.palette[*i].curves > 0).collect();
                     order.sort_by(|a, b| res.palette[*b].share.total_cmp(&res.palette[*a].share));
@@ -869,6 +1025,12 @@ impl App {
                             reset = true;
                         }
                     });
+                    // Colours that look alike joined into the most used of them.
+                    let flat = res.palette.iter().filter(|e| e.curves > 0 && e.gradient.is_none()).count();
+                    pslider(ui, "Parecidos hasta", &mut self.trace.similar, 2.0..=40.0, "", 0, false).tip("Cuánto pueden diferir dos colores para unirse: más, une más colores");
+                    if ui.add_enabled(flat >= 2, egui::Button::new("Fusionar parecidos")).tip("Une los colores que se ven casi iguales en el más usado de ellos").clicked() {
+                        similar = true;
+                    }
                 });
                 let base = |res: &Traced| PaletteFix {
                     centres: res.palette.iter().map(|e| e.centre).collect(),
@@ -898,6 +1060,16 @@ impl App {
                     }
                     self.trace.ticked.iter_mut().for_each(|t| *t = false);
                 }
+                if similar {
+                    // From the most used colour down: each takes the ones that look like it.
+                    let tol = self.trace.similar;
+                    let fix = self.trace.fix.get_or_insert_with(|| base(&res));
+                    let mut order: Vec<usize> = (0..res.palette.len()).filter(|i| res.palette[*i].curves > 0 && res.palette[*i].gradient.is_none()).collect();
+                    order.sort_by(|a, b| res.palette[*b].share.total_cmp(&res.palette[*a].share));
+                    let joined = crate::trace::merge_similar(fix, &order, tol);
+                    self.trace.ticked.iter_mut().for_each(|t| *t = false);
+                    self.notify(if joined == 0 { "No hay colores tan parecidos: sube el límite.".to_string() } else { format!("Se unieron {joined} colores parecidos.") }, now);
+                }
                 if reset {
                     self.trace.fix = None;
                 }
@@ -911,11 +1083,33 @@ impl App {
                 self.trace_apply(now);
             }
         });
+        // Several pictures chosen: each is traced with these settings, one after the other.
+        let pics: Vec<u64> = self.tab().map(|t| t.selected().iter().filter_map(|n| picture_of(n)).collect::<Vec<u64>>()).unwrap_or_default();
+        let pics: Vec<u64> = pics.iter().enumerate().filter(|(i, id)| !pics[..*i].contains(id)).map(|(_, id)| *id).collect();
+        let mut batch = false;
+        ui.add_enabled_ui(pics.len() >= 2 && !busy, |ui| {
+            let label = if pics.len() >= 2 { format!("Vectorizar las {} imágenes", pics.len()) } else { "Vectorizar varias imágenes".to_string() };
+            if crate::dialogs_ui::secondary(ui, &label) {
+                batch = true;
+            }
+        });
+        if self.trace.batch_total > 1 {
+            ui.label(RichText::new(format!("Imagen {} de {}", (self.trace.batch_done + 1).min(self.trace.batch_total), self.trace.batch_total)).size(11.0).color(pal.muted));
+        }
+        if batch {
+            self.trace.queue = pics[1..].to_vec();
+            self.trace.batch_total = pics.len();
+            self.trace.batch_done = 0;
+            if let Some(t) = self.tab_mut() {
+                t.sel = vec![pics[0]];
+            }
+            self.trace.apply_when_ready = true;
+        }
         crate::theme::checkbox(ui, &mut self.trace.hide_source, "Ocultar la imagen original");
         // Anything changed by hand makes the settings «Personalizado»; a new colour count or mode
         // forgets an edited palette.
         if o != before {
-            if o.preset == before.preset && o.preset != Preset::Custom {
+            if o.preset == before.preset && o.preset != Preset::Custom && o.without_preparation() != before.without_preparation() {
                 o.preset = Preset::Custom;
             }
             if (o.mode, o.colors, o.kind, o.swatches, o.detect_gradients) != (before.mode, before.colors, before.kind, before.swatches, before.detect_gradients) {
@@ -930,6 +1124,26 @@ impl App {
         if place {
             let ctx = ui.ctx().clone();
             self.action(crate::menus::Action::Place, &ctx);
+        }
+    }
+}
+
+impl App {
+    /// YADESIGN_TEST=m1:trace-<scene>: this round's additions (modulos1test.rs): the picture's
+    /// preparation, and the settings kept with a name.
+    pub(crate) fn test_trace_m1(&mut self, scene: &str) {
+        self.set_persona(Persona::Trace);
+        let o = &mut self.settings.trace;
+        o.denoise = 40.0;
+        o.auto_levels = true;
+        o.contrast = 15.0;
+        o.preset = Preset::Logo;
+        let logo = o.clone();
+        o.invert = true;
+        let ink = o.clone();
+        o.invert = false;
+        if scene == "trace-mine" {
+            store_presets(vec![("Logotipo limpio".to_string(), logo), ("Dibujo claro sobre oscuro".to_string(), ink)]);
         }
     }
 }

@@ -28,8 +28,8 @@ const MAX_ADDED: usize = 2000;
 fn inside_margins(doc: &Document, page: usize) -> kurbo::Rect {
     let Some(pg) = doc.pages.get(page) else { return kurbo::Rect::ZERO };
     let [top, inside, bottom, outside] = pg.margins;
-    // Facing Lienzos: the first is a right-hand one, so odd ones are left-hand.
-    let left_hand = doc.facing && page % 2 == 1;
+    // Facing Lienzos: those with even numbers are left-hand ones (src/formpages.rs).
+    let left_hand = doc.is_left_page(page);
     let (l, r) = if left_hand { (outside, inside) } else { (inside, outside) };
     let x1 = (pg.w - r).max(l + 12.0);
     let y1 = (pg.h - bottom).max(top + 12.0);

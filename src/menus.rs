@@ -153,6 +153,9 @@ pub enum Action {
     CreateGuides,
     ClearGuides,
     Numbering,
+    /// Form's Lienzo commands (src/formpages.rs, `CMD_…`): section options, overriding,
+    /// un-overriding and hiding the master's items of the Lienzo in view.
+    FormCmd(u8),
     ImageSize,
     CanvasSize,
     CropToSelection,
@@ -482,13 +485,18 @@ impl App {
                                 v.push(a(&format!("Aplicar «{m}» a todos los Lienzos"), A::ApplyMasterAll(Some(i)), None));
                             }
                         }
+                        // The master's items on the Lienzo in view (src/formpages.rs).
+                        v.push(S());
+                        v.push(a("Anular todos los elementos del maestro", A::FormCmd(crate::formpages::CMD_OVERRIDE), None));
+                        v.push(a("Quitar las anulaciones locales", A::FormCmd(crate::formpages::CMD_UNOVERRIDE), None));
+                        v.push(ck("Ocultar los elementos del maestro", A::FormCmd(crate::formpages::CMD_HIDE_MASTER), None, crate::formpages::master_hidden(self)));
                         v
                     }),
                     a("Márgenes y columnas…", A::MarginsColumns, None),
                     a("Crear guías…", A::CreateGuides, None),
                     a("Cuadrícula base…", A::TextMore(6), None),
                     a("Borrar guías del Lienzo", A::ClearGuides, None),
-                    a("Numeración de Lienzos…", A::Numbering, None),
+                    a("Numeración y secciones…", A::Numbering, None),
                     S(),
                     a("Tamaño de imagen…", A::ImageSize, Some("Alt+Cmd+I")),
                     a("Tamaño del lienzo…", A::CanvasSize, Some("Alt+Cmd+C")),
@@ -604,6 +612,7 @@ impl App {
                                     a("Número de Lienzos", A::InsertChar("\u{E011}"), None),
                                     a("Fecha", A::InsertChar("\u{E012}"), None),
                                     a("Título del documento", A::InsertChar("\u{E013}"), None),
+                                    a("Marcador de sección", A::InsertChar("\u{E014}"), None),
                                 ],
                             ),
                             sub(
@@ -759,7 +768,7 @@ impl App {
                     // Symbols, patterns and line motifs made from the selection.
                     a("Crear símbolo", A::MakeSymbol, Some("Shift+Cmd+F8")),
                     a("Crear patrón con la selección", A::MakePattern, None),
-                    a("Crear motivo de trazado con la selección", A::MakeMotif, None),
+                    a("Crear motivo de trazado…", A::MakeMotif, None),
                     a("Crear punta de flecha con la selección", A::MakeArrow, None),
                     a("Panel Símbolos", A::ShowTab(0, crate::studio::P_SYMBOLS), None),
                     S(),
