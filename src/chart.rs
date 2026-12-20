@@ -535,6 +535,9 @@ pub struct Series {
     /// A symbol of the document filling its bars or slices (a pictograph): stacked copies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<u64>,
+    /// With a symbol: its copies alone, without the faint bar or slice behind them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub symbol_bare: bool,
     /// Its line's dashes (Draw's styles, in line widths) and arrowheads at its ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dash: Vec<f64>,
@@ -549,7 +552,7 @@ pub struct Series {
 
 impl Default for Series {
     fn default() -> Self {
-        Series { name: "Serie".into(), values: vec![], sizes: vec![], color: None, shape: SeriesAs::Auto, axis2: false, trend: TrendKind::None, trend_n: 2, trend_eq: false, trend_r2: false, errors: ErrKind::None, err_value: 5.0, symbol: None, dash: vec![], arrow_start: crate::model::ArrowHead::None, arrow_end: crate::model::ArrowHead::None, pic: None }
+        Series { name: "Serie".into(), values: vec![], sizes: vec![], color: None, shape: SeriesAs::Auto, axis2: false, trend: TrendKind::None, trend_n: 2, trend_eq: false, trend_r2: false, errors: ErrKind::None, err_value: 5.0, symbol: None, symbol_bare: false, dash: vec![], arrow_start: crate::model::ArrowHead::None, arrow_end: crate::model::ArrowHead::None, pic: None }
     }
 }
 
@@ -2156,14 +2159,14 @@ impl B<'_> {
             let f = c.fmt_of(Some(p));
             (f.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k()), f.space_before.unwrap_or(0.0), f.space_after.unwrap_or(0.0))
         };
+        // Lines it was written with stay lines, as far apart as its paragraph says (charttext.rs).
         if c.show_title && !lt.hidden && !c.title.trim().is_empty() {
             let (align, before, after) = place(Part::Title);
             let tx = area.x0 + area.width() * align;
             let size = self.psize(Part::Title, c.size * 1.45);
             area.y0 += before;
-            let t = self.fit_part(Part::Title, c.title.trim(), size, true, area.width());
-            self.ptext(Part::Title, &t, Point::new(tx, area.y0 + size * 0.92), size, c.ink, true, align, 0.0);
-            area.y0 += size * 1.32 + after;
+            let more = self.lines_text(Part::Title, c.title.trim(), Point::new(tx, area.y0 + size * 0.92), size, c.ink, true, align, 0.0, Some(area.width()));
+            area.y0 += size * 1.32 + more + after;
         }
         if !ls.hidden && !c.subtitle.trim().is_empty() {
             let (align, before, after) = place(Part::Subtitle);
@@ -2171,9 +2174,8 @@ impl B<'_> {
             let size = self.psize(Part::Subtitle, c.size);
             let m = self.muted();
             area.y0 += before;
-            let t = self.fit_part(Part::Subtitle, c.subtitle.trim(), size, false, area.width());
-            self.ptext(Part::Subtitle, &t, Point::new(tx, area.y0 + size * 0.95), size, m, false, align, 0.0);
-            area.y0 += size * 1.45 + after;
+            let more = self.lines_text(Part::Subtitle, c.subtitle.trim(), Point::new(tx, area.y0 + size * 0.95), size, m, false, align, 0.0, Some(area.width()));
+            area.y0 += size * 1.45 + more + after;
         }
         if area.y0 > pad + 0.5 {
             area.y0 += c.size * 0.5;
@@ -2246,14 +2248,17 @@ impl B<'_> {
         let gap = size * 0.45;
         let item_gap = size * 1.3;
         let lf = c.fmt_of(Some(Part::Legend));
-        let row_h = size * 1.55;
+        // Its rows as far apart as its paragraph's line spacing (by default 155 %), inside its
+        // indents.
+        let row_h = c.lead_of(Some(Part::Legend), size);
+        let (li, ri, _) = c.indents_of(Some(Part::Legend));
         let widths: Vec<f64> = entries.iter().enumerate().map(|(i, e)| (if e.line { sw * 1.9 } else { sw }) + gap + self.ptw(Part::LegendEntry(i as u32), &e.name, sizes[i], false)).collect();
         // The room its paragraph asks for before and after it.
         let (before, after) = (lf.space_before.unwrap_or(0.0), lf.space_after.unwrap_or(0.0));
         let align = lf.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k());
         match c.legend {
             LegendPos::Top | LegendPos::Bottom => {
-                let maxw = area.width();
+                let maxw = (area.width() - li - ri).max(size);
                 let mut rows: Vec<Vec<usize>> = vec![vec![]];
                 let mut cur = 0.0;
                 for (i, w) in widths.iter().enumerate() {
@@ -2278,7 +2283,7 @@ impl B<'_> {
                 for (r, row) in rows.iter().enumerate() {
                     let rw: f64 = row.iter().map(|i| widths[*i]).sum::<f64>() + item_gap * row.len().saturating_sub(1) as f64;
                     // Lined up with the title.
-                    let mut x = area.x0 + (maxw - rw.min(maxw)) * align;
+                    let mut x = area.x0 + li + (maxw - rw.min(maxw)) * align;
                     let cy = y0 + r as f64 * row_h + row_h / 2.0;
                     for i in row {
                         self.legend_item(&entries[*i], *i, x, cy, sizes[*i], sw, gap);
@@ -2297,14 +2302,14 @@ impl B<'_> {
                 let total_h = fit as f64 * row_h;
                 let y0 = area.center().y - total_h / 2.0;
                 let left = c.legend == LegendPos::Left;
-                let x = if left { area.x0 } else { area.x1 - colw };
+                let x = if left { area.x0 + li } else { area.x1 - colw - ri };
                 for (i, e) in entries.iter().take(fit).enumerate() {
                     self.legend_item(e, i, x, y0 + i as f64 * row_h + row_h / 2.0, sizes[i], sw, gap);
                 }
                 if left {
-                    area.x0 += colw + size;
+                    area.x0 += colw + size + li;
                 } else {
-                    area.x1 -= colw + size;
+                    area.x1 -= colw + size + ri;
                 }
             }
             LegendPos::None => {}
@@ -2828,7 +2833,10 @@ impl B<'_> {
             let end = if horizontal { Point::new(p1, s0 + bw / 2.0) } else { Point::new(s0 + bw / 2.0, p1) };
             match c.series.get(bar.series).and_then(|s| s.symbol) {
                 Some(sym) => {
-                    self.fill(path.clone(), with_alpha(bar.color, 0.16));
+                    // (Without its faint bar when only the symbols are to show.)
+                    if !c.series.get(bar.series).is_some_and(|s| s.symbol_bare) {
+                        self.fill(path.clone(), with_alpha(bar.color, 0.16));
+                    }
                     self.symbols.push((path.clone(), sym, horizontal));
                 }
                 // Lighter towards its end when the finish asks for a gradient.
@@ -3476,7 +3484,9 @@ impl B<'_> {
                 let col = self.pcolor(*i);
                 match self.c.series.get(s).and_then(|x| x.symbol) {
                     Some(sym) => {
-                        self.fill(path.clone(), with_alpha(col, 0.2));
+                        if !self.c.series.get(s).is_some_and(|x| x.symbol_bare) {
+                            self.fill(path.clone(), with_alpha(col, 0.2));
+                        }
                         self.symbols.push((path.clone(), sym, false));
                     }
                     // A gradient lights the middle.

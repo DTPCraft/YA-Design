@@ -248,8 +248,8 @@ impl App {
     }
 
     /// The chosen text of a chart (its title, a legend's entry, a value's label...): which piece
-    /// (the one holding it or itself), its words, whether it shows, its type with Draw's
-    /// Carácter and its paragraph with Draw's Párrafo, and its place.
+    /// (the one holding it or itself), its words, whether it shows, and its place (its type and
+    /// paragraph are Draw's own «Carácter» and «Párrafo» cards, after this one: src/modetext.rs).
     fn chart_part_card(&mut self, ui: &mut egui::Ui, id: u64, c: &Chart) {
         use crate::theme::section;
         let Some(part) = self.chart.part.filter(|(cid, _)| *cid == id).map(|(_, p)| p) else { return };
@@ -270,7 +270,10 @@ impl App {
             }
             if let Some(s) = crate::chartplus::part_words(c, part) {
                 let mut s = s;
-                if ui.add(egui::TextEdit::singleline(&mut s).desired_width(f32::INFINITY).hint_text("Texto")).changed() {
+                // A title, a subtitle or a note can have several lines (↩ starts another).
+                let lines = matches!(part, chart::Part::Title | chart::Part::Subtitle | chart::Part::Note(_));
+                let field = if lines { egui::TextEdit::multiline(&mut s).desired_rows(1) } else { egui::TextEdit::singleline(&mut s) };
+                if ui.add(field.desired_width(f32::INFINITY).hint_text("Texto")).changed() {
                     self.chart_live(id, "Texto del gráfico", |c| crate::chartplus::set_part_words(c, part, &s));
                 }
             }
@@ -280,13 +283,6 @@ impl App {
             if crate::theme::checkbox(ui, &mut shown, "Mostrar").changed() {
                 l.hidden = !shown;
                 ch = true;
-            }
-            // Its type and paragraph with Draw's Carácter and Párrafo, its own (src/charttext.rs).
-            let host = crate::unify::Host::Chart(id, Some(part));
-            crate::theme::fold_section(ui, &pal, "chart-part-char", "Carácter", true, |ui| self.host_character_of(ui, host));
-            let (aligns, rows) = Chart::para_takes(Some(part));
-            if aligns.iter().any(|a| *a) || !rows.is_empty() {
-                crate::theme::fold_section(ui, &pal, "chart-part-para", "Párrafo", false, |ui| self.host_paragraph_of(ui, host));
             }
             if part.movable() {
                 crate::theme::note(ui, "Arrástralo en el Lienzo para llevarlo a otro sitio.");
@@ -566,6 +562,9 @@ impl App {
         // «Estilos» first: the whole look in one click (src/chartlook.rs).
         self.chart_style_strip(ui, id, &c);
         self.chart_part_card(ui, id, &c);
+        // The chosen piece's text (or the whole chart's) with Draw's own «Carácter» and «Párrafo».
+        let part = self.chart.part.filter(|(cid, _)| *cid == id).map(|(_, p)| p);
+        self.mode_text_cards(ui, crate::unify::Host::Chart(id, part));
         self.chart_styles_card(ui, id, &c);
         self.chart_style_card(ui, id, &c);
         self.chart_kind_card(ui, id, &c);
@@ -654,9 +653,9 @@ impl App {
             let mut changed = false;
             ui.horizontal(|ui| {
                 changed |= crate::theme::checkbox(ui, &mut v.show_title, "Título").changed();
-                changed |= ui.add(egui::TextEdit::singleline(&mut v.title).desired_width(f32::INFINITY).hint_text("Título del gráfico")).changed();
+                changed |= ui.add(egui::TextEdit::multiline(&mut v.title).desired_rows(1).desired_width(f32::INFINITY).hint_text("Título del gráfico")).changed();
             });
-            changed |= ui.add(egui::TextEdit::singleline(&mut v.subtitle).desired_width(f32::INFINITY).hint_text("Subtítulo")).changed();
+            changed |= ui.add(egui::TextEdit::multiline(&mut v.subtitle).desired_rows(1).desired_width(f32::INFINITY).hint_text("Subtítulo")).changed();
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Leyenda").size(12.0));
                 crate::theme::combo("chart-legend").width((ui.available_width() - 4.0).max(120.0)).selected_text(v.legend.name()).show_ui(ui, |ui| {
@@ -672,14 +671,8 @@ impl App {
                 self.chart.part = Some((id, chart::Part::Note(k as u32)));
                 self.chart.deep = None;
             }
-            // The whole chart's type with Draw's Carácter and Párrafo (every piece takes it; a piece
-            // chosen on the Lienzo keeps its own): src/chartplus.rs.
-            let host = crate::unify::Host::Chart(id, None);
-            crate::theme::fold_section(ui, &pal, "chart-all-char", "Texto de todo el gráfico", false, |ui| {
-                self.host_character_of(ui, host);
-                crate::theme::section_title(ui, &pal, "Párrafo");
-                self.host_paragraph_of(ui, host);
-            });
+            // (The whole chart's type is Draw's «Carácter» and «Párrafo», with no piece chosen:
+            // src/modetext.rs.)
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Cuadrícula").size(12.0));
                 changed |= crate::colorui::edit(ui, &mut v.grid_color);
@@ -1233,7 +1226,7 @@ impl App {
             if matches!(c.kind, ChartKind::Column | ChartKind::Bar | ChartKind::Combo | ChartKind::Pie | ChartKind::Donut | ChartKind::Histogram | ChartKind::Waterfall) {
                 let syms: Vec<(u64, String)> = self.tab().map(|t| t.doc.symbols.iter().map(|x| (x.id, x.name.clone())).collect()).unwrap_or_default();
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Símbolo").size(12.0)).tip("Rellena las barras o sectores con copias de un símbolo del documento (Ventana › Símbolos)");
+                    ui.label(RichText::new("Símbolo").size(12.0)).tip("Rellena las barras o sectores con copias de un símbolo del documento (Objeto › Panel Símbolos)");
                     let cur = s.symbol.and_then(|id| syms.iter().find(|x| x.0 == id)).map(|x| x.1.clone()).unwrap_or_else(|| "Ninguno".into());
                     crate::theme::combo("chart-series-symbol").width((ui.available_width() - 4.0).max(110.0)).selected_text(cur).show_ui(ui, |ui| {
                         changed |= ui.selectable_value(&mut s.symbol, None, "Ninguno").changed();
@@ -1242,6 +1235,10 @@ impl App {
                         }
                     });
                 });
+                // Only the symbols: without the faint bar or slice behind them.
+                if s.symbol.is_some() {
+                    changed |= crate::theme::checkbox(ui, &mut s.symbol_bare, "Sin fondo").tip("Solo se ven los símbolos, sin la barra o el sector tenue que va detrás").changed();
+                }
                 if syms.is_empty() {
                     crate::theme::note(ui, "Crea un símbolo con objetos elegidos para usarlo aquí.");
                 }

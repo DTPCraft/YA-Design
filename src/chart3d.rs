@@ -460,6 +460,50 @@ impl Cam {
     }
 }
 
+/// The shadows `items` cast on the plane through `at` facing `up` (a chart's floor, a diagram's
+/// plane), away from the light, as dark as `k` (0..1): each one's outline thrown along the light
+/// onto the plane, in a few soft layers, as shapes on the picture.
+pub fn shadows_on(cam: &Cam, items: &[Item], k: f64, at: V3, up: V3) -> Vec<(BezPath, Rgba)> {
+    let mut out = vec![];
+    if k < 0.005 {
+        return out;
+    }
+    let up = up.norm();
+    // The light from above the plane (a light along it would throw endless shadows).
+    let along = cam.light.dot(up);
+    let l = (cam.light + up * (along.max(0.35) - along)).norm();
+    let lu = l.dot(up).max(1e-6);
+    let flat = l - up * l.dot(up);
+    for it in items {
+        let pts: Vec<V3> = it.faces.iter().flat_map(|f| f.pts.iter().copied()).chain(it.ball.iter().flat_map(|(c, r, _)| (0..16).map(move |q| {
+            let a = TAU * q as f64 / 16.0;
+            *c + V3::new(r * a.cos(), r * a.sin(), 0.0)
+        }))).collect();
+        if pts.is_empty() {
+            continue;
+        }
+        let thrown: Vec<Point> = pts
+            .iter()
+            .flat_map(|p| {
+                let h = (*p - at).dot(up);
+                let foot = *p - up * h;
+                let t = h.max(0.0) / lu;
+                [cam.pt(foot), cam.pt(foot - flat * t)]
+            })
+            .collect();
+        let outline = hull(&thrown);
+        if outline.len() < 3 {
+            continue;
+        }
+        let c = outline.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2()) / outline.len() as f64;
+        for (grow, a) in [(1.06, 0.05), (1.0, 0.07), (0.94, 0.08)] {
+            let pts: Vec<Point> = outline.iter().map(|p| (c + (p.to_vec2() - c) * grow).to_point()).collect();
+            out.push((polygon(&pts), with_alpha(Rgba::BLACK, (a * k * 1.6).min(0.5))));
+        }
+    }
+    out
+}
+
 /// `c` made darker (`f` < 1) or lighter (towards white, `f` > 1).
 pub fn tone(c: Rgba, f: f64) -> Rgba {
     if f >= 1.0 {
@@ -1357,35 +1401,11 @@ impl B<'_> {
     }
 
     /// The shadows solids cast on the floor (y = 0) away from the light, as dark as the view
-    /// asks: each one's outline thrown along the light, in a few soft layers.
+    /// asks (`shadows_on`, which a diagram in 3D casts its shadows with too).
     fn cast_shadows(&mut self, cam: &Cam, items: &[Item]) {
         let k = self.c.view3d.shadow.clamp(0.0, 100.0) / 100.0;
-        if k < 0.005 {
-            return;
-        }
-        // The light from above (a light from the side would throw endless shadows).
-        let l = V3::new(cam.light.x, cam.light.y.max(0.35), cam.light.z).norm();
-        for it in items {
-            let pts: Vec<V3> = it.faces.iter().flat_map(|f| f.pts.iter().copied()).chain(it.ball.iter().flat_map(|(c, r, _)| (0..16).map(move |q| {
-                let a = TAU * q as f64 / 16.0;
-                *c + V3::new(r * a.cos(), r * a.sin(), 0.0)
-            }))).collect();
-            if pts.is_empty() {
-                continue;
-            }
-            let thrown: Vec<Point> = pts.iter().flat_map(|p| {
-                let t = p.y.max(0.0) / l.y;
-                [cam.pt(V3::new(p.x, 0.0, p.z)), cam.pt(V3::new(p.x - l.x * t, 0.0, p.z - l.z * t))]
-            }).collect();
-            let outline = hull(&thrown);
-            if outline.len() < 3 {
-                continue;
-            }
-            let c = outline.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2()) / outline.len() as f64;
-            for (grow, a) in [(1.06, 0.05), (1.0, 0.07), (0.94, 0.08)] {
-                let pts: Vec<Point> = outline.iter().map(|p| (c + (p.to_vec2() - c) * grow).to_point()).collect();
-                self.fill(polygon(&pts), with_alpha(Rgba::BLACK, (a * k * 1.6).min(0.5)));
-            }
+        for (path, colour) in shadows_on(cam, items, k, V3::default(), Y) {
+            self.fill(path, colour);
         }
     }
 

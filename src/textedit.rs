@@ -262,6 +262,10 @@ impl App {
                 // Rich text on the clipboard (a glyph copied with its font, text from another
                 // app) comes in with its fonts; plain text in the caret's format.
                 egui::Event::Paste(t) => {
+                    // Nothing to paste (a Paste key with no text on the clipboard) leaves the text as it is.
+                    if t.is_empty() {
+                        continue;
+                    }
                     if let Some(tb) = self.table_from_paste(&t) {
                         self.anchor_table_in_text(tb, "Tabla pegada");
                         continue;

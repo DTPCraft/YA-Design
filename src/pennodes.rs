@@ -9,6 +9,10 @@
 //!   that met at each keep their shapes.
 //! - A node deleted from a curve leaves one stretch fitted to the two that met there (least
 //!   squares on points along them, keeping the ends and the directions at them).
+//! - A double click on a stretch adds a node there: the curve is cut in two exactly (a straight
+//!   stretch gets a corner node).
+//! - «Unir» with one end node chosen that has another part's end lying on it joins those two;
+//!   «Cerrar» with two ends of two parts chosen joins them with a straight stretch.
 
 use crate::app::{App, DocTab};
 use crate::model::*;
@@ -186,20 +190,8 @@ pub fn join_ends(path: &mut VPath, a: (usize, usize), b: (usize, usize)) -> Opti
         sub.closed = true;
         return Some((a.0, 0));
     }
-    let (pa, mut pb) = (path.subs[a.0].clone(), path.subs[b.0].clone());
-    let (b_first, b_last) = (b.1 == 0, b.1 + 1 == pb.nodes.len());
     // `x` ends at the join and `y` starts there.
-    let (mut x, mut y) = if a.1 + 1 == pa.nodes.len() {
-        if !b_first {
-            reverse(&mut pb);
-        }
-        (pa, pb)
-    } else {
-        if !b_last {
-            reverse(&mut pb);
-        }
-        (pb, pa)
-    };
+    let (mut x, mut y, _) = ends_in_order(path, a, b);
     let xl = x.nodes.pop()?;
     let yf = *y.nodes.first()?;
     let m = mid(xl.p, yf.p);
@@ -213,6 +205,99 @@ pub fn join_ends(path: &mut VPath, a: (usize, usize), b: (usize, usize)) -> Opti
     path.subs[a.0] = x;
     path.subs.remove(b.0);
     Some((if b.0 < a.0 { a.0 - 1 } else { a.0 }, at))
+}
+
+/// The two parts ending at `a` and `b` ((part, node), ends of open parts of `path`), as one
+/// part that runs out of `a`'s and into `b`'s (or the other way round, so `a`'s part keeps its
+/// direction): (the part ending at the join, the part starting there, whether `a` is the first
+/// of the two nodes that meet).
+fn ends_in_order(path: &VPath, a: (usize, usize), b: (usize, usize)) -> (SubPath, SubPath, bool) {
+    let (pa, mut pb) = (path.subs[a.0].clone(), path.subs[b.0].clone());
+    let (b_first, b_last) = (b.1 == 0, b.1 + 1 == pb.nodes.len());
+    if a.1 + 1 == pa.nodes.len() {
+        if !b_first {
+            reverse(&mut pb);
+        }
+        (pa, pb, true)
+    } else {
+        if !b_last {
+            reverse(&mut pb);
+        }
+        (pb, pa, false)
+    }
+}
+
+/// Joins two end nodes of open parts of `path` ((part, node) each) with a straight stretch: the
+/// two parts become one (the first one keeps its direction), or, the two ends of one part, it
+/// closes. The nodes stay where they are and the stretches that met each keep their shapes; a
+/// node whose outer handle (there was no stretch on that side) goes is a corner. Returns where
+/// `a` and `b` are now.
+pub fn connect_ends(path: &mut VPath, a: (usize, usize), b: (usize, usize)) -> Option<((usize, usize), (usize, usize))> {
+    if a == b || !is_end(path, a.0, a.1) || !is_end(path, b.0, b.1) {
+        return None;
+    }
+    // The handle on the side of the new straight stretch goes.
+    let straight = |nd: &mut PNode, out: bool| {
+        let h = if out { &mut nd.cout } else { &mut nd.cin };
+        if *h != nd.p {
+            *h = nd.p;
+            nd.smooth = false;
+            nd.sym = false;
+            nd.connector = false;
+        }
+    };
+    if a.0 == b.0 {
+        let sub = &mut path.subs[a.0];
+        let last = sub.nodes.len() - 1;
+        straight(&mut sub.nodes[last], true);
+        straight(&mut sub.nodes[0], false);
+        sub.closed = true;
+        return Some((a, b));
+    }
+    let (mut x, mut y, a_first) = ends_in_order(path, a, b);
+    let at = x.nodes.len();
+    if let Some(l) = x.nodes.last_mut() {
+        straight(l, true);
+    }
+    straight(y.nodes.first_mut()?, false);
+    x.nodes.extend(y.nodes);
+    path.subs[a.0] = x;
+    path.subs.remove(b.0);
+    let s = if b.0 < a.0 { a.0 - 1 } else { a.0 };
+    Some(if a_first { ((s, at - 1), (s, at)) } else { ((s, at), (s, at - 1)) })
+}
+
+/// Cuts the stretch from node `k` of part `s` of `p` at `t` along it (0 to 1) with a new node
+/// there; the path keeps its shape exactly. A straight stretch gets a corner node; on a curve
+/// the new node is smooth, its handles and its neighbours' cut the curve in two (a symmetric
+/// neighbour whose handles now differ in length becomes smooth). Returns the new node's place.
+pub fn split_at(p: &mut VPath, s: usize, k: usize, t: f64) -> Option<usize> {
+    let sub = p.subs.get_mut(s)?;
+    let n = sub.nodes.len();
+    if n < 2 || k >= n || (!sub.closed && k + 1 >= n) {
+        return None;
+    }
+    let t = t.clamp(1e-4, 1.0 - 1e-4);
+    let j = (k + 1) % n;
+    let (a, b) = (sub.nodes[k], sub.nodes[j]);
+    let q = |v: [f64; 2]| Point::new(v[0], v[1]);
+    let nd = if a.cout == a.p && b.cin == b.p {
+        let m = q(a.p).lerp(q(b.p), t);
+        PNode::corner(m.x, m.y)
+    } else {
+        let c = CubicBez::new(q(a.p), q(a.cout), q(b.cin), q(b.p));
+        let (l, r) = (c.subsegment(0.0..t), c.subsegment(t..1.0));
+        sub.nodes[k].cout = [l.p1.x, l.p1.y];
+        sub.nodes[j].cin = [r.p2.x, r.p2.y];
+        settle(&mut sub.nodes[k]);
+        settle(&mut sub.nodes[j]);
+        let m = c.eval(t);
+        // Where the curve has a sharp point (a handle of no length there) it is a corner.
+        let sharp = (l.p2 - m).hypot() < 1e-9 || (r.p1 - m).hypot() < 1e-9;
+        PNode { p: [m.x, m.y], cin: [l.p2.x, l.p2.y], cout: [r.p1.x, r.p1.y], smooth: !sharp, sym: false, connector: false }
+    };
+    sub.nodes.insert(k + 1, nd);
+    Some(k + 1)
 }
 
 /// The parts of a path placed by `from`, in the coordinates of one placed by `to`.
@@ -469,37 +554,162 @@ impl App {
         Some((*a, *b))
     }
 
+    /// The end node of a path being edited that lies on the one node chosen (an end of an open
+    /// part too): the pair «Unir» joins when two nodes lie on each other and a click chose only
+    /// the top one. The chosen node first.
+    pub(crate) fn overlapping_end(&self) -> Option<(NodeKey, NodeKey)> {
+        let keys = self.chosen_keys();
+        let [a] = keys.as_slice() else { return None };
+        overlapping_end_in(self.tab()?, *a).map(|b| (*a, b))
+    }
+
+    /// With ⇧, a press on chosen node `key` that has other nodes lying on it (of other parts or
+    /// paths being edited): the first of those not chosen yet, so a ⇧ click there adds it.
+    pub(crate) fn unchosen_beneath(&self, key: NodeKey) -> Option<NodeKey> {
+        let chosen = self.chosen_keys();
+        nodes_lying_on(self.tab()?, self.canvas_rect, key).into_iter().find(|k| !chosen.contains(k))
+    }
+
     /// «Unir nodos» on the two end nodes chosen, of one path or of two (the second one's parts
-    /// move into the first, which keeps its look, and the second goes). True when they were joined.
+    /// move into the first, which keeps its look, and the second goes); with one end node chosen,
+    /// on it and the end lying on it. True when they were joined.
     pub(crate) fn join_chosen(&mut self) -> bool {
-        let Some((a, b)) = self.join_pair() else { return false };
+        let Some((a, b)) = self.join_pair().or_else(|| self.overlapping_end()) else { return false };
         let mut joined = None;
         self.edit("Unir nodos", |t| {
-            let placed = |t: &DocTab, id: u64| match t.doc.get(id).map(|n| &n.kind) {
-                Some(Kind::Shape(ShapeData { geom: Geom::Path(p), xf, .. })) => Some((p.clone(), xf.a())),
-                _ => None,
-            };
-            let (Some((mut pa, xa)), Some((pb, xb))) = (placed(t, a.0), placed(t, b.0)) else { return };
-            let kb = if a.0 == b.0 {
-                (b.1, b.2)
-            } else {
-                let off = pa.subs.len();
-                pa.subs.extend(parts_into(&pb, xb, xa));
-                (off + b.1, b.2)
-            };
+            let Some((mut pa, kb)) = pair_in_one(t, a, b) else { return };
             let Some(k) = join_ends(&mut pa, (a.1, a.2), kb) else { return };
-            if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = t.doc.get_mut(a.0) {
-                *p = pa;
-            }
-            if a.0 != b.0 {
-                t.doc.remove(b.0);
-                t.sel.retain(|x| *x != b.0);
-            }
+            put_pair(t, a, b, pa);
             joined = Some(k);
         });
         self.node_sel = joined.map(|(s, i)| (a.0, s, i));
         self.node_more.clear();
         joined.is_some()
+    }
+
+    /// «Cerrar» on two end nodes chosen of two parts (of a compound path, or of two paths: the
+    /// second one's parts move into the first): a straight stretch joins them; the two ends of
+    /// one part close it. Both stay chosen. True when it was done.
+    pub(crate) fn close_chosen(&mut self) -> bool {
+        let Some((a, b)) = self.join_pair() else { return false };
+        let mut done = None;
+        self.edit("Cerrar", |t| {
+            let Some((mut pa, kb)) = pair_in_one(t, a, b) else { return };
+            let Some(k) = connect_ends(&mut pa, (a.1, a.2), kb) else { return };
+            put_pair(t, a, b, pa);
+            done = Some(k);
+        });
+        if let Some((ka, kb)) = done {
+            self.node_sel = Some((a.0, ka.0, ka.1));
+            self.node_more = vec![(a.0, kb.0, kb.1)];
+        }
+        done.is_some()
+    }
+
+    /// A double click with the Node tool on a stretch of a path being edited: a node there, the
+    /// path's shape as it was, chosen alone. True when one was added.
+    pub(crate) fn add_node_on_stretch(&mut self, pos: Pos2) -> bool {
+        let rect = self.canvas_rect;
+        let Some(tab) = self.tab() else { return false };
+        let Some((id, s, k, t)) = segment_at(tab, rect, pos) else { return false };
+        let Some(n) = tab.doc.get(id) else { return false };
+        let Some((p, _)) = path_of(n) else { return false };
+        let mut p = p.into_owned();
+        let Some(at) = split_at(&mut p, s, k, t) else { return false };
+        let m = with_path(n, p);
+        self.edit("Añadir nodo", |t| crate::tools::replace_node(&mut t.doc, id, m));
+        self.node_sel = Some((id, s, at));
+        self.node_more.clear();
+        self.node_box = None;
+        true
+    }
+}
+
+/// The end nodes of object `id`'s path (ends of open parts) and where each is on the page.
+fn ends_of(tab: &DocTab, id: u64) -> Vec<(NodeKey, Point)> {
+    let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), xf, .. }), .. }) = tab.doc.get(id) else { return vec![] };
+    let mut v = vec![];
+    for (s, sub) in p.subs.iter().enumerate() {
+        for i in 0..sub.nodes.len() {
+            if is_end(p, s, i) {
+                let nd = sub.nodes[i];
+                v.push(((id, s, i), xf.a() * Point::new(nd.p[0], nd.p[1])));
+            }
+        }
+    }
+    v
+}
+
+/// The end node of a path being edited (on the same Lienzo) nearest to end node `a`, within
+/// three screen points of it: the two lie on each other.
+pub(crate) fn overlapping_end_in(tab: &DocTab, a: NodeKey) -> Option<NodeKey> {
+    if !tab.sel.contains(&a.0) {
+        return None;
+    }
+    let page = tab.page_of(a.0)?;
+    let at = ends_of(tab, a.0).into_iter().find(|(k, _)| *k == a)?.1;
+    let tol = 3.0 / tab.zoom.max(1e-9);
+    let mut best: Option<(NodeKey, f64)> = None;
+    for id in tab.sel.iter().filter(|id| tab.page_of(**id) == Some(page)) {
+        for (k, q) in ends_of(tab, *id) {
+            let d = q.distance(at);
+            if k != a && d <= tol && best.is_none_or(|b| d < b.1) {
+                best = Some((k, d));
+            }
+        }
+    }
+    best.map(|b| b.0)
+}
+
+/// The other nodes of the paths being edited lying on node `key` on the screen (within a point
+/// and a half), in order.
+pub(crate) fn nodes_lying_on(tab: &DocTab, rect: Rect, key: NodeKey) -> Vec<NodeKey> {
+    let screen = |k: NodeKey| -> Option<Pos2> {
+        let n = tab.doc.get(k.0)?;
+        let (p, xf) = path_of(n)?;
+        let nd = p.subs.get(k.1)?.nodes.get(k.2)?;
+        Some(crate::canvas::page_to_screen(tab, rect, tab.page_of(k.0)?, xf * Point::new(nd.p[0], nd.p[1])))
+    };
+    let Some(at) = screen(key) else { return vec![] };
+    let mut out = vec![];
+    for id in &tab.sel {
+        let Some((p, _)) = tab.doc.get(*id).and_then(path_of) else { continue };
+        for (s, sub) in p.subs.iter().enumerate() {
+            for i in 0..sub.nodes.len() {
+                let k = (*id, s, i);
+                if k != key && screen(k).is_some_and(|q| q.distance(at) <= 1.5) {
+                    out.push(k);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The path of node `a`'s object with node `b`'s (of another object, its parts brought into the
+/// first's coordinates) and where `b` is in it.
+fn pair_in_one(t: &DocTab, a: NodeKey, b: NodeKey) -> Option<(VPath, (usize, usize))> {
+    let placed = |id: u64| match t.doc.get(id).map(|n| &n.kind) {
+        Some(Kind::Shape(ShapeData { geom: Geom::Path(p), xf, .. })) => Some((p.clone(), xf.a())),
+        _ => None,
+    };
+    let ((mut pa, xa), (pb, xb)) = (placed(a.0)?, placed(b.0)?);
+    if a.0 == b.0 {
+        return Some((pa, (b.1, b.2)));
+    }
+    let off = pa.subs.len();
+    pa.subs.extend(parts_into(&pb, xb, xa));
+    Some((pa, (off + b.1, b.2)))
+}
+
+/// Puts the path made of nodes `a`'s and `b`'s objects in `a`'s; `b`'s goes when it was another.
+fn put_pair(t: &mut DocTab, a: NodeKey, b: NodeKey, p: VPath) {
+    if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(q), .. }), .. }) = t.doc.get_mut(a.0) {
+        *q = p;
+    }
+    if a.0 != b.0 {
+        t.doc.remove(b.0);
+        t.sel.retain(|x| *x != b.0);
     }
 }
 
@@ -953,8 +1163,8 @@ impl App {
 
     /// A double click with the Node tool, true when taken here: with ⌥ on the chosen nodes (two or
     /// more), their box with its handles and centre point; on that centre point, back to the
-    /// middle of the box; off the nodes and their handles (on a stretch), nothing — only a double
-    /// click on a node changes its type.
+    /// middle of the box; on a stretch, a new node there; elsewhere off the nodes and their
+    /// handles, nothing — only a double click on a node changes its type.
     pub(crate) fn node_double_click(&mut self, pos: Pos2) -> bool {
         let rect = self.canvas_rect;
         if let Some((_, pivot, ..)) = self.node_box_screen(rect) {
@@ -978,7 +1188,11 @@ impl App {
                 }
             }
         }
-        !self.on_node_or_handle(pos)
+        if self.on_node_or_handle(pos) {
+            return false;
+        }
+        self.add_node_on_stretch(pos);
+        true
     }
 
     /// The arrow keys with the Node tool and nodes chosen: those nodes move `dx`, `dy` on the page
@@ -1082,9 +1296,7 @@ impl App {
         }
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         self.hint.clear();
-        self.snap_lines.clear();
-        self.snap_node = None;
-        self.snap_kind = None;
+        self.show_snap(0, None);
         if matches!(drag, Drag::NodeSeg { moved: true, .. } | Drag::NodeBox { moved: true, .. }) {
             if let Some(t) = self.tab_mut() {
                 t.touch();
@@ -1270,11 +1482,12 @@ pub fn checks() -> Vec<(String, bool)> {
         out.push((format!("nodos: borrar un nodo reajusta el tramo a la curva (dividida y borrada {e1:.5} pt; media circunferencia de radio 100: {e2:.2} pt, sin reajuste {naive:.0} pt)"), e1 < 0.01 && e2 < 2.5 && naive > 20.0 && upright && smooth && line));
     }
     out.extend(editing_checks());
+    out.extend(request_checks());
     out
 }
 
 /// A document of one 400 × 300 Lienzo for the checks.
-fn check_tab() -> DocTab {
+pub(crate) fn check_tab() -> DocTab {
     let nd = crate::sample::NewDoc {
         title: "Nodos".into(),
         kind: DocKind::Vector,
@@ -1296,7 +1509,7 @@ fn check_tab() -> DocTab {
 }
 
 /// A path put on the checks' Lienzo.
-fn add_shape(tab: &mut DocTab, name: &str, p: VPath, fill: Paint, stroke: StrokeStyle, xf: Xf) -> u64 {
+pub(crate) fn add_shape(tab: &mut DocTab, name: &str, p: VPath, fill: Paint, stroke: StrokeStyle, xf: Xf) -> u64 {
     let id = tab.doc.new_id();
     tab.insert(0, Node::new(id, name, Kind::Shape(ShapeData { geom: Geom::Path(p), fill, stroke, xf, frame: false })));
     id
@@ -1543,6 +1756,189 @@ fn editing_checks() -> Vec<(String, bool)> {
     out
 }
 
+/// The compound path of the checks of «Unir» and «Cerrar»: two open parts, a curve and a line
+/// with a curve, part B placed so that its first node lies `gap` from part A's last one.
+fn two_parts(gap: f64) -> VPath {
+    let nd = |p: [f64; 2], cin: [f64; 2], cout: [f64; 2]| PNode { p, cin, cout, smooth: false, sym: false, connector: false };
+    let a = SubPath { nodes: vec![nd([60.0, 220.0], [60.0, 220.0], [70.0, 120.0]), nd([200.0, 150.0], [150.0, 90.0], [200.0, 150.0])], closed: false };
+    let b = SubPath { nodes: vec![nd([200.0 + gap, 150.0], [200.0 + gap, 150.0], [200.0 + gap, 150.0]), PNode::corner(280.0, 230.0), nd([350.0, 120.0], [330.0, 200.0], [350.0, 120.0])], closed: false };
+    VPath { subs: vec![a, b] }
+}
+
+/// The checks of the node editing requests: a double click on a stretch adds a node there, «Unir»
+/// on nodes lying on each other, «Cerrar» on two ends of two parts, the outline drawn smooth.
+fn request_checks() -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = vec![];
+    let line = StrokeStyle::solid(Rgba::hex(0x1C3D6E), 2.0);
+    let q = |v: [f64; 2]| Point::new(v[0], v[1]);
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0));
+    // 1. A double click on a stretch: the stretch under the pointer, cut there; the path's shape
+    // as it was. A curve gets a smooth node on it, a straight stretch a corner on the line, a
+    // closed path's last stretch a node at the end of the list.
+    {
+        let mut tab = check_tab();
+        let id = add_shape(&mut tab, "Curva", tramo_path(), Paint::None, line.clone(), Xf::from(Affine::translate((10.0, -20.0)) * Affine::scale(1.1)));
+        let blob_id = add_shape(&mut tab, "Forma", blob(), Paint::None, line.clone(), Xf::default());
+        tab.sel = vec![id];
+        let path = tramo_path();
+        let n = &path.subs[0].nodes;
+        let xf = Affine::translate((10.0, -20.0)) * Affine::scale(1.1);
+        let at_page = |p: Point| crate::canvas::page_to_screen(&tab, rect, 0, xf * p);
+        // On the curve, 37% along it.
+        let curve = CubicBez::new(q(n[1].p), q(n[1].cout), q(n[2].cin), q(n[2].p));
+        let found = segment_at(&tab, rect, at_page(curve.eval(0.37)));
+        let mut p1 = path.clone();
+        let k1 = found.and_then(|(_, s, k, t)| split_at(&mut p1, s, k, t));
+        let new1 = k1.and_then(|k| p1.subs[0].nodes.get(k)).copied();
+        let on_curve = found.is_some_and(|f| f.0 == id && f.2 == 1 && (f.3 - 0.37).abs() < 1e-3) && new1.is_some_and(|m| m.smooth && !m.sym && (q(m.p) - curve.eval(found.map_or(0.0, |f| f.3))).hypot() < 1e-9);
+        let dev1 = deviation(&path, &p1);
+        // On the first, straight stretch, halfway.
+        let mut p2 = path.clone();
+        let mid = q(n[0].p).midpoint(q(n[1].p));
+        let found2 = segment_at(&tab, rect, at_page(mid));
+        let k2 = found2.and_then(|(_, s, k, t)| split_at(&mut p2, s, k, t));
+        let new2 = k2.and_then(|k| p2.subs[0].nodes.get(k)).copied();
+        let corner = new2.is_some_and(|m| !m.smooth && m.cin == m.p && m.cout == m.p && (q(m.p) - mid).hypot() < 0.05) && p2.subs[0].nodes[0].cout == p2.subs[0].nodes[0].p;
+        let dev2 = deviation(&path, &p2);
+        // A closed shape's last stretch (from its last node back to the first).
+        tab.sel = vec![blob_id];
+        let b = blob();
+        let bn = &b.subs[0].nodes;
+        let last = CubicBez::new(q(bn[5].p), q(bn[5].cout), q(bn[0].cin), q(bn[0].p));
+        let found3 = segment_at(&tab, rect, crate::canvas::page_to_screen(&tab, rect, 0, last.eval(0.5)));
+        let mut p3 = b.clone();
+        let k3 = found3.and_then(|(_, s, k, t)| split_at(&mut p3, s, k, t));
+        let closing = found3.is_some_and(|f| f.2 == 5) && k3 == Some(6) && p3.subs[0].closed && p3.subs[0].nodes.len() == 7;
+        let dev3 = deviation(&b, &p3);
+        let ok = on_curve && corner && closing && k1 == Some(2) && k2 == Some(1) && dev1 < 1e-6 && dev2 < 1e-6 && dev3 < 1e-6;
+        out.push((format!("nodos: doble clic en un tramo añade un nodo donde se hizo (curva: nodo suavizado sobre ella; recto: esquina sobre la línea; el tramo que cierra una forma), la forma igual (desvíos {dev1:.1e}, {dev2:.1e}, {dev3:.1e} pt)"), ok));
+    }
+    // 2. «Unir» on two end nodes lying on each other, of two parts of one path that don't meet
+    // (every way round), when a click chose only one of them: the other is found and the two
+    // join there, one node fewer, the curves and lines as they were.
+    {
+        let mut ok = true;
+        let mut worst = 0.0f64;
+        for (ra, rb) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut p = two_parts(0.0);
+            if ra {
+                reverse(&mut p.subs[0]);
+            }
+            if rb {
+                reverse(&mut p.subs[1]);
+            }
+            let before = p.clone();
+            let mut tab = check_tab();
+            let id = add_shape(&mut tab, "Trazado compuesto", p.clone(), Paint::None, line.clone(), Xf::default());
+            tab.sel = vec![id];
+            let ka = (id, 0, if ra { 0 } else { 1 });
+            let kb = (id, 1, if rb { 2 } else { 0 });
+            let partner = overlapping_end_in(&tab, ka);
+            let beneath = nodes_lying_on(&tab, rect, ka);
+            ok &= partner == Some(kb) && beneath == vec![kb];
+            let joined = partner.and_then(|b| join_ends(&mut p, (ka.1, ka.2), (b.1, b.2)));
+            ok &= joined.is_some() && p.subs.len() == 1 && p.subs[0].nodes.len() == 4;
+            ok &= joined.and_then(|(s, i)| p.subs.get(s).and_then(|sp| sp.nodes.get(i))).is_some_and(|nd| nd.p == [200.0, 150.0] && !nd.smooth);
+            worst = worst.max(deviation(&before, &p));
+        }
+        // Nearly on each other (half a point apart at 100%): still the same node to the eye.
+        let mut tab = check_tab();
+        let id = add_shape(&mut tab, "Trazado compuesto", two_parts(0.5), Paint::None, line.clone(), Xf::default());
+        tab.sel = vec![id];
+        let near = overlapping_end_in(&tab, (id, 0, 1)) == Some((id, 1, 0));
+        // Far apart: none.
+        let id2 = add_shape(&mut tab, "Otro", two_parts(30.0), Paint::None, line.clone(), Xf::default());
+        tab.sel = vec![id2];
+        let far = overlapping_end_in(&tab, (id2, 0, 1)).is_none();
+        out.push((format!("nodos: «Unir» en dos nodos superpuestos de partes que no se tocan (elegido uno con un clic, o los dos) los une ahí, un nodo menos, las curvas y rectas iguales (desvío {worst:.1e} pt)"), ok && near && far && worst < 1e-6));
+    }
+    // 3. «Cerrar» on two ends of two parts of a compound path (every way round, and of two
+    // paths): a straight stretch joins exactly those two nodes; the parts' curves stay.
+    {
+        let mut ok = true;
+        let mut worst = 0.0f64;
+        for (ra, rb) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut p = two_parts(60.0);
+            if ra {
+                reverse(&mut p.subs[0]);
+            }
+            if rb {
+                reverse(&mut p.subs[1]);
+            }
+            let before = p.clone();
+            // Part A's node at (200, 150) and part B's at (260, 150).
+            let ka = (0, if ra { 0 } else { 1 });
+            let kb = (1, if rb { 2 } else { 0 });
+            let (pa, pb) = (p.subs[ka.0].nodes[ka.1].p, p.subs[kb.0].nodes[kb.1].p);
+            let done = connect_ends(&mut p, ka, kb);
+            let Some((na, nb)) = done else {
+                ok = false;
+                continue;
+            };
+            let s = &p.subs[0].nodes;
+            ok &= p.subs.len() == 1 && s.len() == 5 && na.0 == 0 && nb.0 == 0 && s[na.1].p == pa && s[nb.1].p == pb && (na.1 as i64 - nb.1 as i64).abs() == 1;
+            // The stretch between them is straight.
+            let (first, second) = if na.1 < nb.1 { (s[na.1], s[nb.1]) } else { (s[nb.1], s[na.1]) };
+            ok &= first.cout == first.p && second.cin == second.p;
+            // Part A runs the way it did.
+            let at: Vec<Option<usize>> = before.subs[0].nodes.iter().map(|m| s.iter().position(|x| x.p == m.p)).collect();
+            ok &= at.windows(2).all(|w| matches!((w[0], w[1]), (Some(i), Some(j)) if j == i + 1));
+            let mut with_line = before.clone();
+            with_line.subs.push(SubPath { nodes: vec![PNode::corner(pa[0], pa[1]), PNode::corner(pb[0], pb[1])], closed: false });
+            worst = worst.max(deviation(&with_line, &p));
+        }
+        // The two ends of one part: it closes with a straight stretch.
+        let mut one = two_parts(60.0);
+        let open = one.subs[1].clone();
+        let closes = connect_ends(&mut one, (1, 0), (1, 2)).is_some() && one.subs[1].closed && one.subs[1].nodes.len() == 3;
+        let mut shut = open.clone();
+        shut.closed = true;
+        let same = deviation(&VPath { subs: vec![shut] }, &VPath { subs: vec![one.subs[1].clone()] }) < 1e-6;
+        // Two paths: the second one's part comes into the first, placed as it was.
+        let mut tab = check_tab();
+        let parts = two_parts(60.0);
+        let a = add_shape(&mut tab, "A", VPath { subs: vec![parts.subs[0].clone()] }, Paint::None, line.clone(), Xf::default());
+        let moved = Affine::translate((40.0, 10.0));
+        let b_path = VPath { subs: parts_into(&VPath { subs: vec![parts.subs[1].clone()] }, Affine::IDENTITY, moved) };
+        let b = add_shape(&mut tab, "B", b_path, Paint::None, line.clone(), Xf::from(moved));
+        tab.sel = vec![a, b];
+        let two = pair_in_one(&tab, (a, 0, 1), (b, 0, 0)).and_then(|(mut p, kb)| connect_ends(&mut p, (0, 1), kb).map(|k| (p, k)));
+        let two_ok = two.as_ref().is_some_and(|(p, _)| p.subs.len() == 1 && p.subs[0].nodes.len() == 5 && p.subs[0].nodes[2].p == [260.0, 150.0]);
+        out.push((format!("nodos: «Cerrar» con dos extremos de partes distintas de un trazado compuesto (o de dos trazados) los une con un tramo recto entre esos dos nodos; las curvas iguales (desvío {worst:.1e} pt); los dos extremos de una parte la cierran"), ok && worst < 1e-6 && closes && same && two_ok));
+    }
+    // 4. The outline of a path being edited follows its curves at any zoom: drawn flattened on
+    // the screen (a tenth of a point from the curve), not as pieces flattened in the page's units
+    // and then enlarged.
+    {
+        let circle = kurbo::Shape::to_path(&kurbo::Circle::new((50.0, 50.0), 40.0), 1e-5);
+        let mut worst = 0.0f64;
+        let mut before = 0.0f64;
+        for zoom in [1.0, 4.0, 16.0, 64.0] {
+            let a = Affine::translate((30.0, 20.0)) * Affine::scale(zoom);
+            let c = a * Point::new(50.0, 50.0);
+            let r = 40.0 * zoom;
+            let far = |pts: &[Pos2]| {
+                // The farthest the polyline strays from the circle, at the middle of each piece.
+                pts.windows(2).map(|w| ((Point::new(((w[0].x + w[1].x) / 2.0) as f64, ((w[0].y + w[1].y) / 2.0) as f64) - c).hypot() - r).abs()).fold(0.0, f64::max)
+            };
+            for l in crate::canvas::bez_to_screen(a, &circle) {
+                worst = worst.max(far(&l));
+            }
+            // As it was drawn before: flattened a quarter of a point from the curve on the page.
+            let mut old: Vec<Pos2> = vec![];
+            kurbo::flatten(circle.iter(), 0.25, |el| {
+                if let kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) = el {
+                    let s = a * p;
+                    old.push(Pos2::new(s.x as f32, s.y as f32));
+                }
+            });
+            before = before.max(far(&old));
+        }
+        out.push((format!("nodos: el contorno en edición de nodos sigue la curva a cualquier zoom (hasta 6400 %: desvío {worst:.2} pt de pantalla; antes {before:.1} pt)"), worst < 0.2 && before > 5.0));
+    }
+    out
+}
+
 /// The window checks of the Pen and the node operations, YADESIGN_TEST=pluma:…:
 /// - `pluma:keys`: six nodes drawn with the Pen (a click, a drag, one with ⇧, one with ⌥ pressed
 ///   during the drag, one with ⌘, a click), the path closed on its first node, then shown in node
@@ -1585,7 +1981,7 @@ type M2 = (egui::Modifiers, egui::Modifiers);
 impl App {
     /// The checks' pointer and keys, frame by frame (a sixtieth of a second each).
     pub(crate) fn pen_test_input(&mut self, raw: &mut egui::RawInput) {
-        if self.node_test_input(raw) {
+        if self.node_test_input(raw) || self.request_test_input(raw) {
             return;
         }
         let test = test();
@@ -1663,7 +2059,7 @@ impl App {
 
     /// The checks' documents, tools and reports.
     pub(crate) fn pen_test_step(&mut self) {
-        if self.node_test_step() {
+        if self.node_test_step() || self.request_test_step() {
             return;
         }
         let test = test();
@@ -2097,6 +2493,351 @@ impl App {
                     t.touch();
                 }
                 self.open_arrow_editor(1);
+            }
+            _ => {}
+        }
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The window checks of the node editing requests and of snapping (YADESIGN_TEST=pluma:…):
+// - `pluma:dobleclic`: a line in node editing; a double click on its curve, then on a straight
+//   stretch: a node at each place, the line's shape as it was.
+// - `pluma:unirsuper`: a compound path whose two parts end on each other, in node editing: a
+//   click there chooses one node, then «Unir»; `pluma:unirsuper2`: a ⇧ click there too (both
+//   chosen), then «Unir».
+// - `pluma:cerrardos`: a compound path of two parts apart: a click on an end of one, a ⇧ click on
+//   an end of the other, then «Cerrar».
+// - `pluma:guia`: a filled shape in node editing and three guides: one beside it, one above it
+//   and one across it (taken from inside the shape), each dragged.
+// - `pluma:curvazoom`: a shape in node editing at 800 %: its outline along its curves.
+// - `pluma:ajusteguia`: the Pen, a first node, the pointer resting by a guide (where the next
+//   node would go shows), a click there, then resting by the guide again.
+// - `pluma:ajustecentro`: the Line, the pointer resting by a rectangle's centre, then a drag from
+//   there to a circle's top node, held.
+// - `pluma:ajustelapiz`: the Pencil from a circle's outline to a rectangle's corner, then a
+//   second line held by a guide.
+// - `pluma:ajustenodo`: a node of a shape in node editing dragged by a guide, held.
+// - `pluma:ajustecruce`: the Pen resting where a guide crosses a circle.
+// - `pluma:ajusteforma`: the Rectangle resting by a guide, then a drag from there to by a
+//   circle's centre, held.
+// - `pluma:ajustemover`: a rectangle moved with the selection till its edge comes by a guide, held.
+// Each prints what it found (PLUMA_…).
+const REQUEST_TESTS: [&str; 13] = ["pluma:dobleclic", "pluma:unirsuper", "pluma:unirsuper2", "pluma:cerrardos", "pluma:guia", "pluma:curvazoom", "pluma:ajusteguia", "pluma:ajustecentro", "pluma:ajustelapiz", "pluma:ajustenodo", "pluma:ajustecruce", "pluma:ajusteforma", "pluma:ajustemover"];
+
+/// The path the request checks keep from before a step (page units).
+static BEFORE: std::sync::Mutex<Option<VPath>> = std::sync::Mutex::new(None);
+
+/// Where the double clicks of `pluma:dobleclic` go on the line (page units): 40 % along its curve.
+fn curve_spot() -> Point {
+    CubicBez::new(Point::new(140.0, 120.0), Point::new(180.0, 60.0), Point::new(220.0, 60.0), Point::new(260.0, 120.0)).eval(0.4)
+}
+
+impl App {
+    /// The request checks' pointer and keys, frame by frame. True when the test is one of them.
+    fn request_test_input(&mut self, raw: &mut egui::RawInput) -> bool {
+        use egui::Modifiers as M;
+        let test = test();
+        if !REQUEST_TESTS.contains(&test.as_str()) {
+            return false;
+        }
+        raw.time = Some(self.frame_no as f64 / 60.0);
+        let Some(tab) = self.tab() else { return true };
+        let rect = self.canvas_rect;
+        let at = |p: (f64, f64)| crate::canvas::page_to_screen(tab, rect, 0, Point::new(p.0, p.1));
+        let f = self.frame_no;
+        let mut ev: Vec<egui::Event> = vec![];
+        let mut mods = M::NONE;
+        let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: M::NONE };
+        // A drag from `a` to `b` from frame f0, keys `k` held; let go at f0 + 12 unless `hold`.
+        let drag = |f0: u64, a: Pos2, b: Pos2, k: M, hold: bool, ev: &mut Vec<egui::Event>, mods: &mut M| {
+            if f >= f0 && (hold || f <= f0 + 12) {
+                *mods = k;
+            }
+            if f == f0 {
+                ev.push(egui::Event::PointerMoved(a));
+            } else if f == f0 + 1 {
+                ev.push(button(a, true));
+            } else if f > f0 + 1 && f <= f0 + 11 {
+                ev.push(egui::Event::PointerMoved(a + (b - a) * ((f - f0 - 1) as f32 / 10.0)));
+            } else if f == f0 + 12 {
+                ev.push(egui::Event::PointerMoved(b));
+                if !hold {
+                    ev.push(button(b, false));
+                }
+            }
+        };
+        // A click at `a` from frame f0, keys `k` held (`double`: another one three frames later).
+        let click = |f0: u64, a: Pos2, k: M, double: bool, ev: &mut Vec<egui::Event>, mods: &mut M| {
+            if f >= f0 && f <= f0 + 6 {
+                *mods = k;
+            }
+            if f == f0 {
+                ev.push(egui::Event::PointerMoved(a));
+            } else if f == f0 + 1 || (double && f == f0 + 4) {
+                ev.push(button(a, true));
+            } else if f == f0 + 2 || (double && f == f0 + 5) {
+                ev.push(button(a, false));
+            }
+        };
+        // The pointer resting at `a` from frame f0 to f1.
+        let rest = |f0: u64, f1: u64, a: Pos2, ev: &mut Vec<egui::Event>| {
+            if f >= f0 && f < f1 && (f - f0) % 4 == 0 {
+                ev.push(egui::Event::PointerMoved(a));
+            }
+        };
+        let c = curve_spot();
+        match test.as_str() {
+            "pluma:dobleclic" => {
+                click(40, at((c.x, c.y)), M::NONE, true, &mut ev, &mut mods);
+                click(80, at((100.0, 170.0)), M::NONE, true, &mut ev, &mut mods);
+            }
+            // The second click well after the first (not a double click).
+            "pluma:unirsuper" | "pluma:unirsuper2" => {
+                click(40, at((200.0, 150.0)), M::NONE, false, &mut ev, &mut mods);
+                if test == "pluma:unirsuper2" {
+                    click(75, at((200.0, 150.0)), M::SHIFT, false, &mut ev, &mut mods);
+                }
+            }
+            "pluma:cerrardos" => {
+                click(40, at((200.0, 150.0)), M::NONE, false, &mut ev, &mut mods);
+                click(75, at((260.0, 150.0)), M::SHIFT, false, &mut ev, &mut mods);
+            }
+            "pluma:guia" => {
+                drag(40, at((360.0, 260.0)), at((380.0, 260.0)), M::NONE, false, &mut ev, &mut mods);
+                drag(70, at((60.0, 40.0)), at((60.0, 28.0)), M::NONE, false, &mut ev, &mut mods);
+                drag(100, at((200.0, 150.0)), at((215.0, 150.0)), M::NONE, false, &mut ev, &mut mods);
+            }
+            "pluma:ajusteguia" => {
+                click(40, at((80.0, 220.0)), M::NONE, false, &mut ev, &mut mods);
+                rest(60, 110, at((231.0, 60.0)), &mut ev);
+                click(110, at((231.0, 60.0)), M::NONE, false, &mut ev, &mut mods);
+                rest(150, 400, at((231.2, 140.0)), &mut ev);
+            }
+            "pluma:ajustecentro" => {
+                rest(40, 100, at((151.0, 131.0)), &mut ev);
+                drag(100, at((151.0, 131.0)), at((301.0, 181.0)), M::NONE, true, &mut ev, &mut mods);
+            }
+            "pluma:ajustelapiz" => {
+                // To the rectangle's corner node (nearer it than its box's corner, which takes in
+                // the stroke); then (the Pencil chosen again) a line held by the guide.
+                let on = Point::new(300.0, 220.0) + kurbo::Vec2::new(1.0, -1.0).normalize() * 41.2;
+                drag(40, at((on.x, on.y)), at((201.0, 159.4)), M::NONE, false, &mut ev, &mut mods);
+                drag(130, at((262.0, 30.0)), at((251.0, 60.0)), M::NONE, true, &mut ev, &mut mods);
+            }
+            "pluma:ajustenodo" => {
+                drag(40, at((320.0, 150.0)), at((361.0, 150.5)), M::NONE, true, &mut ev, &mut mods);
+            }
+            "pluma:ajustecruce" => rest(40, 400, at((281.0, 186.5)), &mut ev),
+            "pluma:ajusteforma" => {
+                rest(40, 100, at((231.0, 250.0)), &mut ev);
+                drag(100, at((231.0, 250.0)), at((299.5, 219.0)), M::NONE, true, &mut ev, &mut mods);
+            }
+            // Taken inside, off its centre point and off the «+» of the stroke's width (those
+            // are dragged on their own).
+            "pluma:ajustemover" => drag(40, at((130.0, 125.0)), at((161.2, 125.0)), M::NONE, true, &mut ev, &mut mods),
+            _ => {}
+        }
+        for e in &mut ev {
+            if let egui::Event::PointerButton { modifiers, .. } = e {
+                *modifiers = mods;
+            }
+        }
+        raw.events.push(egui::Event::ModifiersChanged(mods));
+        raw.events.extend(ev);
+        true
+    }
+
+    /// The request checks' documents and reports (PLUMA_…). True when the test is one of them.
+    fn request_test_step(&mut self) -> bool {
+        use crate::tools::Tool;
+        let test = test();
+        if !REQUEST_TESTS.contains(&test.as_str()) {
+            return false;
+        }
+        let f = self.frame_no;
+        let yes = |b: bool| if b { "sí" } else { "no" };
+        let fill = Paint::Solid(Rgba::hex(0xA9D2F5));
+        let line = StrokeStyle::solid(Rgba::hex(0x1C3D6E), 2.0);
+        if f == 20 {
+            let mut tab = check_tab();
+            let shape = |tab: &mut DocTab, name: &str, geom: Geom, xf: Xf| -> u64 {
+                let id = tab.doc.new_id();
+                tab.insert(0, Node::new(id, name, Kind::Shape(ShapeData { geom, fill: Paint::Solid(Rgba::hex(0xD6E9F8)), stroke: StrokeStyle::solid(Rgba::hex(0x1C3D6E), 1.5), xf, frame: false })));
+                id
+            };
+            let (tool, sel): (Tool, Vec<u64>) = match test.as_str() {
+                "pluma:dobleclic" => (Tool::Node, vec![add_shape(&mut tab, "Curva", tramo_path(), Paint::None, StrokeStyle::solid(Rgba::hex(0x1C3D6E), 3.0), Xf::default())]),
+                "pluma:unirsuper" | "pluma:unirsuper2" => (Tool::Node, vec![add_shape(&mut tab, "Trazado compuesto", two_parts(0.0), Paint::None, line.clone(), Xf::default())]),
+                "pluma:cerrardos" => (Tool::Node, vec![add_shape(&mut tab, "Trazado compuesto", two_parts(60.0), Paint::None, line.clone(), Xf::default())]),
+                "pluma:guia" | "pluma:curvazoom" | "pluma:ajustenodo" => {
+                    let pg = &mut tab.doc.pages[0];
+                    if test == "pluma:guia" {
+                        pg.guides.extend([crate::model::Guide::new(true, 360.0), crate::model::Guide::new(false, 40.0), crate::model::Guide::new(true, 200.0)]);
+                    } else if test == "pluma:ajustenodo" {
+                        pg.guides.push(crate::model::Guide::new(true, 360.0));
+                    }
+                    (Tool::Node, vec![add_shape(&mut tab, "Forma", blob(), fill.clone(), line.clone(), Xf::default())])
+                }
+                _ => {
+                    // The snapping checks: a rectangle, a circle, a guide down at 230 (at 250 for
+                    // the Pencil, at 280 by the circle); the rectangle chosen to move it.
+                    let rect = shape(&mut tab, "Rectángulo", Geom::Rect { w: 100.0, h: 60.0, r: 0.0, rc: None, ck: None }, Xf::translate(100.0, 100.0));
+                    shape(&mut tab, "Círculo", Geom::Ellipse { w: 80.0, h: 80.0 }, Xf::translate(260.0, 180.0));
+                    let x = match test.as_str() {
+                        "pluma:ajustelapiz" => 250.0,
+                        "pluma:ajustecruce" => 280.0,
+                        _ => 230.0,
+                    };
+                    tab.doc.pages[0].guides.push(crate::model::Guide::new(true, x));
+                    let tool = match test.as_str() {
+                        "pluma:ajustecentro" => Tool::Line,
+                        "pluma:ajustelapiz" => Tool::Pencil,
+                        "pluma:ajusteforma" => Tool::Rect,
+                        "pluma:ajustemover" => Tool::Move,
+                        _ => Tool::Pen,
+                    };
+                    (tool, if test == "pluma:ajustemover" { vec![rect] } else { vec![] })
+                }
+            };
+            tab.sel = sel;
+            self.set_persona(crate::app::Persona::Vector);
+            self.docs.push(tab);
+            self.active = self.docs.len() - 1;
+            self.set_tool(tool);
+            self.node_sel = None;
+            self.node_more.clear();
+            self.node_box = None;
+            // Snapping as it comes, shown; the guides shown.
+            self.settings.snap = true;
+            self.settings.snap_to = crate::tools::SnapOpts::default();
+            self.settings.guides = true;
+            return true;
+        }
+        let Some(tab) = self.tab() else { return true };
+        let id = tab.sel.first().copied();
+        let now = id.and_then(|id| placed(tab, id));
+        let keep = |p: &Option<VPath>| {
+            if let Ok(mut k) = BEFORE.lock() {
+                *k = p.clone();
+            }
+        };
+        let before = || BEFORE.lock().ok().and_then(|k| k.clone());
+        let count = |p: &VPath| p.subs.iter().map(|s| s.nodes.len()).sum::<usize>();
+        let shown = || crate::snapping::SHOWN.lock().ok().and_then(|s| s.as_ref().map(|s| s.0.clone())).unwrap_or_else(|| "nada".into());
+        let chosen = self.chosen_keys();
+        match (test.as_str(), f) {
+            (_, 30) if test == "pluma:curvazoom" => {
+                // At 800 %, the curve from the first node to the second in the middle.
+                let rect = self.canvas_rect;
+                if let Some(t) = self.tab_mut() {
+                    t.need_fit = false;
+                    t.zoom = 8.0;
+                    let o = t.origins().first().copied().unwrap_or(Point::ZERO);
+                    let c = Point::new(o.x + 118.0, o.y + 104.0);
+                    t.pan = egui::vec2(rect.width() / 2.0 - (c.x * t.zoom) as f32, rect.height() / 2.0 - (c.y * t.zoom) as f32);
+                }
+            }
+            (_, 30) => keep(&now),
+            ("pluma:dobleclic", 70 | 110) => {
+                if let (Some(b), Some(a)) = (before(), now.clone()) {
+                    let new = chosen.first().and_then(|k| a.subs.get(k.1).and_then(|s| s.nodes.get(k.2))).copied();
+                    let kind = new.map(|n| if n.smooth { "suavizado" } else if n.cin == n.p && n.cout == n.p { "esquina" } else { "cúspide" }).unwrap_or("—");
+                    let spot = if f == 70 { curve_spot() } else { Point::new(100.0, 170.0) };
+                    let off = new.map_or(f64::INFINITY, |n| (Point::new(n.p[0], n.p[1]) - spot).hypot());
+                    println!("PLUMA_DOBLECLIC: {}: nodos {} → {}, nodo nuevo elegido {} ({kind}, a {off:.3} pt del doble clic), forma igual {} (desvío {:.1e} pt), deshacer: «{}»", if f == 70 { "en la curva" } else { "en el tramo recto" }, count(&b), count(&a), yes(chosen.len() == 1), yes(deviation(&b, &a) < 1e-6), deviation(&b, &a), tab.undo.last().map(|u| u.0.as_str()).unwrap_or(""));
+                }
+                keep(&now);
+            }
+            ("pluma:unirsuper" | "pluma:unirsuper2", 92) | ("pluma:cerrardos", 92) => {
+                // Measured from the path as it was at the start (the clicks change nothing).
+                let Some(b) = before().or(now.clone()) else { return true };
+                println!("PLUMA_CLICS: los clics dejaron el trazado igual {}", yes(now.as_ref() == Some(&b)));
+                let keys: Vec<String> = chosen.iter().map(|k| format!("parte {} nodo {}", k.1, k.2)).collect();
+                // What the button did before with the node chosen: on its own part alone.
+                let main = chosen.first().copied();
+                let mut old = b.clone();
+                let op = if test == "pluma:cerrardos" { crate::palettes::NodeOp::Close } else { crate::palettes::NodeOp::Join };
+                if let Some(k) = main {
+                    crate::palettes::node_op(&mut old, k.1, Some(k.2), op);
+                }
+                let closed_before = old.subs.iter().filter(|s| s.closed).count();
+                let done = if test == "pluma:cerrardos" { self.close_chosen() } else { self.join_chosen() };
+                let Some(a) = self.tab().and_then(|t| t.sel.first().and_then(|id| placed(t, *id))) else { return true };
+                let what = if test == "pluma:cerrardos" { "CERRAR" } else { "UNIR" };
+                println!("PLUMA_{what}: elegidos {} ({}); hecho {}: partes {} → {}, nodos {} → {}, cerradas {}; antes el botón daba partes {}, cerradas {closed_before}", chosen.len(), keys.join(", "), yes(done), b.subs.len(), a.subs.len(), count(&b), count(&a), a.subs.iter().filter(|s| s.closed).count(), old.subs.len());
+                if test == "pluma:cerrardos" {
+                    let s = &a.subs[0].nodes;
+                    let i = s.iter().position(|n| n.p == [200.0, 150.0]);
+                    let straight = i.is_some_and(|i| s.get(i + 1).is_some_and(|m| m.p == [260.0, 150.0] && m.cin == m.p) && s[i].cout == s[i].p);
+                    let mut with_line = b.clone();
+                    with_line.subs.push(SubPath { nodes: vec![PNode::corner(200.0, 150.0), PNode::corner(260.0, 150.0)], closed: false });
+                    println!("PLUMA_CERRAR: tramo recto de (200, 150) a (260, 150) {}, lo demás igual (desvío {:.1e} pt)", yes(straight), deviation(&with_line, &a));
+                } else {
+                    let joined = self.node_sel.and_then(|k| a.subs.get(k.1).and_then(|s| s.nodes.get(k.2))).map(|n| format!("({:.1}, {:.1})", n.p[0], n.p[1])).unwrap_or_default();
+                    println!("PLUMA_UNIR: nodo unido {joined}, curvas y rectas iguales (desvío {:.1e} pt)", deviation(&b, &a));
+                }
+            }
+            ("pluma:guia", 39 | 55 | 85 | 115) => {
+                let gs: Vec<String> = tab.pages().first().map(|p| p.guides.iter().map(|g| format!("{} {:.1}", if g.vertical { "x" } else { "y" }, g.pos)).collect()).unwrap_or_default();
+                let same = before().zip(now.clone()).is_some_and(|(b, a)| b == a);
+                println!("PLUMA_GUIA: {}: guías [{}], edición de nodos {}, el objeto igual {}", match f { 39 => "al empezar", 55 => "la de al lado arrastrada", 85 => "la de arriba arrastrada", _ => "la que cruza la forma, tomada dentro de ella" }, gs.join(", "), yes(self.tool() == Tool::Node && tab.sel == id.into_iter().collect::<Vec<_>>()), yes(same));
+            }
+            ("pluma:curvazoom", 60) => println!("PLUMA_CURVA: zoom {:.0} %", tab.zoom * 100.0),
+            ("pluma:ajusteguia", 100) | ("pluma:ajustecentro", 90) | ("pluma:ajustecruce", 100) | ("pluma:ajusteforma", 90) => {
+                let hit = self.cursor_pt.and_then(|(page, pt)| {
+                    let from = crate::snapping::pen_last(tab).filter(|_| self.tool() == Tool::Pen).map(|l| l.1);
+                    self.snap_hit(page, pt, from, &[], egui::Modifiers::NONE)
+                });
+                println!("PLUMA_AJUSTE: puntero en reposo con {}: se muestra «{}»; el punto iría a {}", crate::tools::info(self.tool()).name, shown(), hit.map(|h| format!("({:.3}, {:.3})", h.at.x, h.at.y)).unwrap_or_default());
+            }
+            ("pluma:ajusteguia", 130) => {
+                let last = tab.pen.and_then(|id| match tab.doc.get(id).map(|n| &n.kind) {
+                    Some(Kind::Shape(ShapeData { geom: Geom::Path(p), .. })) => p.subs.last().and_then(|s| s.nodes.last()).copied(),
+                    _ => None,
+                });
+                println!("PLUMA_AJUSTE: clic junto a la guía (x 230): el nodo quedó en {}", last.map(|n| format!("({:.3}, {:.3})", n.p[0], n.p[1])).unwrap_or_default());
+            }
+            ("pluma:ajusteguia" | "pluma:ajustecruce" | "pluma:ajustenodo" | "pluma:ajustecentro" | "pluma:ajustelapiz" | "pluma:ajusteforma" | "pluma:ajustemover", 240) => {
+                println!("PLUMA_AJUSTE: al final se muestra «{}»", shown());
+                // The rectangle drawn (its corners), or the one moved (its box: the right edge).
+                let rects: Vec<&Node> = tab.doc.pages[0].layers.iter().flat_map(|l| l.children.iter()).filter(|n| matches!(&n.kind, Kind::Shape(s) if matches!(s.geom, Geom::Rect { .. }))).collect();
+                if test == "pluma:ajusteforma" {
+                    let made = rects.iter().max_by_key(|n| n.id).and_then(|n| match &n.kind {
+                        Kind::Shape(ShapeData { geom: Geom::Rect { w, h, .. }, xf, .. }) if rects.len() == 2 => Some((xf.a() * Point::ZERO, xf.a() * Point::new(*w, *h))),
+                        _ => None,
+                    });
+                    println!("PLUMA_AJUSTE: el rectángulo va {}", made.map(|(a, b)| format!("de ({:.3}, {:.3}) a ({:.3}, {:.3})", a.x, a.y, b.x, b.y)).unwrap_or_else(|| "sin dibujar".into()));
+                }
+                if test == "pluma:ajustemover" {
+                    let b = id.and_then(|id| tab.doc.get(id)).and_then(|n| n.page_bounds());
+                    println!("PLUMA_AJUSTE: el rectángulo movido: su caja de x {} (la guía en x 230)", b.map(|b| format!("{:.3} a {:.3}", b.x0, b.x1)).unwrap_or_default());
+                }
+                if test == "pluma:ajustenodo" {
+                    let n3 = now.as_ref().and_then(|p| p.subs[0].nodes.get(3)).map(|n| format!("({:.3}, {:.3})", n.p[0], n.p[1])).unwrap_or_default();
+                    println!("PLUMA_AJUSTE: nodo arrastrado junto a la guía (x 360): está en {n3}");
+                }
+                if test == "pluma:ajustecentro" {
+                    let line = tab.doc.pages[0].layers.iter().flat_map(|l| l.children.iter()).find(|n| n.name == "Línea").and_then(|n| match &n.kind {
+                        Kind::Shape(ShapeData { geom: Geom::Path(p), .. }) => Some(p.subs[0].nodes.iter().map(|m| format!("({:.3}, {:.3})", m.p[0], m.p[1])).collect::<Vec<_>>().join(" → ")),
+                        _ => None,
+                    });
+                    println!("PLUMA_AJUSTE: la línea va {}", line.unwrap_or_default());
+                }
+            }
+            // A line drawn, the selection comes back: the Pencil again for the second one.
+            ("pluma:ajustelapiz", 120) => self.set_tool(Tool::Pencil),
+            ("pluma:ajustelapiz", 100) => {
+                let ends = tab.doc.pages[0].layers.iter().flat_map(|l| l.children.iter()).find(|n| n.name == "Curva a mano alzada").and_then(|n| match &n.kind {
+                    Kind::Shape(ShapeData { geom: Geom::Path(p), xf, .. }) => {
+                        let s = &p.subs[0].nodes;
+                        let (a, b) = (xf.a() * Point::new(s[0].p[0], s[0].p[1]), xf.a() * Point::new(s[s.len() - 1].p[0], s[s.len() - 1].p[1]));
+                        Some(format!("empieza en ({:.3}, {:.3}) (a {:.4} pt del centro del círculo: radio 40) y acaba en ({:.3}, {:.3})", a.x, a.y, (a - Point::new(300.0, 220.0)).hypot(), b.x, b.y))
+                    }
+                    _ => None,
+                });
+                println!("PLUMA_AJUSTE: el lápiz {}", ends.unwrap_or_else(|| "no dibujó".into()));
             }
             _ => {}
         }

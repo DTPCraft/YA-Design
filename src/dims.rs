@@ -434,15 +434,7 @@ impl App {
     /// `dim_snap_from` that also shows where it snapped.
     pub(crate) fn dim_snap_shown(&mut self, page: usize, p: Point, from: Option<Point>) -> (Point, Anchor) {
         let (q, a, hit) = self.dim_snap_from(page, p, from);
-        self.snap_lines.clear();
-        self.snap_node = None;
-        self.snap_kind = None;
-        if let Some(h) = hit.filter(|_| self.settings.snap_to.show) {
-            self.snap_lines = h.lines;
-            self.snap_node = h.node.map(|n| (page, n));
-            self.snap_kind = h.kind;
-            self.snap_at = Some(page);
-        }
+        self.show_snap(page, hit.as_ref());
         (q, a)
     }
 

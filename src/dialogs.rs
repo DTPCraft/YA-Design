@@ -47,6 +47,9 @@ pub struct ExportState {
     pub page: usize,
     /// PDF: also carry the editable document, so YA! Design can open it again.
     pub keep_editing: bool,
+    /// «Máxima compatibilidad» (src/exportcompat.rs): what the format can't keep as it is goes
+    /// in as outlines and paths, in the file only.
+    pub compat: bool,
     /// Each picture format's own options (the export window shows the chosen format's).
     pub img: crate::imgformats::ImgOptions,
     /// The vector formats' options (EPS, PS, CDR, CMX, WMF, EMF, DXF, PLT).
@@ -60,7 +63,12 @@ impl ExportState {
             DocKind::Pixel => ExportKind::Jpeg,
             DocKind::Vector => ExportKind::Png,
         };
-        ExportState { kind, dpi: if tab.doc.kind == DocKind::Pixel { tab.doc.dpi } else { 300.0 }, all_pages: true, quality: 90, transparent: false, page: tab.page, keep_editing: false, img: Default::default(), vec: Default::default() }
+        // A CMYK document exports in CMYK wherever the format can (pictures in TIFF and JPEG,
+        // the vector formats), unless RGB is chosen.
+        let cmyk = tab.doc.color_mode == ColorMode::Cmyk;
+        let img = crate::imgformats::ImgOptions { cmyk, ..Default::default() };
+        let vec = crate::vecexport::VecOptions { color: if cmyk { crate::vecexport::ColorMode::Cmyk } else { crate::vecexport::ColorMode::Rgb }, ..Default::default() };
+        ExportState { kind, dpi: if tab.doc.kind == DocKind::Pixel { tab.doc.dpi } else { 300.0 }, all_pages: true, quality: 90, transparent: false, page: tab.page, keep_editing: false, compat: true, img, vec }
     }
 }
 
@@ -103,6 +111,8 @@ pub enum Dialog {
     Corner(Box<crate::corneredit::CornerEdit>),
     /// The motif editor (src/motifedit.rs).
     Motif(Box<crate::motifedit::MotifEdit>),
+    /// A symbol being edited, on a Lienzo of its own (src/symboledit.rs).
+    Symbol(Box<crate::symboledit::SymbolEdit>),
     /// «Crear tabla» (src/tablemode.rs): General, Opciones and Estilos.
     CreateTable(crate::tablemode::TableDraft),
     /// «Guardar como»: the kind of PDF (PDF/X-4 first) before where to save it.

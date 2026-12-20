@@ -973,6 +973,11 @@ impl App {
         });
         if let Some(a) = chosen {
             let ctx = ui.ctx().clone();
+            // Cut, Copy, Paste, Select all and Undo reach the text being written first, as with
+            // the keys (and with macOS's own menu bar).
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            self.menu_action(a, &ctx);
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             self.action(a, &ctx);
         }
     }
@@ -982,8 +987,12 @@ impl App {
     pub fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if self.dialog.is_some() {
             self.tab_keys.clear();
+            crate::keyclip::take_doc_paste();
             return;
         }
+        // ⌘ or Ctrl with «+» and «−» zoom the view, whatever has the keyboard (src/keyclip.rs).
+        self.zoom_keys(ctx);
+        let doc_paste = crate::keyclip::take_doc_paste();
         // Graph: a chosen node takes the keyboard (Tab adds a child, ↩ a sibling, ⌫ deletes,
         // the arrows walk the diagram, typing replaces its text).
         if self.graph_keys(ctx) {
@@ -1034,6 +1043,12 @@ impl App {
                 self.action(a, ctx);
                 return;
             }
+        }
+        // A Paste key while writing on the Lienzo with no text on the clipboard (a picture, files
+        // or a drawing from another program): the document's Paste.
+        if doc_paste {
+            self.action(Action::Paste, ctx);
+            return;
         }
         // A formula being edited on the Lienzo takes the keys; so does text.
         if self.math_keys(ctx) {
@@ -1190,9 +1205,9 @@ impl App {
         }
     }
 
-    /// A menu command from the system menu: text fields in panels keep their own copy, paste,
-    /// select all and undo.
-    #[cfg(target_os = "macos")]
+    /// A menu command from the system menu (and the window's own menu bar): text fields in panels
+    /// keep their own copy, paste, select all and undo.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn menu_action(&mut self, act: Action, ctx: &egui::Context) {
         // Only a text field being typed in takes them (a slider or button that has the focus
         // doesn't: the document's copy, cut and paste run).

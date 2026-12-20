@@ -752,8 +752,56 @@ Hecho (unido el 19 de diciembre):
   y Mosaico (cinco casillas con vista previa de los objetos elegidos); «Crear motivo» y edición
   al elegir un motivo de la lista «Motivo a lo largo del trazado».
 
-Pendiente: Gantt editable, 3D y galerías de Graph (en curso), imágenes en los gráficos,
-memoria para equipos modestos.
+Hecho y unido también (19 de diciembre, tarde):
+- Graph: Gantt editable (tarjeta «Tareas» con tabla de fechas, duración, avance, hitos, fases y
+  dependencias; tarjeta «Calendario» con escala días/semanas/meses, línea de hoy y fines de
+  semana; arrastrar barras para moverlas, sus extremos para estirarlas y los nombres para
+  reordenar; src/graphganttui.rs) y «Vista 3D» de diagramas con giro (src/graph3d.rs,
+  src/graph3dui.rs).
+- Memoria (src/memoria.rs): historial de deshacer con tope según la memoria del equipo y pasos
+  viejos que guardan solo lo que cambió (una foto de 12 Mpx con 100 pasos: de 4,6 GB a 185 MB),
+  cachés con tope, pestañas de atrás que sueltan su vista, fuentes y archivos del sistema
+  mapeados, menos copias en Pixel y Trace; entre un 5 % y un 30 % menos de memoria en cada modo.
+
+Pendiente: imágenes en los gráficos.
+
+## Pedidos del 17 de diciembre de 2026 (hechos el 19 y 20 de diciembre)
+
+Hecho y unido (19 de diciembre, noche; prueba general 556 de 556, anchos 0 de 1672):
+- Texto de Chart y Graph con las tarjetas Carácter y Párrafo de Draw (src/modetext.rs), sin
+  copias en las tarjetas del gráfico o del diagrama; las piezas de un gráfico guardan también
+  interlineado y sangrías. Tarjeta «Vista 3D» y control de giro comunes a Chart y Graph
+  (src/view3dui.rs).
+- Símbolos: «Panel Símbolos» abre la paleta; «Crear símbolo» en el menú contextual; «Editar…»
+  (ventana con su propio Lienzo, Guardar y Cancelar; las copias se rehacen) y «Crear copia»
+  (src/symboledit.rs); «Sin fondo» para los símbolos de las series de Chart; «Crear contornos»
+  de gráficos, diagramas y envases deja un grupo de objetos editables (src/outlinemodes.rs);
+  «Máxima compatibilidad» al exportar a EPS, PS, CDR, CMX, WMF, EMF, DXF, PLT y SVG
+  (src/exportcompat.rs).
+- Teclado: ⌘/Ctrl + «+», «=» y «−» acercan y alejan la vista centrada en lo elegido (o en el
+  Lienzo), sin escalar la interfaz, en todos los sistemas; Cortar, Copiar y Pegar también como
+  teclas en Windows y Linux (Ctrl+Insertar, Mayús+Insertar, Mayús+Supr); pegar lo copiado en
+  otros programas: archivos, SVG, PDF, imágenes y texto con sus fuentes (src/keyclip.rs,
+  src/pasteext.rs).
+- Nodos: el contorno en edición se dibuja liso a cualquier zoom; doble clic en un tramo añade un
+  nodo; las guías se eligen y mueven durante la edición de nodos; «Cerrar» con dos nodos
+  finales de partes distintas de un trazado compuesto las une con un tramo recto; «Unir» sobre
+  nodos superpuestos de tramos distintos deja uno solo con sus curvas intactas. Ajustes: cada
+  opción comprobada y el aviso de qué se ajusta («Guía», «Centro», «Nodo», «Trazado · Guía»…)
+  se ve con Pluma, Línea, Lápiz, formas, cotas, al mover con Selección y al arrastrar nodos
+  (src/pennodes.rs, src/snapping.rs, src/canvas.rs).
+- Color (src/inks.rs, src/colormgmt.rs): muestras con tintas exactas (Negro K100, Registro en
+  todas las planchas, Cian C100, Magenta M100, Amarillo Y100, Rojo M100 Y100, Verde C100 Y100,
+  Azul C100 M100, Naranja M50 Y100) y las nuevas con los porcentajes tecleados; el Lienzo, las
+  muestras y el editor enseñan cada color CMYK exactamente como lo imprime el perfil del
+  documento; PDF, EPS y separaciones escriben las tintas exactas (Registro en todas, tintas
+  planas como Separation), TIFF y JPEG en CMYK por defecto en documentos CMYK; sombras,
+  resplandores y contornos de efectos también con tintas exactas.
+
+Todo hecho: prueba general 576 de 576, anchos 0 de 1672. Límites: el lápiz de presión se probó
+con presión simulada (falta una tableta real); en Graph los nodos no usan símbolos, así que
+«Sin fondo» está en los símbolos de las series de Chart; los bordes suavizados de un color CMYK
+en el límite de la gama pueden diferir unos pocos niveles en pantalla.
 
 ## Plataformas
 

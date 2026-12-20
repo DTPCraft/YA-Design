@@ -11,8 +11,8 @@ use crate::chart::chartfinish::{self, Finish, TitleAlign, STYLES};
 use crate::chart::{Chart, ChartKind, Grouping, LegendPos, Prim, TextPrim};
 use crate::model::*;
 use crate::text::FontDb;
-use crate::theme::{Pal, Tip};
-use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use crate::theme::Tip;
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use kurbo::{Affine, Point, Shape};
 
 /// The checks' pictures of this file: YADESIGN_TEST=chart3d (Chart's sample in 3D with the
@@ -190,132 +190,8 @@ pub fn write_sheets(fonts: &FontDb, dir: &std::path::Path) -> usize {
     n
 }
 
-// ---------------------------------------------------------------------------------------------
-// Controls
-
-/// The app's segmented control whose segments each have their own pop-up help.
-fn seg_tips<T: PartialEq + Copy>(ui: &mut egui::Ui, pal: &Pal, value: &mut T, options: &[(T, &str, &str)], width: f32) -> bool {
-    let h = 24.0;
-    let n = options.len().max(1) as f32;
-    let width = width.min(ui.available_width()).max(30.0 * n);
-    let (rect, base) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
-    crate::theme::capsule_track(ui.painter(), rect, pal);
-    let w = rect.width() / n;
-    let widest = options.iter().map(|(_, l, _)| crate::theme::text_w(ui, l, 12.0)).fold(0.0, f32::max);
-    let size = if widest > w - 8.0 { (12.0 * (w - 8.0) / widest).max(9.0) } else { 12.0 };
-    let mut changed = false;
-    for (i, (v, label, tip)) in options.iter().enumerate() {
-        let r = Rect::from_min_size(Pos2::new(rect.left() + w * i as f32, rect.top()), Vec2::new(w, h)).shrink(2.0);
-        let resp = ui.interact(r, base.id.with(("seg-tip", i)), Sense::click());
-        let on = *value == *v;
-        if on {
-            crate::theme::capsule_knob(ui.painter(), r, pal, false);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same((r.height() / 2.0) as u8), pal.hover);
-        }
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, *label, FontId::proportional(size), if on { pal.ink } else { pal.muted });
-        if resp.tip(*tip).clicked() && !on {
-            *value = *v;
-            changed = true;
-        }
-    }
-    changed
-}
-
-/// A ball `px` pixels across lit as `l` lights a chart's solids (the «Luz» tiles' pictures): the
-/// light from above at the left, as the 3D view's is by default.
-fn lighting_ball(l: chart3d::Lighting, px: usize) -> egui::ColorImage {
-    let (kk, amb, spec, pow, flat, keep) = l.params();
-    let base = Rgba::hex(0x2F7BF5);
-    let grey = 0.3 * base.r + 0.59 * base.g + 0.11 * base.b;
-    let k32 = keep as f32;
-    let c = Rgba { r: grey + (base.r - grey) * k32, g: grey + (base.g - grey) * k32, b: grey + (base.b - grey) * k32, a: 1.0 };
-    let norm = |v: [f64; 3]| {
-        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
-        [v[0] / n, v[1] / n, v[2] / n]
-    };
-    let light = norm([-0.45, 0.55, 0.7]);
-    let half = norm([light[0], light[1], light[2] + 1.0]);
-    let strength = 0.6;
-    let mut rgba = vec![0u8; px * px * 4];
-    for py in 0..px {
-        for qx in 0..px {
-            let x = (qx as f64 + 0.5) / px as f64 * 2.0 - 1.0;
-            let y = -((py as f64 + 0.5) / px as f64 * 2.0 - 1.0);
-            let r = (x * x + y * y).sqrt();
-            // Smooth at its edge.
-            let cover = ((1.0 - r) * px as f64 / 2.0 + 0.5).clamp(0.0, 1.0);
-            if cover <= 0.0 {
-                continue;
-            }
-            let n = [x, y, (1.0 - (r * r).min(1.0)).sqrt()];
-            let lit = (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]).max(0.0);
-            let f = 1.0 + strength * (lit - light[2]) * 1.15 * kk + amb;
-            let mut out = chart3d::tone(c, f);
-            let g = 0.55f64.max(flat);
-            if spec > 0.0 {
-                let sp = (n[0] * half[0] + n[1] * half[1] + n[2] * half[2]).max(0.0).powf(pow) * g * strength * spec;
-                out = chart3d::toward_white(out, sp);
-            }
-            let [r8, g8, b8, _] = out.to_u8();
-            let at = (py * px + qx) * 4;
-            rgba[at..at + 4].copy_from_slice(&[r8, g8, b8, (cover * 255.0).round() as u8]);
-        }
-    }
-    egui::ColorImage::from_rgba_unmultiplied([px, px], &rgba)
-}
-
-/// «Luz»: the six ways the light can look, as tiles with a lit ball (three to a row).
-fn lighting_tiles(ui: &mut egui::Ui, pal: &Pal, value: &mut chart3d::Lighting) -> bool {
-    let all = chart3d::Lighting::ALL;
-    let cols = 3;
-    let gap = 4.0;
-    let tile_w = ((ui.available_width() - gap * (cols - 1) as f32) / cols as f32).floor().max(30.0);
-    let tile_h = 50.0;
-    let ppp = ui.ctx().pixels_per_point();
-    let ball = 24.0;
-    let mut changed = false;
-    for row in all.chunks(cols) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for l in row {
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(tile_w, tile_h), Sense::click());
-                let on = *value == *l;
-                let fill = if on {
-                    pal.sel
-                } else if resp.hovered() {
-                    pal.hover
-                } else {
-                    pal.field
-                };
-                ui.painter().rect_filled(r, 8.0, fill);
-                if on {
-                    ui.painter().rect_stroke(r, 8.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
-                }
-                let px = ((ball * ppp).round() as usize).max(8);
-                let slot = egui::Id::unique(("chart-light-ball", l.name(), px));
-                let tex = match ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(slot)) {
-                    Some(t) => t,
-                    None => {
-                        let t = ui.ctx().load_texture(format!("chart-light-{}", l.name()), lighting_ball(*l, px), egui::TextureOptions::LINEAR);
-                        ui.ctx().data_mut(|d| d.insert_temp(slot, t.clone()));
-                        t
-                    }
-                };
-                let at = Rect::from_center_size(Pos2::new(r.center().x, r.top() + 4.0 + ball / 2.0), Vec2::splat(ball));
-                egui::Image::new((tex.id(), at.size())).paint_at(ui, at);
-                let size = if crate::theme::text_w(ui, l.name(), 10.5) > tile_w - 6.0 { 9.5 } else { 10.5 };
-                ui.painter().text(Pos2::new(r.center().x, r.bottom() - 9.0), Align2::CENTER_CENTER, l.name(), FontId::proportional(size), pal.ink);
-                if resp.tip(l.tip()).clicked() && !on {
-                    *value = *l;
-                    changed = true;
-                }
-            }
-        });
-        ui.add_space(gap - ui.spacing().item_spacing.y);
-    }
-    changed
-}
+// (The «Vista 3D» card's controls — the views to start from, the light's looks — are shared
+// with Graph's: src/view3dui.rs.)
 
 impl App {
     /// The object's fill (the chart's background).
@@ -532,10 +408,10 @@ impl App {
         }
     }
 
-    /// «Acabado»: the chart's finish (gradient, shadow, the title's place, labels on a
-    /// backing, round keys).
+    /// «Acabado»: the chart's finish (gradient, shadow, labels on a backing, round keys; the
+    /// title's place is Párrafo's alignment).
     pub(crate) fn chart_styles_card(&mut self, ui: &mut egui::Ui, id: u64, c: &Chart) {
-        use crate::theme::{pslider, section, segmented};
+        use crate::theme::{pslider, section};
         let pal = self.pal;
         let chosen: Option<usize> = None;
         let bg_now = self.chart_bg_now(id);
@@ -552,13 +428,8 @@ impl App {
                 fin.shadow = s / 100.0;
                 live = true;
             }
-            ui.horizontal(|ui| {
-                let lw = crate::theme::text_w(ui, "Título", 12.0) + 8.0;
-                crate::theme::fit_label(ui, lw, egui::RichText::new("Título").size(12.0));
-                let opts: Vec<(TitleAlign, &str)> = TitleAlign::ALL.iter().map(|a| (*a, a.name())).collect();
-                let w = ui.available_width();
-                step |= segmented(ui, &pal, &mut fin.title_align, &opts, w);
-            });
+            // (The titles' place is Párrafo's alignment, the whole chart's or a title's:
+            // src/modetext.rs.)
             step |= crate::theme::checkbox(ui, &mut fin.label_bg, "Etiquetas de datos con fondo").changed();
             step |= crate::theme::checkbox(ui, &mut fin.round_keys, "Leyenda con marcas redondas").changed();
         });
@@ -585,9 +456,11 @@ impl App {
         }
     }
 
-    /// «Vista 3D»: the chart in 3D, its camera, depth, solids, light, floor and walls.
+    /// «Vista 3D»: the chart in 3D, its camera, depth, solids, light, floor and walls — the card a
+    /// diagram in 3D shows too (src/view3dui.rs), with what's a chart's own.
     pub(crate) fn chart_view3d_card(&mut self, ui: &mut egui::Ui, id: u64, c: &Chart) {
-        use crate::theme::{pslider, section, segmented};
+        use crate::chartplus::view3dui::{self, Common3D, Spec};
+        use crate::theme::{pslider, segmented};
         let pal = self.pal;
         let k = c.kind;
         let mut on = c.view3d.on;
@@ -595,58 +468,65 @@ impl App {
         let (mut live, mut step) = (false, false);
         let ns = c.series.len();
         let stacked = k.groups() && c.grouping != Grouping::Clustered;
-        section(ui, &pal, "Vista 3D", Some(&mut on), |ui| {            let w = ui.available_width();
-            let mut which = v.which(k);
-            let presets: Vec<(Option<usize>, &str, &str)> = PRESETS.iter().enumerate().map(|(i, p)| (Some(i), p.name, p.tip)).collect();
-            if seg_tips(ui, &pal, &mut which, &presets, w) {
-                if let Some(i) = which {
-                    v = v.preset(i, k);
-                    step = true;
+        let mut cv = Common3D { yaw: v.yaw, pitch: v.pitch, perspective: v.perspective, lighting: v.lighting, light: v.light, light_k: v.light_k, bevel: v.bevel, shadow: v.shadow };
+        let presets: Vec<(&str, &str)> = PRESETS.iter().map(|p| (p.name, p.tip)).collect();
+        let (yaws, pitches) = crate::chartplus::turn_limits(k);
+        let bevel = (chart3d::has_solids(k) || k == ChartKind::Treemap).then_some((0.0, 100.0, " %", 0, "Bordes biselados en barras, etapas y bloques"));
+        let spec = Spec { presets: &presets, which: v.which(k), yaws, pitches, turn_tip: "Gira el gráfico a izquierda o derecha", bevel };
+        let (mut depth, mut oblique, mut solid) = (v.depth, v.oblique, v.solid);
+        let (mut floor, mut walls, mut rows, mut gap) = (v.floor, v.walls, v.rows, v.gap);
+        let out = view3dui::card(
+            ui,
+            &pal,
+            &mut on,
+            &spec,
+            &mut cv,
+            |ui| {
+                let (mut live, mut step) = (false, false);
+                let depth_name = match k {
+                    ChartKind::Pie | ChartKind::Donut | ChartKind::Radar => "Grosor",
+                    ChartKind::Treemap => "Altura",
+                    _ => "Profundidad",
+                };
+                live |= pslider(ui, depth_name, &mut depth, 5.0..=400.0, " %", 0, false).changed();
+                step |= crate::theme::checkbox(ui, &mut oblique, "Ejes en ángulo recto").tip("El frente sin girar y el fondo en diagonal").changed();
+                if chart3d::has_solids(k) {
+                    crate::theme::section_title(ui, &pal, "Forma");
+                    let opts: Vec<(Solid, &str)> = Solid::ALL.iter().map(|s| (*s, s.name())).collect();
+                    let w = ui.available_width();
+                    step |= segmented(ui, &pal, &mut solid, &opts, w);
                 }
-            }
-            ui.add_space(2.0);
-            let turn = if chart3d::lying(k) { 180.0 } else { 90.0 };
-            live |= pslider(ui, "Giro", &mut v.yaw, -turn..=turn, "°", 0, false).tip("Gira el gráfico a izquierda o derecha").changed();
-            live |= pslider(ui, "Inclinación", &mut v.pitch, -20.0..=89.0, "°", 0, false).tip("Cuánto se ve desde arriba").changed();
-            live |= pslider(ui, "Perspectiva", &mut v.perspective, 0.0..=100.0, " %", 0, false).tip("Lo cercano, más grande; a 0 %, sin perspectiva").changed();
-            let depth_name = match k {
-                ChartKind::Pie | ChartKind::Donut | ChartKind::Radar => "Grosor",
-                ChartKind::Treemap => "Altura",
-                _ => "Profundidad",
-            };
-            live |= pslider(ui, depth_name, &mut v.depth, 5.0..=400.0, " %", 0, false).changed();
-            step |= crate::theme::checkbox(ui, &mut v.oblique, "Ejes en ángulo recto").tip("El frente sin girar y el fondo en diagonal").changed();
-            if chart3d::has_solids(k) {
-                crate::theme::section_title(ui, &pal, "Forma");
-                let opts: Vec<(Solid, &str)> = Solid::ALL.iter().map(|s| (*s, s.name())).collect();
-                step |= segmented(ui, &pal, &mut v.solid, &opts, w);
-            }
-            crate::theme::section_title(ui, &pal, "Luz");
-            // How the light looks: six small balls, each lit that way.
-            step |= lighting_tiles(ui, &pal, &mut v.lighting);
-            live |= pslider(ui, "Dirección", &mut v.light, 0.0..=360.0, "°", 0, false).tip("De dónde viene la luz: 0° desde la derecha, 90° desde arriba").changed();
-            live |= pslider(ui, "Intensidad", &mut v.light_k, 0.0..=100.0, " %", 0, false).tip("Cuánto oscurece las caras que no mira").changed();
-            if chart3d::has_solids(k) || k == ChartKind::Treemap {
-                live |= pslider(ui, "Bisel", &mut v.bevel, 0.0..=100.0, " %", 0, false).tip("Bordes biselados en barras, etapas y bloques").changed();
-            }
-            live |= pslider(ui, "Sombra en el suelo", &mut v.shadow, 0.0..=100.0, " %", 0, false).tip("La sombra que el gráfico proyecta en el suelo").changed();
-            if chart3d::has_room(k) || k == ChartKind::Treemap {
-                ui.horizontal_wrapped(|ui| {
-                    step |= crate::theme::checkbox(ui, &mut v.floor, "Suelo").changed();
-                    if chart3d::has_room(k) {
-                        step |= crate::theme::checkbox(ui, &mut v.walls, "Paredes").tip("Las paredes del fondo, con la cuadrícula").changed();
-                    }
-                });
-            }
-            if chart3d::has_rows(k) && ns > 1 {
-                let can = !(stacked && matches!(k, ChartKind::Column | ChartKind::Bar | ChartKind::Combo));
-                step |= ui.add_enabled(can, crate::theme::Check::new(&mut v.rows, "Cada serie en su fila")).tip("Las series una detrás de otra, en profundidad").changed();
-            }
-            let rows_shown = ns > 1 && ((v.rows && chart3d::has_rows(k) && !(stacked && k != ChartKind::Scatter && k != ChartKind::Bubble)) || (matches!(k, ChartKind::Line | ChartKind::Area) && !stacked) || k == ChartKind::Combo);
-            if rows_shown {
-                live |= pslider(ui, "Espacio entre series", &mut v.gap, 0.0..=300.0, " %", 0, false).changed();
-            }
-        });
+                (live, step)
+            },
+            |ui| {
+                let (mut live, mut step) = (false, false);
+                if chart3d::has_room(k) || k == ChartKind::Treemap {
+                    ui.horizontal_wrapped(|ui| {
+                        step |= crate::theme::checkbox(ui, &mut floor, "Suelo").changed();
+                        if chart3d::has_room(k) {
+                            step |= crate::theme::checkbox(ui, &mut walls, "Paredes").tip("Las paredes del fondo, con la cuadrícula").changed();
+                        }
+                    });
+                }
+                if chart3d::has_rows(k) && ns > 1 {
+                    let can = !(stacked && matches!(k, ChartKind::Column | ChartKind::Bar | ChartKind::Combo));
+                    step |= ui.add_enabled(can, crate::theme::Check::new(&mut rows, "Cada serie en su fila")).tip("Las series una detrás de otra, en profundidad").changed();
+                }
+                let rows_shown = ns > 1 && ((rows && chart3d::has_rows(k) && !(stacked && k != ChartKind::Scatter && k != ChartKind::Bubble)) || (matches!(k, ChartKind::Line | ChartKind::Area) && !stacked) || k == ChartKind::Combo);
+                if rows_shown {
+                    live |= pslider(ui, "Espacio entre series", &mut gap, 0.0..=300.0, " %", 0, false).changed();
+                }
+                (live, step)
+            },
+        );
+        (v.depth, v.oblique, v.solid, v.floor, v.walls, v.rows, v.gap) = (depth, oblique, solid, floor, walls, rows, gap);
+        (v.yaw, v.pitch, v.perspective, v.lighting, v.light, v.light_k, v.bevel, v.shadow) = (cv.yaw, cv.pitch, cv.perspective, cv.lighting, cv.light, cv.light_k, cv.bevel, cv.shadow);
+        live |= out.live;
+        step |= out.step;
+        if let Some(i) = out.preset {
+            v = v.preset(i, k);
+            step = true;
+        }
         if on != c.view3d.on {
             let nv = if on { c.view3d.turned_on(k) } else { View3D { on: false, ..c.view3d.clone() } };
             self.look_edit(id, if on { "Vista 3D" } else { "Vista plana" }, false, move |c| c.view3d = nv);

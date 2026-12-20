@@ -116,7 +116,7 @@ fn moved(shapes: Vec<MotifShape>, by: kurbo::Vec2) -> Vec<MotifShape> {
 }
 
 /// A symbol's instance placed with `xf` (symbol box → page): a group of copies of its objects.
-fn make_instance(doc: &mut Document, sym: &Symbol, xf: Affine) -> Node {
+pub(crate) fn make_instance(doc: &mut Document, sym: &Symbol, xf: Affine) -> Node {
     let gid = doc.new_id();
     let mut g = Node::new(gid, &sym.name, Kind::Group);
     let mut next = doc.next_id + 1;
@@ -134,26 +134,36 @@ fn make_instance(doc: &mut Document, sym: &Symbol, xf: Affine) -> Node {
 
 /// Every instance of symbol `sid` redone from it (each where it was).
 fn refresh_instances(doc: &mut Document, sid: u64) {
-    let Some(sym) = doc.symbols.iter().find(|s| s.id == sid).cloned() else { return };
+    refresh_instances_by(doc, sid, kurbo::Vec2::ZERO);
+}
+
+/// Every instance of symbol `sid` redone from it, each where it was but with the symbol's box
+/// moved by `by` (in the symbol's own units: its objects were moved inside it, so the box's
+/// corner is somewhere else). Returns how many there are.
+pub(crate) fn refresh_instances_by(doc: &mut Document, sid: u64, by: kurbo::Vec2) -> usize {
+    let Some(sym) = doc.symbols.iter().find(|s| s.id == sid).cloned() else { return 0 };
     let mut found: Vec<(u64, Affine)> = vec![];
     for p in doc.pages.iter().chain(doc.masters.iter()) {
         for l in &p.layers {
             l.walk(&mut |n| {
                 if let Some(link) = n.symbol.filter(|l| l.id == sid) {
-                    found.push((n.id, link.xf.a()));
+                    found.push((n.id, link.xf.a() * Affine::translate(by)));
                 }
             });
         }
     }
+    let count = found.len();
     for (id, xf) in found {
         let fresh = make_instance(doc, &sym, xf);
         if let Some(n) = doc.get_mut(id) {
             n.children = fresh.children;
             n.name = sym.name.clone();
+            n.symbol = Some(SymbolLink { id: sid, xf: Xf::from(xf) });
         }
         let ids: Vec<u64> = doc.get(id).map(|n| n.children.iter().map(|c| c.id).collect()).unwrap_or_default();
         crate::tools::duplicate_stories(doc, &ids);
     }
+    count
 }
 
 impl App {
@@ -321,8 +331,13 @@ impl App {
         let mut place = None;
         let mut redefine = None;
         let mut remove = None;
+        let mut edit = None;
+        let mut copy = None;
+        // The symbol «Editar» and «Crear copia» act on: the one a copy chosen on the Lienzo
+        // belongs to, or the last one clicked here.
+        let chosen = instance.or_else(crate::symboledit::picked).filter(|id| syms.iter().any(|s| s.id == *id));
         if syms.is_empty() {
-            crate::theme::note(ui, "Un símbolo guarda objetos una sola vez: sus copias (instancias) cambian todas cuando cambia el símbolo. Elige objetos y crea uno.");
+            crate::theme::empty_state(ui, &pal, "Sin símbolos", "Un símbolo guarda objetos una sola vez: sus copias (instancias) cambian todas cuando cambia el símbolo. Elige objetos y crea uno.");
         }
         let ctx = ui.ctx().clone();
         ui.horizontal_wrapped(|ui| {
@@ -330,7 +345,7 @@ impl App {
             for s in &syms {
                 let tex = self.symbol_thumb(&ctx, s);
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(70.0, 84.0), Sense::click());
-                let on = instance == Some(s.id);
+                let on = chosen == Some(s.id);
                 ui.painter().rect_filled(r, 8.0, if on { pal.sel } else if resp.hovered() { pal.hover } else { Color32::TRANSPARENT });
                 let pic = Rect::from_min_size(r.min + Vec2::new(5.0, 5.0), Vec2::new(60.0, 60.0));
                 ui.painter().rect_filled(pic, 6.0, Color32::WHITE);
@@ -344,8 +359,18 @@ impl App {
                 let resp = resp.tip(format!("{}: clic para colocarlo en el Lienzo", s.name));
                 if resp.clicked() {
                     place = Some(s.id);
+                    crate::symboledit::pick(Some(s.id));
                 }
                 resp.context_menu(|ui| {
+                    if ui.button("Editar…").clicked() {
+                        edit = Some(s.id);
+                        ui.close();
+                    }
+                    if ui.button("Crear copia").clicked() {
+                        copy = Some(s.id);
+                        ui.close();
+                    }
+                    ui.separator();
                     if ui.add_enabled(!sel_ids.is_empty(), egui::Button::new("Redefinir con la selección")).clicked() {
                         redefine = Some(s.id);
                         ui.close();
@@ -358,6 +383,15 @@ impl App {
             }
         });
         ui.add_space(4.0);
+        // The chosen symbol: changed in a window of its own, or copied to change a copy.
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(chosen.is_some(), egui::Button::new("Editar…")).tip("Abre el símbolo para editarlo: al guardar, todas sus copias en el documento cambian").clicked() {
+                edit = chosen;
+            }
+            if ui.add_enabled(chosen.is_some(), egui::Button::new("Crear copia")).tip("Un símbolo nuevo igual a este, para cambiarlo sin tocar el original").clicked() {
+                copy = chosen;
+            }
+        });
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(!sel_ids.is_empty(), egui::Button::new("+ Símbolo con la selección")).clicked() {
                 self.symbol_from_selection(now);
@@ -389,6 +423,12 @@ impl App {
                     }
                 });
             }
+        }
+        if let Some(sid) = edit {
+            self.edit_symbol(sid, now);
+        }
+        if let Some(sid) = copy {
+            self.duplicate_symbol(sid, now);
         }
         if let Some(sid) = place {
             self.place_symbol(sid);

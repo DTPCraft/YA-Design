@@ -155,9 +155,6 @@ impl Change {
     pub fn is_empty(&self) -> bool {
         *self == Change::default()
     }
-    fn flags(&self) -> Option<(bool, bool)> {
-        self.style.as_deref().map(style_flags)
-    }
 }
 
 /// A chart's text as Draw's format: one piece's own (family and style too), or the whole
@@ -180,16 +177,10 @@ fn node_align(a: u8) -> Align {
     }
 }
 
-fn align_node(a: Align) -> u8 {
-    match a {
-        Align::Left => 1,
-        Align::Right => 2,
-        _ => 0,
-    }
-}
-
-/// A diagram's text as Draw's formats: one node's, or the whole diagram's (its type, and the
-/// first node's look); a line's label is in the diagram's type.
+/// A diagram's text as Draw's formats: one node's, or the whole diagram's (its type and format,
+/// and the first node's colour); a line's label is in the diagram's type. Draw's whole Carácter
+/// and Párrafo act on a diagram's texts through graphplus.rs (`graph_text_fields`); this keeps
+/// to what `Change` carries.
 pub fn diagram_fmt(d: &Diagram, node: Option<u32>, line: bool) -> (CharFmt, ParaFmt, Takes) {
     let mut f = CharFmt { family: d.font.clone(), style: "Regular".into(), size: d.size, color: Rgba::BLACK, ..CharFmt::default() };
     if line {
@@ -198,59 +189,60 @@ pub fn diagram_fmt(d: &Diagram, node: Option<u32>, line: bool) -> (CharFmt, Para
     let n = node.and_then(|id| d.node(id)).or(d.nodes.first());
     let ink = n.and_then(|n| d.laid.as_ref().and_then(|l| l.node(n.id)).map(|l| l.ink));
     let mut p = ParaFmt::default();
+    f = d.fmt.char_on(&f);
+    p = d.fmt.para_on(&p);
     if let Some(n) = n {
         if node.is_some() {
             f.family = n.font.clone().unwrap_or_else(|| d.font.clone());
             f.size = n.font_size.unwrap_or(d.size);
+            if n.bold.is_some() || n.italic {
+                f.style = plain_name(n.bold.unwrap_or(false), n.italic).into();
+            }
+            p.align = node_align(n.align);
         }
-        f.style = plain_name(n.bold.unwrap_or(false), n.italic).into();
-        f.color = n.ink.or(ink).unwrap_or(Rgba::BLACK);
-        p.align = node_align(n.align);
+        f.color = n.ink.or(ink).unwrap_or(f.color);
+        if node.is_some() {
+            f = n.fmt.char_on(&f);
+            p = n.fmt.para_on(&p);
+        }
     }
     (f, p, Takes { family: true, style: true, size: true, color: true, align: [true, true, true, false] })
 }
 
 pub fn diagram_set(d: &mut Diagram, node: Option<u32>, line: bool, ch: &Change) {
-    if line || node.is_none() {
-        // The diagram's own type (every node's, which then has none of its own).
+    if line {
+        // A line's label in the diagram's type.
         if let Some(f) = &ch.family {
             d.font = f.clone();
         }
         if let Some(s) = ch.size {
             d.size = s;
         }
-        if line {
-            return;
-        }
+        return;
     }
-    let flags = ch.flags();
-    for n in d.nodes.iter_mut().filter(|n| node.is_none_or(|id| n.id == id)) {
-        if node.is_some() {
-            if let Some(f) = &ch.family {
-                n.font = Some(f.clone());
-            }
-            if let Some(s) = ch.size {
-                n.font_size = Some(s);
-            }
-        } else {
-            if ch.family.is_some() {
-                n.font = None;
-            }
-            if ch.size.is_some() {
-                n.font_size = None;
-            }
-        }
-        if let Some((bold, italic)) = flags {
-            n.bold = Some(bold);
-            n.italic = italic;
-        }
-        if let Some(c) = ch.color {
-            n.ink = Some(c);
-        }
-        if let Some(a) = ch.align {
-            n.align = align_node(a);
-        }
+    let of = match node {
+        Some(id) => crate::graph::TextOf::Node(id),
+        None => crate::graph::TextOf::All,
+    };
+    let (a, pa, _) = diagram_fmt(d, node, false);
+    let mut b = a.clone();
+    if let Some(f) = &ch.family {
+        b.family = f.clone();
     }
+    if let Some(s) = &ch.style {
+        b.style = s.clone();
+    }
+    if let Some(s) = ch.size {
+        b.size = s;
+    }
+    if let Some(c) = ch.color {
+        b.color = c;
+    }
+    let mut pb = pa.clone();
+    if let Some(al) = ch.align {
+        pb.align = al;
+    }
+    crate::graph::set_formats(d, of, (&a, &b), (&pa, &pb));
 }
 
 /// A table's text as Draw's formats: the chosen cells' (the first's), or the table's.
@@ -469,6 +461,10 @@ impl App {
         if let Host::Chart(id, part) = h {
             return self.chart_character(ui, id, part);
         }
+        // A diagram's node or line label: all of Draw's Carácter (graphplus.rs).
+        if self.graph_text_fields(ui, h, false) {
+            return;
+        }
         let Some((cf, _, t)) = self.host_formats(h) else { return };
         let unit = self.tab().map(|t| t.doc.units.text).unwrap_or(Unit::Pt);
         let mut v = cf.clone();
@@ -490,6 +486,10 @@ impl App {
         if let Host::Chart(id, part) = h {
             return self.chart_paragraph(ui, id, part);
         }
+        // A diagram's node or line label: all of Draw's Párrafo (graphplus.rs).
+        if self.graph_text_fields(ui, h, true) {
+            return;
+        }
         let Some((_, pf, t)) = self.host_formats(h) else { return };
         let unit = self.tab().map(|t| t.doc.units.text).unwrap_or(Unit::Pt);
         let mut v = pf.clone();
@@ -499,8 +499,9 @@ impl App {
         }
     }
 
-    /// The text of `h` inside a mode's own card (a diagram's node): Draw's Carácter fields, then
-    /// its paragraph alignment with Draw's buttons.
+    /// The text of `h` inside a mode's own card: Draw's Carácter fields, then its paragraph
+    /// alignment with Draw's buttons (a diagram's parts now use graphplus.rs's folds).
+    #[allow(dead_code)]
     pub(crate) fn host_text_of(&mut self, ui: &mut egui::Ui, h: Host) {
         let pal = self.pal;
         self.host_character_of(ui, h);
@@ -536,11 +537,14 @@ impl App {
     /// has paragraphs to align).
     pub(crate) fn host_style_cards(&mut self, ui: &mut egui::Ui) {
         let Some(h) = self.text_host() else { return };
-        let Some((_, _, t)) = self.host_formats(h) else { return };
+        if self.host_formats(h).is_none() {
+            return;
+        }
         let pal = self.pal;
         ui.label(RichText::new(h.title()).font(crate::theme::semibold(12.0)).color(pal.accent));
         crate::theme::fold_section(ui, &pal, "style-host-char", "Carácter", true, |ui| self.host_character_of(ui, h));
-        if t.paragraphs() {
+        // Párrafo where it has one, as the options show it (src/modetext.rs).
+        if self.host_has_paragraphs(h) {
             crate::theme::fold_section(ui, &pal, "style-host-para", "Párrafo", true, |ui| self.host_paragraph_of(ui, h));
         }
     }

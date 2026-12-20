@@ -4355,6 +4355,13 @@ pub struct ColorDef {
     pub cmyk: [f32; 4],
     pub hsb: [f32; 3],
     pub lab: [f32; 3],
+    /// The model its values were typed in (None: documents made before it was kept). Typed in
+    /// CMYK (or grey) it prints with exactly those inks, in every export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<crate::colorui::ColorModel>,
+    /// The registration colour: it prints on every plate (registration and crop marks).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub registration: bool,
 }
 
 /// How colours are converted between spaces.
@@ -4632,27 +4639,37 @@ impl Document {
     }
 }
 
-/// The default swatches every document starts with.
+/// The process colours every document's Muestras start with, each with its exact inks (cyan,
+/// magenta, yellow, black; 0..1). «Registro» is the registration colour: every plate.
+pub const PROCESS_SWATCHES: [(&str, [f32; 4]); 9] = [
+    ("[Negro]", [0.0, 0.0, 0.0, 1.0]),
+    ("Registro", [1.0, 1.0, 1.0, 1.0]),
+    ("Cian", [1.0, 0.0, 0.0, 0.0]),
+    ("Magenta", [0.0, 1.0, 0.0, 0.0]),
+    ("Amarillo", [0.0, 0.0, 1.0, 0.0]),
+    ("Rojo", [0.0, 1.0, 1.0, 0.0]),
+    ("Verde", [1.0, 0.0, 1.0, 0.0]),
+    ("Azul", [1.0, 1.0, 0.0, 0.0]),
+    ("Naranja", [0.0, 0.5, 1.0, 0.0]),
+];
+
+/// The other colours Muestras start with: their colour on screen, and the inks (whole
+/// percentages) they are made of in a CMYK document.
+pub const OTHER_SWATCHES: [(&str, u32, [f32; 4]); 7] = [
+    ("Violeta", 0x7B5CFF, [0.60, 0.70, 0.0, 0.0]),
+    ("Grafito", 0x3A3A3C, [0.0, 0.0, 0.0, 0.85]),
+    ("Arena", 0xE9DFCF, [0.08, 0.11, 0.20, 0.0]),
+    ("Océano", 0x0A84FF, [0.80, 0.45, 0.0, 0.0]),
+    ("Menta", 0x30D158, [0.65, 0.0, 0.85, 0.0]),
+    ("Coral", 0xFF6B5A, [0.0, 0.70, 0.60, 0.0]),
+    ("Oro", 0xD4A82A, [0.15, 0.35, 0.90, 0.05]),
+];
+
+/// The default swatches every document starts with (a new document's own get their screen
+/// colours from its profile and their exact inks: inks.rs).
 pub fn default_swatches() -> Vec<Swatch> {
-    let s = |n: &str, h: u32, cmyk: bool| Swatch { name: n.into(), color: Rgba::hex(h), cmyk, spot: false };
-    vec![
-        Swatch { name: "[Ninguno]".into(), color: Rgba::CLEAR, cmyk: false, spot: false },
-        s("[Papel]", 0xFFFFFF, true),
-        s("[Negro]", 0x000000, true),
-        s("Registro", 0x1A1A1A, true),
-        s("Cian", 0x00A0E3, true),
-        s("Magenta", 0xE4007C, true),
-        s("Amarillo", 0xFFED00, true),
-        s("Rojo", 0xE30613, true),
-        s("Verde", 0x009640, true),
-        s("Azul", 0x312783, true),
-        s("Naranja", 0xF39200, true),
-        s("Violeta", 0x7B5CFF, false),
-        s("Grafito", 0x3A3A3C, false),
-        s("Arena", 0xE9DFCF, false),
-        s("Océano", 0x0A84FF, false),
-        s("Menta", 0x30D158, false),
-        s("Coral", 0xFF6B5A, false),
-        s("Oro", 0xD4A82A, false),
-    ]
+    let mut v = vec![Swatch { name: "[Ninguno]".into(), color: Rgba::CLEAR, cmyk: false, spot: false }, Swatch { name: "[Papel]".into(), color: Rgba::WHITE, cmyk: true, spot: false }];
+    v.extend(PROCESS_SWATCHES.iter().map(|(n, k)| Swatch { name: (*n).into(), color: Rgba::from_cmyk(*k), cmyk: true, spot: false }));
+    v.extend(OTHER_SWATCHES.iter().map(|(n, h, _)| Swatch { name: (*n).into(), color: Rgba::hex(*h), cmyk: false, spot: false }));
+    v
 }

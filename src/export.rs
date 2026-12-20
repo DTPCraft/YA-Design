@@ -119,7 +119,7 @@ pub fn finished() -> Vec<String> {
 /// As `export`, with a picture format's pages drawn now and encoded and written away from the
 /// window: `Ok(None)` while they are being written (`finished` gives the message when done).
 pub fn export_soon(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) -> Result<Option<usize>, String> {
-    if !st.kind.is_raster() {
+    if !st.kind.is_raster() || crate::inks::cmyk_raster(st) {
         return export(tab, fonts, st, path).map(Some);
     }
     let pages = export_pages(tab, st);
@@ -157,8 +157,13 @@ pub fn export_soon(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) 
     Ok(None)
 }
 
-/// Exports; returns how many files were written.
+/// Exports; returns how many files were written. Colours go as the document's mode, profile
+/// and colour definitions make them (colormgmt.rs).
 pub fn export(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) -> Result<usize, String> {
+    crate::colormgmt::with_doc(&tab.doc, || export_doc(tab, fonts, st, path))
+}
+
+fn export_doc(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) -> Result<usize, String> {
     let pages = export_pages(tab, st);
     let many = pages.len() > 1;
     match st.kind {
@@ -188,16 +193,23 @@ pub fn export(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) -> Re
         // file for all the Lienzos where the format holds several, else one file a Lienzo.
         k if k.vector().is_some() => {
             let format = k.vector().ok_or("formato desconocido")?;
-            let svgs: Vec<String> = pages.iter().map(|&i| svg_page(tab, i)).collect();
+            // In CMYK, colours defined in inks keep them exactly (looked up by their colour).
+            let mut vo = st.vec.clone();
+            if vo.color == crate::vecexport::ColorMode::Cmyk && vo.to_cmyk.is_none() {
+                vo.to_cmyk = Some(crate::inks::cmyk_fn(&tab.doc));
+            }
+            let svgs: Vec<String> = crate::colormgmt::keeping_keys(|| pages.iter().map(|&i| svg_page(tab, i)).collect());
             if format.multi_page() {
-                std::fs::write(path, crate::vecexport::write(format, &svgs, &st.vec)?).map_err(|e| e.to_string())?;
+                std::fs::write(path, crate::vecexport::write(format, &svgs, &vo)?).map_err(|e| e.to_string())?;
                 return Ok(1);
             }
             for (n, svg) in svgs.iter().enumerate() {
-                std::fs::write(numbered(path, n, many), crate::vecexport::write(format, std::slice::from_ref(svg), &st.vec)?).map_err(|e| e.to_string())?;
+                std::fs::write(numbered(path, n, many), crate::vecexport::write(format, std::slice::from_ref(svg), &vo)?).map_err(|e| e.to_string())?;
             }
             Ok(svgs.len())
         }
+        // TIFF and JPEG in CMYK: each plate with the colours' exact inks (inks.rs).
+        _ if crate::inks::cmyk_raster(st) => crate::inks::export_cmyk(tab, fonts, st, path),
         // Pictures (imgformats.rs): each page in the chosen format, with its options.
         _ => {
             for (k, &i) in pages.iter().enumerate() {
@@ -328,7 +340,8 @@ pub(crate) fn pdf(title: &str, pages: &[(f64, f64, u32, u32, Vec<u8>)], data: Op
 }
 
 fn svg_color(c: Rgba) -> (String, f32) {
-    (format!("#{}", c.to_hex()), c.a)
+    // As the document's profile shows it (colormgmt.rs).
+    (format!("#{}", crate::colormgmt::file_rgb(c).to_hex()), c.a)
 }
 
 fn bez_d(b: &kurbo::BezPath) -> String {
@@ -352,7 +365,7 @@ fn paint_attr(p: &Paint, bbox: kurbo::Rect, defs: &mut String, next: &mut usize,
             let id = format!("g{next}");
             let map = |q: [f64; 2]| (bbox.x0 + q[0] * bbox.width(), bbox.y0 + q[1] * bbox.height());
             let (s, e) = (map(g.start), map(g.end));
-            let stops: String = g.render_stops().iter().map(|(t, c)| format!("<stop offset=\"{t:.3}\" stop-color=\"#{}\" stop-opacity=\"{:.3}\"/>", c.to_hex(), c.a)).collect();
+            let stops: String = g.render_stops().iter().map(|(t, c)| format!("<stop offset=\"{t:.3}\" stop-color=\"{}\" stop-opacity=\"{:.3}\"/>", svg_color(*c).0, c.a)).collect();
             if matches!(p, Paint::Linear(_)) {
                 defs.push_str(&format!("<linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{:.3}\" y1=\"{:.3}\" x2=\"{:.3}\" y2=\"{:.3}\">{stops}</linearGradient>", s.0, s.1, e.0, e.1));
             } else {
@@ -374,6 +387,8 @@ fn paint_attr(p: &Paint, bbox: kurbo::Rect, defs: &mut String, next: &mut usize,
             if let Some(sp) = crate::render::to_skia_path(&rect) {
                 crate::paints::fill_path(&mut pm, &sp, &rect, other, bbox, kurbo::Affine::scale(k) * kurbo::Affine::translate((-bbox.x0, -bbox.y0)), None);
             }
+            // Its colours as the screen shows them, as the plain colours are.
+            crate::colormgmt::file_pixmap(&mut pm);
             let png = pm.encode_png().unwrap_or_default();
             // The tile sits on the object's box; what it holds is placed from the tile's own
             // corner (0, 0), not the page's.
@@ -890,38 +905,18 @@ fn svg_diagram(d: &crate::graph::Diagram, xf: Affine, style: &str, out: &mut Str
                 out.push_str(&format!("<path d=\"{}\" fill=\"none\" stroke={} stroke-width=\"{line_w:.2}\"/>", bez_d(&path), colour(line_c)));
             }
         }
-        let fam = n.font.as_deref().map(xml).unwrap_or_else(|| family.clone());
-        for (line, at) in n.lines.iter().zip(crate::graph::line_places(n)) {
-            let base = at.y + crate::graph::line_h(line) * 0.76;
-            out.push_str(&format!(
-                "<text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{fam}\" font-size=\"{:.2}\"{}{} fill={}>{}</text>",
-                at.x,
-                base,
-                line.size,
-                if line.bold { " font-weight=\"bold\"" } else { "" },
-                if line.italic { " font-style=\"italic\"" } else { "" },
-                colour(line.ink.unwrap_or(n.ink)),
-                xml(&line.text)
-            ));
+        // Its text as Draw's engine set it (the letters' outlines, as text frames are written).
+        if let Some(b) = &n.block {
+            svg_glyphs(&b.frame(), crate::graph::text_affine(n), out);
         }
         if turned {
             out.push_str("</g>");
         }
     }
-    for e in l.edges.iter().filter(|e| !e.label.is_empty()) {
-        let size = d.size * 0.85;
-        let w = e.label.chars().count() as f64 * size * 0.55 + 10.0;
-        out.push_str(&format!(
-            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{:.2}\" rx=\"{:.2}\" fill=\"#FFFFFF\" stroke={} stroke-width=\"0.8\"/><text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{family}\" font-size=\"{size:.2}\" text-anchor=\"middle\" fill=\"#1D1D1F\">{}</text>",
-            e.label_at.x - w / 2.0,
-            e.label_at.y - size * 0.75,
-            size * 1.5,
-            size * 0.75,
-            colour(e.color),
-            e.label_at.x,
-            e.label_at.y + size * 0.35,
-            xml(&e.label)
-        ));
+    for e in &l.edges {
+        let (Some(pill), Some(b), Some(o)) = (crate::graph::label_pill(e), e.label_block.as_ref(), crate::graph::label_origin(e)) else { continue };
+        out.push_str(&format!("<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.2}\" fill=\"#FFFFFF\" stroke={} stroke-width=\"0.8\"/>", pill.x0, pill.y0, pill.width(), pill.height(), crate::graph::label_radius(e), colour(e.color)));
+        svg_glyphs(&b.frame(), Affine::translate(o.to_vec2()), out);
     }
     // The diagram's own texts (a Gantt's weeks and days).
     for lb in &l.labels {
@@ -937,6 +932,30 @@ fn svg_diagram(d: &crate::graph::Diagram, xf: Affine, style: &str, out: &mut Str
         ));
     }
     out.push_str("</g>");
+}
+
+/// Text set by Draw's engine (a diagram's node or label) as SVG, `fx` from its frame to where it
+/// goes: its fills, its letters' outlines and its underlines and rules.
+fn svg_glyphs(fl: &crate::text::FrameLayout, fx: Affine, out: &mut String) {
+    let paint = |c: Rgba| {
+        let (h, a) = svg_color(c);
+        format!("fill=\"{h}\"{}", if a < 0.999 { format!(" fill-opacity=\"{a:.3}\"") } else { String::new() })
+    };
+    for f in &fl.fills {
+        let mut p = kurbo::Shape::to_path(&f.rect, 0.1);
+        p.apply_affine(fx);
+        out.push_str(&format!("<path d=\"{}\" {}/>", bez_d(&p), paint(f.color)));
+    }
+    for g in &fl.glyphs {
+        let Some(p) = g.font.glyph_path(g.gid) else { continue };
+        let b = crate::strokes::skia_to_bez(&p);
+        out.push_str(&format!("<path transform=\"{}\" d=\"{}\" {}/>", affine_attr(crate::text::glyph_affine(fx, g)), bez_d(&b), paint(g.color)));
+    }
+    for d in &fl.decos {
+        let mut p = kurbo::Shape::to_path(&kurbo::Rect::new(d.x0, d.y - d.thick / 2.0, d.x1, d.y + d.thick / 2.0), 0.1);
+        p.apply_affine(fx);
+        out.push_str(&format!("<path d=\"{}\" {}/>", bez_d(&p), paint(d.color)));
+    }
 }
 
 /// A chart as SVG: its filled and stroked pieces and its text (real text, in the chart's type),

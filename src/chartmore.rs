@@ -303,7 +303,8 @@ impl B<'_> {
         for (k, n) in c.more.notes.iter().enumerate() {
             let part = Part::Note(k as u32);
             let align = c.fmt_of(Some(part)).align.map(charttext::align_k).unwrap_or(0.5);
-            self.ptext(part, &n.text, Point::new(n.x, n.y), c.size, c.ink, false, align, 0.0);
+            // Its lines as far apart as its paragraph says, inside its indents (charttext.rs).
+            self.lines_text(part, &n.text, Point::new(n.x, n.y), c.size, c.ink, false, align, 0.0, None);
         }
     }
 

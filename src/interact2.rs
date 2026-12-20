@@ -473,6 +473,8 @@ impl App {
                 if matches!(self.drag, Drag::ThreePt { phase2: true, .. }) {
                     self.finish_three_point();
                 } else {
+                    // Its base starts and ends where they snap.
+                    let p = self.snapped(page, p, &[], mods);
                     self.drag = Drag::ThreePt { page, tool, p0: p, p1: p, h: 0.0, phase2: false };
                 }
                 true
@@ -773,7 +775,8 @@ impl App {
                 true
             }
             Drag::ThreePt { page, p1, phase2: false, .. } => {
-                *p1 = self.to_page(*page, pos);
+                let p = self.to_page(*page, pos);
+                *p1 = self.snapped(*page, p, &[], mods);
                 true
             }
             Drag::Vector { page, tool, node, start, cur, orig } => {

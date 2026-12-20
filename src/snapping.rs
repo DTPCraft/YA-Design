@@ -8,7 +8,11 @@
 
 use crate::app::DocTab;
 use crate::model::*;
-use kurbo::{ParamCurve, Point, Rect, Vec2};
+use kurbo::{ParamCurve, ParamCurveDeriv, ParamCurveNearest, Point, Rect, Vec2};
+
+/// How far (page units) the flattened pieces of the outlines may stray from their curves; what
+/// snaps to a curve is then put on the curve itself.
+const FLAT: f64 = 0.25;
 
 /// What snaps (saved with the settings).
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -255,6 +259,196 @@ pub fn self_checks() -> Vec<(String, bool)> {
     vec![(format!("ajuste por bloques: los ocho bloques con todas las clases {blocks}; cada casilla enciende y apaga todas las suyas y solo las suyas {switches}; a medias cuando solo algunas lo están {mixed}; su ayuda las nombra {help}"), ok)]
 }
 
+/// The checks of --selftest that every kind of snapping works, each turned on alone (and not
+/// when it's off), on a Lienzo with a rectangle, a circle, a triangle, lines, a smooth node, a
+/// text, a clipping frame, a masked object and guides: (what, passed).
+pub fn option_checks(fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
+    use crate::pennodes::{add_shape, check_tab};
+    let mut tab = check_tab();
+    let ink = StrokeStyle::solid(Rgba::BLACK, 1.0);
+    let corners = |pts: &[[f64; 2]], closed: bool| VPath { subs: vec![SubPath { nodes: pts.iter().map(|p| PNode::corner(p[0], p[1])).collect(), closed }] };
+    let shape = |tab: &mut DocTab, name: &str, geom: Geom, xf: Xf, frame: bool| -> u64 {
+        let id = tab.doc.new_id();
+        tab.insert(0, Node::new(id, name, Kind::Shape(ShapeData { geom, fill: Paint::Solid(Rgba::hex(0xA9D2F5)), stroke: StrokeStyle::default(), xf, frame })));
+        id
+    };
+    // A rectangle 100 × 60 at (100, 100); a circle of radius 40 round (300, 220); a triangle;
+    // a straight line; a curve with a smooth node at (300, 90); a line across the circle.
+    let r = shape(&mut tab, "R", Geom::Rect { w: 100.0, h: 60.0, r: 0.0, rc: None, ck: None }, Xf::translate(100.0, 100.0), false);
+    let circle = shape(&mut tab, "C", Geom::Ellipse { w: 80.0, h: 80.0 }, Xf::translate(260.0, 180.0), false);
+    // Its outline: curves that are a circle only nearly. Where a line meets it, the place nearest
+    // `near`, exactly; where a line from `f` touches it (by halving), the place nearest `near`.
+    let ring: Vec<kurbo::PathSeg> = tab.doc.get(circle).and_then(outline_of).map(|b| b.segments().collect()).unwrap_or_default();
+    let ring_meets = |line: kurbo::Line, near: Point| -> Point {
+        let all = ring.iter().flat_map(|s| s.intersect_line(line)).map(|x| line.eval(x.line_t));
+        all.min_by(|a, b| a.distance(near).total_cmp(&b.distance(near))).unwrap_or(near)
+    };
+    let ring_touch = |f: Point, near: Point| -> Point {
+        let mut all = vec![];
+        for seg in &ring {
+            let (c, d) = (seg.to_cubic(), seg.to_cubic().deriv());
+            let g = |t: f64| (c.eval(t) - f).cross(d.eval(t).to_vec2());
+            for i in 0..64 {
+                let (mut a, mut b) = (i as f64 / 64.0, (i + 1) as f64 / 64.0);
+                if g(a) * g(b) > 0.0 {
+                    continue;
+                }
+                for _ in 0..80 {
+                    let m = (a + b) / 2.0;
+                    if g(a) * g(m) <= 0.0 {
+                        b = m;
+                    } else {
+                        a = m;
+                    }
+                }
+                all.push(c.eval((a + b) / 2.0));
+            }
+        }
+        all.into_iter().min_by(|a, b| a.distance(near).total_cmp(&b.distance(near))).unwrap_or(near)
+    };
+    let tri = add_shape(&mut tab, "T", corners(&[[40.0, 250.0], [120.0, 250.0], [40.0, 290.0]], true), Paint::Solid(Rgba::hex(0xF5C2A9)), StrokeStyle::default(), Xf::default());
+    add_shape(&mut tab, "L", corners(&[[220.0, 40.0], [380.0, 40.0]], false), Paint::None, ink.clone(), Xf::default());
+    let smooth = VPath { subs: vec![SubPath { nodes: vec![PNode::corner(220.0, 80.0), PNode { p: [300.0, 90.0], cin: [270.0, 90.0], cout: [330.0, 90.0], smooth: true, sym: true, connector: false }, PNode::corner(380.0, 80.0)], closed: false }] };
+    add_shape(&mut tab, "S", smooth, Paint::None, ink.clone(), Xf::default());
+    add_shape(&mut tab, "H", corners(&[[230.0, 200.0], [370.0, 200.0]], false), Paint::None, ink.clone(), Xf::default());
+    // Two squares in a row (for equal distances), up at the top.
+    add_shape(&mut tab, "Q1", corners(&[[100.0, 0.0], [120.0, 0.0], [120.0, 12.0], [100.0, 12.0]], true), Paint::Solid(Rgba::BLACK), StrokeStyle::default(), Xf::default());
+    add_shape(&mut tab, "Q2", corners(&[[140.0, 0.0], [160.0, 0.0], [160.0, 12.0], [140.0, 12.0]], true), Paint::Solid(Rgba::BLACK), StrokeStyle::default(), Xf::default());
+    // A clipping frame holding a circle; the triangle masked by a picture 20 × 10 at (150, 270).
+    let frame = shape(&mut tab, "Marco", Geom::Rect { w: 50.0, h: 40.0, r: 0.0, rc: None, ck: None }, Xf::translate(20.0, 20.0), true);
+    let kid = tab.doc.new_id();
+    if let Some(f) = tab.doc.get_mut(frame) {
+        f.children.push(Node::new(kid, "Dentro", Kind::Shape(ShapeData { geom: Geom::Ellipse { w: 30.0, h: 30.0 }, fill: Paint::Solid(Rgba::BLACK), stroke: StrokeStyle::default(), xf: Xf::translate(30.0, 25.0), frame: false })));
+    }
+    if let Some(t) = tab.doc.get_mut(tri) {
+        t.mask = Some(MaskData { raster: Raster::new(20, 10), xf: Xf::translate(150.0, 270.0), enabled: true });
+    }
+    // A text frame at (20, 120).
+    let (sid, fid) = (tab.doc.new_id(), tab.doc.new_id());
+    let cf = CharFmt { family: "Georgia".into(), style: "Regular".into(), size: 12.0, ..Default::default() };
+    tab.doc.stories.push(Story::new(sid, vec![Para::new("Hola", "[Párrafo básico]", cf, ParaFmt::default())], vec![fid]));
+    let td = TextData { kind: TextKind::Frame, w: 60.0, h: 40.0, xf: Xf::translate(20.0, 120.0), story: sid, columns: 1, gutter: 0.0, inset: 0.0, valign: VAlign::Top, fill: Paint::None, stroke: StrokeStyle::default(), opts: FrameOpts::default() };
+    tab.insert(0, Node::new(fid, "Texto", Kind::Text(td)));
+    tab.relayout(fonts);
+    let base = tab.layouts.get(&sid).and_then(|l| l.frame(fid)).and_then(|f| f.lines.first().map(|l| (l.carets.first().copied().unwrap_or(0.0), l.baseline)));
+    // Margins of 30, a guide down at 250 and one through (50, 150) turned 30°, the grid every 10.
+    tab.doc.pages[0].margins = [30.0; 4];
+    tab.doc.pages[0].guides.push(Guide::new(true, 250.0));
+    let slanted = Guide::through(Point::new(50.0, 150.0), 30.0);
+    tab.doc.pages[0].guides.push(slanted);
+    tab.doc.look.grid_size = 10.0;
+    tab.sel = vec![r];
+    let rb = tab.doc.get(r).and_then(|n| n.page_bounds()).unwrap_or_default();
+    let only = |i: usize| {
+        let mut o = SnapOpts::none();
+        o.set(i, true);
+        o
+    };
+    // Snapped with option `i` alone (and `extra`), within 6 points.
+    let hit = |i: usize, extra: &[usize], p: Point, from: Option<Point>| {
+        let mut o = only(i);
+        for e in extra {
+            o.set(*e, true);
+        }
+        snap_targets(&tab, 0, &[], &o, true).snap(p, 6.0, from)
+    };
+    let near = |a: Point, b: Point| (a - b).hypot() < 1e-6;
+    let mut results: Vec<(&str, bool)> = vec![];
+    // Each option: it snaps where and to what it should, and with it off (all off) it doesn't.
+    let case = |name: &'static str, i: usize, p: Point, from: Option<Point>, want: Point, kind: SnapKind| -> (&'static str, bool) {
+        let h = hit(i, &[], p, from);
+        let off = snap_targets(&tab, 0, &[], &SnapOpts::none(), true).snap(p, 6.0, from);
+        (name, near(h.at, want) && h.kind == Some(kind) && !off.snapped() && off.kind.is_none())
+    };
+    results.push(case("Bordes", 0, Point::new(rb.x0 + 1.0, 30.0), None, Point::new(rb.x0, 30.0), SnapKind::Edge));
+    results.push(case("Esquinas", 1, Point::new(rb.x1 + 2.0, rb.y0 - 2.0), None, Point::new(rb.x1, rb.y0), SnapKind::Corner));
+    results.push(case("Puntos medios de los bordes", 2, Point::new(rb.center().x + 1.0, rb.y0 + 1.5), None, Point::new(rb.center().x, rb.y0), SnapKind::EdgeMid));
+    results.push(case("Centros", 3, rb.center() + Vec2::new(2.0, 1.0), None, rb.center(), SnapKind::Center));
+    // Anywhere on a path: on the circle exactly (not on a chord), and on each side of the
+    // rectangle (the left one is the stretch that closes it).
+    let on_circle = Point::new(300.0, 220.0) + Vec2::new(1.0, -1.0).normalize() * 42.0;
+    let off_ring = |q: Point| ring.iter().map(|s| s.nearest(q, 1e-12).distance_sq).fold(f64::INFINITY, f64::min).sqrt();
+    let circle_ok = [on_circle, Point::new(300.0, 220.0) + Vec2::from_angle(-0.35) * 41.5].iter().all(|p| {
+        let h = hit(4, &[], *p, None);
+        h.kind == Some(SnapKind::Path) && off_ring(h.at) < 1e-6
+    });
+    let sides = [(Point::new(150.0, 101.5), Point::new(150.0, 100.0)), (Point::new(198.5, 130.0), Point::new(200.0, 130.0)), (Point::new(150.0, 158.5), Point::new(150.0, 160.0)), (Point::new(101.5, 130.0), Point::new(100.0, 130.0))];
+    let sides_ok = sides.iter().all(|(p, q)| {
+        let h = hit(4, &[], *p, None);
+        h.kind == Some(SnapKind::Path) && near(h.at, *q)
+    });
+    results.push(("Trazados (sobre la curva misma y en todos los lados, el que cierra también)", circle_ok && sides_ok && !snap_targets(&tab, 0, &[], &SnapOpts::none(), true).snap(on_circle, 6.0, None).snapped()));
+    let cross = ring_meets(kurbo::Line::new((200.0, 200.0), (400.0, 200.0)), Point::new(300.0 - 1200f64.sqrt(), 200.0));
+    results.push(case("Intersecciones (exactas en la curva)", 5, cross + Vec2::new(1.0, 1.2), None, cross, SnapKind::Crossing));
+    results.push(case("Nodos de esquina", 6, Point::new(101.5, 98.5), None, Point::new(100.0, 100.0), SnapKind::Cusp));
+    results.push(case("Nodos suaves", 7, Point::new(301.5, 91.5), None, Point::new(300.0, 90.0), SnapKind::Smooth));
+    results.push(case("Puntos medios de las líneas", 8, Point::new(301.5, 41.5), None, Point::new(300.0, 40.0), SnapKind::LineMid));
+    let h = hit(9, &[], Point::new(68.0, 265.0), None);
+    results.push(("Centros de las formas (el centroide del triángulo)", h.kind == Some(SnapKind::ShapeMid) && (h.at - Point::new(200.0 / 3.0, 790.0 / 3.0)).hypot() < 1e-6));
+    // The centre of turn: of what is chosen; not while that is what moves (it moves with it).
+    let o = only(10);
+    let pivot = tab.pivot_point().unwrap_or_default();
+    let h = snap_targets(&tab, 0, &[], &o, true).snap(pivot + Vec2::new(1.5, 1.5), 6.0, None);
+    let moving = snap_targets(&tab, 0, &[r], &o, true).snap(pivot + Vec2::new(1.5, 1.5), 6.0, None);
+    results.push(("Centros de giro (no el de lo que se mueve)", h.kind == Some(SnapKind::Pivot) && near(h.at, pivot) && !moving.snapped()));
+    // Text: the baseline of each line, and where the text starts.
+    let text_ok = base.is_some_and(|(x0, b)| {
+        let (h1, h2) = (hit(11, &[], Point::new(50.0, 120.0 + b + 1.5), None), hit(11, &[], Point::new(20.0 + x0 + 1.5, 120.0 + b - 1.5), None));
+        h1.kind == Some(SnapKind::Baseline) && (h1.at.y - 120.0 - b).abs() < 1e-9 && h2.kind == Some(SnapKind::TextAnchor) && near(h2.at, Point::new(20.0 + x0, 120.0 + b))
+    });
+    results.push(("Líneas base y anclas del texto", text_ok));
+    let h = hit(12, &[], Point::new(201.5, 151.5), None);
+    results.push(("Bordes del Lienzo (su centro: las dos líneas, nombradas las dos)", near(h.at, Point::new(200.0, 150.0)) && h.kind == Some(SnapKind::Page) && h.kind2 == Some(SnapKind::Page) && h.lines.len() == 2));
+    results.push(case("Márgenes", 13, Point::new(31.5, 75.0), None, Point::new(30.0, 75.0), SnapKind::Margin));
+    results.push(case("Guías", 14, Point::new(251.5, 10.0), None, Point::new(250.0, 10.0), SnapKind::Guide));
+    let on_slant = Point::new(50.0, 150.0) + slanted.dir() * 60.0;
+    let h = hit(14, &[], on_slant + Vec2::new(-slanted.dir().y, slanted.dir().x) * 2.0, None);
+    results.push(("Guías inclinadas", h.kind == Some(SnapKind::Guide) && slanted.dist(h.at) < 1e-9));
+    results.push(case("Cuadrícula", 15, Point::new(51.5, 48.5), None, Point::new(50.0, 50.0), SnapKind::GridPoint));
+    let g = snap_targets(&tab, 0, &[], &only(16), true).snap(Point::new(51.5, 45.0), 3.0, None);
+    let hidden = snap_targets(&tab, 0, &[], &only(16), false).snap(Point::new(51.5, 45.0), 3.0, None);
+    results.push(("Líneas de la cuadrícula (mientras se ve)", near(g.at, Point::new(50.0, 45.0)) && g.kind == Some(SnapKind::GridLine) && !hidden.snapped()));
+    results.push(case("Alineación", 17, Point::new(350.0, 101.5), None, Point::new(350.0, 100.0), SnapKind::Align));
+    // The nodes of the path being edited that stay: lined up with them; the old way (lines from
+    // the objects left out, the moving one too) gone.
+    let mut t = snap_targets(&tab, 0, &[r], &only(18), true);
+    let stale = t.snap(Point::new(350.0, 101.5), 6.0, None).snapped();
+    t.own_nodes(&[(Point::new(123.0, 45.0), false)], false);
+    let h = t.snap(Point::new(10.0, 46.5), 6.0, None);
+    let mut tn = snap_targets(&tab, 0, &[r], &only(6), true);
+    tn.own_nodes(&[(Point::new(123.0, 45.0), false)], true);
+    let hn = tn.snap(Point::new(124.0, 46.0), 6.0, None);
+    results.push(("Nodos del mismo trazado (los que no se mueven; también como nodos)", !stale && h.kind == Some(SnapKind::SamePath) && (h.at.y - 45.0).abs() < 1e-9 && hn.kind == Some(SnapKind::Cusp) && near(hn.at, Point::new(123.0, 45.0))));
+    // Equal distances: a box 20 wide one point too far from the second square in the row.
+    let (d, h) = snap_targets(&tab, 0, &[], &only(19), true).moved_hit(Rect::new(181.0, 0.0, 201.0, 12.0), Vec2::ZERO, 6.0);
+    let (d_off, _) = snap_targets(&tab, 0, &[], &SnapOpts::none(), true).moved_hit(Rect::new(181.0, 0.0, 201.0, 12.0), Vec2::ZERO, 6.0);
+    results.push(("Distancias iguales (se señala)", (d.x + 1.0).abs() < 1e-9 && h.kind == Some(SnapKind::Distance) && h.node.is_some() && d_off.x.abs() < 1e-9));
+    // A line from above the circle meets it square at its top; from its left it touches it.
+    results.push(case("Perpendiculares (exactas en la curva)", 20, Point::new(302.0, 182.0), Some(Point::new(300.0, 100.0)), Point::new(300.0, 180.0), SnapKind::Perpendicular));
+    let touch = ring_touch(Point::new(200.0, 220.0), Point::new(284.0, 220.0 - (1.0f64 - 0.16).sqrt() * 40.0));
+    results.push(case("Tangentes (exactas en la curva)", 21, touch + Vec2::new(1.0, 1.2), Some(Point::new(200.0, 220.0)), touch, SnapKind::Tangent));
+    results.push(case("Máscaras", 22, Point::new(160.0, 271.2), None, Point::new(160.0, 270.0), SnapKind::Mask));
+    results.push(case("Recortes", 23, Point::new(45.0, 21.5), None, Point::new(45.0, 20.0), SnapKind::Clip));
+    let h = hit(24, &[], Point::new(10.3, 20.7), None);
+    results.push(("Puntos enteros", near(h.at, Point::new(10.0, 21.0)) && h.kind.is_none()));
+    // A path and a guide near at once: where they meet, both named.
+    let mut o = only(4);
+    o.guides = true;
+    tab.doc.pages[0].guides.push(Guide::new(true, 280.0));
+    let meet = ring_meets(kurbo::Line::new((280.0, 100.0), (280.0, 300.0)), Point::new(280.0, 220.0 - 1200f64.sqrt()));
+    let h = snap_targets(&tab, 0, &[], &o, true).snap(meet + Vec2::new(1.0, 1.2), 6.0, None);
+    let both = near(h.at, meet) && h.kind == Some(SnapKind::Path) && h.kind2 == Some(SnapKind::Guide) && h.label().as_deref() == Some("Trazado · Guía");
+    // A guide lying on an object's edge: the guide is named.
+    let mut o = only(0);
+    o.guides = true;
+    tab.doc.pages[0].guides.push(Guide::new(true, rb.x0));
+    let h = snap_targets(&tab, 0, &[], &o, true).snap(Point::new(rb.x0 + 1.5, 30.0), 6.0, None);
+    let on_edge = near(h.at, Point::new(rb.x0, 30.0)) && h.kind == Some(SnapKind::Guide);
+    let failed: Vec<&str> = results.iter().filter(|r| !r.1).map(|r| r.0).collect();
+    let all = failed.is_empty() && both && on_edge;
+    vec![(format!("ajuste: cada clase funciona sola y no cuando está apagada ({} de {}{}); trazado y guía a la vez: donde se cruzan, las dos nombradas {both}; una guía sobre un borde se nombra «Guía» {on_edge}", results.len() - failed.len(), results.len(), if failed.is_empty() { String::new() } else { format!("; fallan: {}", failed.join(", ")) }), all)]
+}
+
 /// What a snap landed on (shown beside the point).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapKind {
@@ -318,13 +512,30 @@ impl SnapKind {
 }
 
 /// Where a point snapped: the point, the lines it landed on (across: x), the point target it
-/// landed on, and what that was.
+/// landed on, and what that was (and what else, when it landed on two things at once: a line
+/// across and one down, a path and a guide).
 #[derive(Clone, Debug, Default)]
 pub struct SnapHit {
     pub at: Point,
     pub lines: Vec<(bool, f64)>,
     pub node: Option<Point>,
     pub kind: Option<SnapKind>,
+    pub kind2: Option<SnapKind>,
+}
+
+impl SnapHit {
+    /// Whether it snapped to anything (not just rounded to whole points).
+    pub fn snapped(&self) -> bool {
+        self.node.is_some() || !self.lines.is_empty()
+    }
+    /// What it landed on, named: one thing, or two («Guía · Borde»).
+    pub fn label(&self) -> Option<String> {
+        let k = self.kind?;
+        Some(match self.kind2.filter(|k2| *k2 != k) {
+            Some(k2) => format!("{} · {}", k.name(), k2.name()),
+            None => k.name().to_string(),
+        })
+    }
 }
 
 /// What can be snapped to on a page.
@@ -337,9 +548,12 @@ pub struct SnapTargets {
     /// Points, each with what it is.
     pub pts: Vec<Point>,
     pk: Vec<SnapKind>,
-    /// The outlines of the objects, flattened (object index, a, b): anywhere on a path, where
-    /// two cross, perpendicular and tangent lines.
-    segs: Vec<(usize, Point, Point, SnapKind)>,
+    /// The outlines of the objects, flattened (object index, a, b, what it is, the curve it is a
+    /// piece of): anywhere on a path, where two cross, perpendicular and tangent lines — found on
+    /// the pieces, then made exact on their curves.
+    segs: Vec<(usize, Point, Point, SnapKind, usize)>,
+    /// Those curves (every stretch of the outlines, the closing ones too).
+    curves: Vec<kurbo::PathSeg>,
     /// The other objects' boxes (equal distances).
     boxes: Vec<Rect>,
     /// The grid's step and origin (the page's rulers' zero), and whether its crossings and its
@@ -459,7 +673,7 @@ fn outline_of(n: &Node) -> Option<kurbo::BezPath> {
 /// What snaps on page `page` with the options `o` (the objects in `skip` left out); the grid
 /// only while it shows.
 pub fn snap_targets(tab: &DocTab, page: usize, skip: &[u64], o: &SnapOpts, grid_shown: bool) -> SnapTargets {
-    let mut t = SnapTargets { xs: vec![], ys: vec![], xk: vec![], yk: vec![], pts: vec![], pk: vec![], segs: vec![], boxes: vec![], grid: None, grid_pts: false, grid_lines: false, unit: None, on: *o, slants: vec![] };
+    let mut t = SnapTargets { xs: vec![], ys: vec![], xk: vec![], yk: vec![], pts: vec![], pk: vec![], segs: vec![], curves: vec![], boxes: vec![], grid: None, grid_pts: false, grid_lines: false, unit: None, on: *o, slants: vec![] };
     let Some(p) = tab.pages().get(page) else { return t };
     let lx = |t: &mut SnapTargets, v: f64, k: SnapKind| {
         t.xs.push(v);
@@ -552,7 +766,7 @@ pub fn snap_targets(tab: &DocTab, page: usize, skip: &[u64], o: &SnapOpts, grid_
                     let q = [a * Point::new(r.x0, r.y0), a * Point::new(r.x1, r.y0), a * Point::new(r.x1, r.y1), a * Point::new(r.x0, r.y1)];
                     for i in 0..4 {
                         obj_pts.push((q[i], SnapKind::Mask));
-                        t.segs.push((obj_index, q[i], q[(i + 1) % 4], SnapKind::Mask));
+                        t.add_curve(obj_index, kurbo::PathSeg::Line(kurbo::Line::new(q[i], q[(i + 1) % 4])), SnapKind::Mask);
                     }
                 }
             }
@@ -581,19 +795,10 @@ pub fn snap_targets(tab: &DocTab, page: usize, skip: &[u64], o: &SnapOpts, grid_
                     }
                 }
                 if (o.paths || o.crossings || o.perp || o.tangent || clip) && t.segs.len() < 40000 {
-                    let mut last: Option<Point> = None;
-                    kurbo::flatten(out.iter(), 0.25, |el| match el {
-                        kurbo::PathEl::MoveTo(q) => last = Some(q),
-                        kurbo::PathEl::LineTo(q) => {
-                            if let Some(a) = last {
-                                if a.distance(q) > 1e-9 {
-                                    t.segs.push((obj_index, a, q, pk_path));
-                                }
-                            }
-                            last = Some(q);
-                        }
-                        _ => {}
-                    });
+                    // Every stretch, the one that closes a shape too.
+                    for seg in out.segments() {
+                        t.add_curve(obj_index, seg, pk_path);
+                    }
                 }
                 if obj_pts.len() > 20000 {
                     break;
@@ -621,8 +826,9 @@ pub fn snap_targets(tab: &DocTab, page: usize, skip: &[u64], o: &SnapOpts, grid_
             obj_index += 1;
         }
     }
-    // The centre of turn of the selection.
-    if o.rot_centers {
+    // The centre of turn of the selection (not while what is chosen is what moves: it moves with
+    // it).
+    if o.rot_centers && !tab.sel.iter().any(|id| skip.contains(id)) {
         if let Some(q) = tab.pivot_point().filter(|_| tab.sel_page() == Some(page)) {
             obj_pts.push((q, SnapKind::Pivot));
         }
@@ -634,21 +840,8 @@ pub fn snap_targets(tab: &DocTab, page: usize, skip: &[u64], o: &SnapOpts, grid_
             ly(&mut t, q.y, SnapKind::Align);
         }
     }
-    // Alignment with the other nodes of the paths being edited (left out of the targets).
-    if o.align_self {
-        for id in skip {
-            if let Some(n) = tab.doc.get(*id) {
-                if let Some(out) = outline_of(n) {
-                    let (mut ns, mut mids) = (vec![], vec![]);
-                    outline_points(&out, &mut ns, &mut mids);
-                    for (q, _) in ns.into_iter().take(2000) {
-                        lx(&mut t, q.x, SnapKind::SamePath);
-                        ly(&mut t, q.y, SnapKind::SamePath);
-                    }
-                }
-            }
-        }
-    }
+    // (Alignment with the other nodes of the path being edited or drawn: `own_nodes`, by the
+    // node drags and the Pen, which know which nodes stay.)
     for (q, k) in obj_pts {
         // Kinds turned off only fed the alignment.
         let wanted = match k {
@@ -692,14 +885,20 @@ fn crossing(a: Point, b: Point, c: Point, d: Point) -> Option<Point> {
 }
 
 impl SnapTargets {
-    /// The nearest line to `v` within `tol` on one axis (across: x), the grid's among them.
+    /// The nearest line to `v` within `tol` on one axis (across: x), the grid's among them; of
+    /// lines on each other, a guide's name (it is there to snap to).
     fn axis(&self, across: bool, v: f64, tol: f64) -> Option<(f64, SnapKind)> {
         let (cands, kinds) = if across { (&self.xs, &self.xk) } else { (&self.ys, &self.yk) };
         let mut best: Option<(f64, SnapKind)> = None;
         for (i, c) in cands.iter().enumerate() {
             let d = (c - v).abs();
-            if d <= tol && best.map(|b| d < (b.0 - v).abs()).unwrap_or(true) {
-                best = Some((*c, kinds.get(i).copied().unwrap_or(SnapKind::Align)));
+            let k = kinds.get(i).copied().unwrap_or(SnapKind::Align);
+            let better = best.is_none_or(|b| {
+                let bd = (b.0 - v).abs();
+                d < bd - 1e-9 || (d <= bd + 1e-9 && k == SnapKind::Guide && b.1 != SnapKind::Guide)
+            });
+            if d <= tol && better {
+                best = Some((*c, k));
             }
         }
         if let (Some((step, z)), true) = (self.grid, self.grid_lines) {
@@ -733,30 +932,81 @@ impl SnapTargets {
         }
         best
     }
+    /// Curve `seg` of object `obj` (what it is: `k`), and the pieces it flattens into.
+    fn add_curve(&mut self, obj: usize, seg: kurbo::PathSeg, k: SnapKind) {
+        let ci = self.curves.len();
+        self.curves.push(seg);
+        if let kurbo::PathSeg::Line(l) = seg {
+            if l.p0.distance(l.p1) > 1e-9 {
+                self.segs.push((obj, l.p0, l.p1, k, ci));
+            }
+            return;
+        }
+        let mut last = seg.eval(0.0);
+        let segs = &mut self.segs;
+        kurbo::flatten([kurbo::PathEl::MoveTo(last), seg.as_path_el()], FLAT, |el| {
+            if let kurbo::PathEl::LineTo(q) = el {
+                if last.distance(q) > 1e-9 {
+                    segs.push((obj, last, q, k, ci));
+                }
+                last = q;
+            }
+        });
+    }
+    /// The nodes of the path being edited or drawn that stay where they are (page units, and
+    /// whether each is smooth): with «Nodos del mismo trazado», lines across and down through
+    /// them; with `points`, also points to snap to, as other paths' nodes are (a path being
+    /// edited is left out of the targets, the nodes that move with it).
+    pub fn own_nodes(&mut self, nodes: &[(Point, bool)], points: bool) {
+        for (q, smooth) in nodes.iter().take(4000) {
+            if points && ((*smooth && self.on.smooth) || (!*smooth && self.on.nodes)) {
+                self.pts.push(*q);
+                self.pk.push(if *smooth { SnapKind::Smooth } else { SnapKind::Cusp });
+            }
+            if self.on.align_self {
+                self.xs.push(q.x);
+                self.xk.push(SnapKind::SamePath);
+                self.ys.push(q.y);
+                self.yk.push(SnapKind::SamePath);
+            }
+        }
+    }
     /// The segments of outlines that come within `reach` of `p`.
-    fn segs_near(&self, p: Point, reach: f64) -> Vec<&(usize, Point, Point, SnapKind)> {
-        self.segs.iter().filter(|(_, a, b, _)| nearest_on(*a, *b, p).distance(p) <= reach).collect()
+    fn segs_near(&self, p: Point, reach: f64) -> Vec<&(usize, Point, Point, SnapKind, usize)> {
+        self.segs.iter().filter(|(_, a, b, ..)| nearest_on(*a, *b, p).distance(p) <= reach).collect()
+    }
+    /// Whether pieces of kind `k` snap as paths do (a clipping path's, a mask's edge).
+    fn path_kind_on(&self, k: SnapKind) -> bool {
+        match k {
+            SnapKind::Clip => self.on.clips,
+            SnapKind::Mask => self.on.masks,
+            _ => self.on.paths,
+        }
     }
     /// A point snapped: onto a point target (nodes, corners, centres, crossings, the grid's
     /// crossings) when one is near, else onto a line drawn from `from` meeting a path square or
-    /// touching it, else onto a path, else each axis on its own (lines, alignment, the grid's
-    /// lines), then onto whole units when asked.
+    /// touching it, else onto a path (where a line across or down meets it, when one is near
+    /// too), else each axis on its own (lines, alignment, the grid's lines), then onto whole
+    /// units when asked. Points on curves are exact (found on their flattened pieces, then on the
+    /// curves themselves).
     pub fn snap(&self, p: Point, tol: f64, from: Option<Point>) -> SnapHit {
         if let Some((q, k, _)) = self.near_point(p, tol) {
-            return SnapHit { at: q, lines: vec![], node: Some(q), kind: Some(k) };
+            return SnapHit { at: q, node: Some(q), kind: Some(k), ..Default::default() };
         }
-        let near = if self.on.paths || self.on.crossings || self.on.perp || self.on.tangent || self.on.clips || self.on.masks { self.segs_near(p, tol * 2.0) } else { vec![] };
+        let near = if self.on.paths || self.on.crossings || self.on.perp || self.on.tangent || self.on.clips || self.on.masks { self.segs_near(p, tol * 2.0 + FLAT) } else { vec![] };
         // Where two outlines cross.
         if self.on.crossings && near.len() >= 2 {
             let mut best: Option<(Point, f64)> = None;
             for i in 0..near.len().min(400) {
                 for j in i + 1..near.len().min(400) {
                     let (a, b) = (near[i], near[j]);
-                    // Neighbouring pieces of one outline meet at their ends: not a crossing.
-                    if a.0 == b.0 && (a.2.distance(b.1) < 1e-9 || b.2.distance(a.1) < 1e-9 || a.1.distance(b.1) < 1e-9 || a.2.distance(b.2) < 1e-9) {
+                    // Pieces of one curve, or neighbouring pieces of one outline (they meet at
+                    // their ends): not a crossing.
+                    if a.4 == b.4 || (a.0 == b.0 && (a.2.distance(b.1) < 1e-9 || b.2.distance(a.1) < 1e-9 || a.1.distance(b.1) < 1e-9 || a.2.distance(b.2) < 1e-9)) {
                         continue;
                     }
                     if let Some(x) = crossing(a.1, a.2, b.1, b.2) {
+                        let x = self.exact_crossing(a.4, b.4, x);
                         let d = x.distance(p);
                         if d <= tol && best.map(|b| d < b.1).unwrap_or(true) {
                             best = Some((x, d));
@@ -765,71 +1015,60 @@ impl SnapTargets {
                 }
             }
             if let Some((x, _)) = best {
-                return SnapHit { at: x, lines: vec![], node: Some(x), kind: Some(SnapKind::Crossing) };
+                return SnapHit { at: x, node: Some(x), kind: Some(SnapKind::Crossing), ..Default::default() };
             }
         }
-        // A line from `from` that meets a path square, or touches a curve.
-        if let Some(f) = from {
+        // A line from `from` that meets a path square, or touches a curve: on each curve near,
+        // the point where it does, found from the curve's point nearest the pointer.
+        if let Some(f) = from.filter(|_| self.on.perp || self.on.tangent) {
             let mut best: Option<(Point, f64, SnapKind)> = None;
-            if self.on.perp {
-                for (_, a, b, _) in &near {
-                    let d = *b - *a;
-                    let l2 = d.hypot2();
-                    if l2 < 1e-12 {
-                        continue;
-                    }
-                    let u = (f - *a).dot(d) / l2;
-                    if !(0.0..=1.0).contains(&u) {
-                        continue;
-                    }
-                    let foot = *a + d * u;
-                    let dist = foot.distance(p);
-                    if dist <= tol && foot.distance(f) > 1e-6 && best.map(|b| dist < b.1).unwrap_or(true) {
-                        best = Some((foot, dist, SnapKind::Perpendicular));
-                    }
+            let mut seen: Vec<usize> = vec![];
+            for (.., ci) in &near {
+                if seen.contains(ci) {
+                    continue;
                 }
-            }
-            if self.on.tangent {
-                for w in near.windows(2) {
-                    let ((oa, a0, a1, _), (ob, b0, b1, _)) = (w[0], w[1]);
-                    if oa != ob || a1.distance(*b0) > 1e-9 {
-                        continue;
-                    }
-                    let v = *a1 - f;
-                    let (c0, c1) = ((*a1 - *a0).cross(v), (*b1 - *b0).cross(v));
-                    if c0 * c1 <= 0.0 && (c0 != 0.0 || c1 != 0.0) {
-                        let dist = a1.distance(p);
-                        if dist <= tol && best.map(|b| dist < b.1).unwrap_or(true) {
-                            best = Some((*a1, dist, SnapKind::Tangent));
-                        }
+                seen.push(*ci);
+                let mut found = vec![];
+                if self.on.perp {
+                    found.extend(self.exact_foot(*ci, f, p).map(|q| (q, SnapKind::Perpendicular)));
+                }
+                if self.on.tangent && !matches!(self.curves[*ci], kurbo::PathSeg::Line(_)) {
+                    found.extend(self.exact_touch(*ci, f, p).map(|q| (q, SnapKind::Tangent)));
+                }
+                for (q, k) in found {
+                    let dist = q.distance(p);
+                    if dist <= tol && q.distance(f) > 1e-6 && best.map(|b| dist < b.1).unwrap_or(true) {
+                        best = Some((q, dist, k));
                     }
                 }
             }
             if let Some((q, _, k)) = best {
-                return SnapHit { at: q, lines: vec![], node: Some(q), kind: Some(k) };
+                return SnapHit { at: q, node: Some(q), kind: Some(k), ..Default::default() };
             }
         }
         // Anywhere on a path (or a clipping path, or a mask's edge).
         if !near.is_empty() {
-            let mut best: Option<(Point, f64, SnapKind)> = None;
-            for (_, a, b, k) in &near {
-                let wanted = match k {
-                    SnapKind::Clip => self.on.clips,
-                    SnapKind::Mask => self.on.masks,
-                    _ => self.on.paths,
-                };
-                if !wanted {
+            let mut best: Option<(Point, f64, SnapKind, usize)> = None;
+            for (_, a, b, k, ci) in &near {
+                if !self.path_kind_on(*k) {
                     continue;
                 }
-                let q = nearest_on(*a, *b, p);
-                let d = q.distance(p);
-                if d <= tol && best.map(|b| d < b.1).unwrap_or(true) {
-                    best = Some((q, d, *k));
+                let d = nearest_on(*a, *b, p).distance(p);
+                if d <= tol + FLAT && best.map(|b| d < b.1).unwrap_or(true) {
+                    best = Some((nearest_on(*a, *b, p), d, *k, *ci));
                 }
             }
-            if let Some((q, _, k)) = best {
-                // A path and a line across meet exactly where both are.
-                return SnapHit { at: q, lines: vec![], node: Some(q), kind: Some(k) };
+            if let Some((_, _, k, ci)) = best {
+                let c = self.curves[ci];
+                let q = c.eval(c.nearest(p, 1e-9).t);
+                if q.distance(p) <= tol {
+                    // Near a line across or down too (a guide, an edge, the grid's): where the
+                    // two meet.
+                    if let Some((m, line, lk)) = self.path_meets_line(&near, p, tol) {
+                        return SnapHit { at: m, lines: vec![line], node: Some(m), kind: Some(k), kind2: Some(lk) };
+                    }
+                    return SnapHit { at: q, node: Some(q), kind: Some(k), ..Default::default() };
+                }
             }
         }
         // An inclined guide: its point nearest (where a line across or down meets it, when one
@@ -839,7 +1078,7 @@ impl SnapTargets {
         }
         let mut out = p;
         let mut lines = vec![];
-        let mut kind = None;
+        let (mut kind, mut kind2) = (None, None);
         match self.axis(true, p.x, tol) {
             Some((x, k)) => {
                 out.x = x;
@@ -852,11 +1091,118 @@ impl SnapTargets {
             Some((y, k)) => {
                 out.y = y;
                 lines.push((false, y));
-                kind = kind.or(Some(k));
+                if kind.is_some() {
+                    kind2 = Some(k);
+                } else {
+                    kind = Some(k);
+                }
             }
             None => out.y = self.round(p.y),
         }
-        SnapHit { at: out, lines, node: None, kind }
+        SnapHit { at: out, lines, node: None, kind, kind2 }
+    }
+    /// Where a path near `p` (its pieces `near`) meets the nearest line across or down within
+    /// `tol` (a guide, an edge, a margin, the grid's): the point (exact on the curve), the line
+    /// and what it is.
+    fn path_meets_line(&self, near: &[&(usize, Point, Point, SnapKind, usize)], p: Point, tol: f64) -> Option<(Point, (bool, f64), SnapKind)> {
+        let mut best: Option<(Point, (bool, f64), SnapKind, f64)> = None;
+        for across in [true, false] {
+            let Some((v, lk)) = self.axis(across, if across { p.x } else { p.y }, tol) else { continue };
+            let coord = |q: Point| if across { q.x } else { q.y };
+            for (_, a, b, k, ci) in near {
+                if !self.path_kind_on(*k) || (coord(*a) - v) * (coord(*b) - v) > 0.0 || (coord(*b) - coord(*a)).abs() < 1e-12 {
+                    continue;
+                }
+                let u = (v - coord(*a)) / (coord(*b) - coord(*a));
+                let guess = *a + (*b - *a) * u;
+                // On the curve itself: Newton's method on the coordinate along the line.
+                let c = self.curves[*ci].to_cubic();
+                let d1 = c.deriv();
+                let mut t = c.nearest(guess, 1e-9).t;
+                for _ in 0..16 {
+                    let (q, dq) = (c.eval(t), d1.eval(t).to_vec2());
+                    let (g, dg) = (coord(q) - v, if across { dq.x } else { dq.y });
+                    if g.abs() < 1e-10 || dg.abs() < 1e-12 {
+                        break;
+                    }
+                    t = (t - g / dg).clamp(0.0, 1.0);
+                }
+                let mut m = c.eval(t);
+                if (coord(m) - v).abs() > 1e-6 {
+                    m = guess;
+                }
+                if across {
+                    m.x = v;
+                } else {
+                    m.y = v;
+                }
+                let d = m.distance(p);
+                if d <= tol && best.is_none_or(|bb| d < bb.3) {
+                    best = Some((m, (across, v), lk, d));
+                }
+            }
+        }
+        best.map(|b| (b.0, b.1, b.2))
+    }
+    /// Where curves `i` and `j` cross near `x` (where their pieces cross), exactly: Newton's
+    /// method on both at once; `x` when it doesn't settle there.
+    fn exact_crossing(&self, i: usize, j: usize, x: Point) -> Point {
+        let (a, b) = (self.curves[i].to_cubic(), self.curves[j].to_cubic());
+        let (da, db) = (a.deriv(), b.deriv());
+        let (mut s, mut t) = (a.nearest(x, 1e-9).t, b.nearest(x, 1e-9).t);
+        for _ in 0..20 {
+            let r = a.eval(s) - b.eval(t);
+            if r.hypot() < 1e-11 {
+                break;
+            }
+            // a(s) + a'·ds = b(t) + b'·dt.
+            let (u, w) = (da.eval(s).to_vec2(), db.eval(t).to_vec2());
+            let det = w.cross(u);
+            if det.abs() < 1e-14 {
+                break;
+            }
+            let ds = r.cross(w) / det;
+            let dt = r.cross(u) / det;
+            s = (s + ds).clamp(0.0, 1.0);
+            t = (t + dt).clamp(0.0, 1.0);
+        }
+        let q = a.eval(s);
+        if (q - b.eval(t)).hypot() < 1e-6 && q.distance(x) < 4.0 * FLAT {
+            q
+        } else {
+            x
+        }
+    }
+    /// The foot on curve `ci` of a line from `f` that meets it square, the one nearest `near`
+    /// (Newton's method from the curve's point nearest it): exact, or None when there is none
+    /// on this curve.
+    fn exact_foot(&self, ci: usize, f: Point, near: Point) -> Option<Point> {
+        self.exact_on(ci, near, |r, v, a| (r.dot(v), v.dot(v) + r.dot(a)), |r, v| r.dot(v), f)
+    }
+    /// Where a line from `f` touches curve `ci`, the place nearest `near` (Newton's method from
+    /// the curve's point nearest it): exact, or None.
+    fn exact_touch(&self, ci: usize, f: Point, near: Point) -> Option<Point> {
+        self.exact_on(ci, near, |r, v, a| (r.cross(v), r.cross(a)), |r, v| r.cross(v), f)
+    }
+    /// The place on curve `ci` where `g` (of the curve's point less `f`, and its first and
+    /// second derivatives: the value and its derivative) is nought, from the curve's point
+    /// nearest `near`; `test` (of the point less `f` and the derivative) checks it there, as a
+    /// share of their lengths.
+    fn exact_on(&self, ci: usize, near: Point, g: impl Fn(Vec2, Vec2, Vec2) -> (f64, f64), test: impl Fn(Vec2, Vec2) -> f64, f: Point) -> Option<Point> {
+        let c = self.curves[ci].to_cubic();
+        let (d1, d2) = (c.deriv(), c.deriv().deriv());
+        let mut t = c.nearest(near, 1e-9).t;
+        for _ in 0..24 {
+            let (r, v, a) = (c.eval(t) - f, d1.eval(t).to_vec2(), d2.eval(t).to_vec2());
+            let (val, dv) = g(r, v, a);
+            if val.abs() < 1e-12 || dv.abs() < 1e-14 {
+                break;
+            }
+            t = (t - val / dv).clamp(0.0, 1.0);
+        }
+        let (q, v) = (c.eval(t), d1.eval(t).to_vec2());
+        let r = q - f;
+        (v.hypot() > 1e-12 && r.hypot() > 1e-9 && (test(r, v) / (r.hypot() * v.hypot())).abs() < 1e-7).then_some(q)
     }
     /// `p` onto the nearest inclined guide within `tol`: where a line across or down near it meets
     /// the guide, else the guide's point nearest to `p`.
@@ -866,14 +1212,14 @@ impl SnapTargets {
         let q = near(c, d);
         for across in [true, false] {
             let dv = if across { d.x } else { d.y };
-            if let (Some((v, _)), true) = (self.axis(across, if across { q.x } else { q.y }, tol), dv.abs() > 1e-9) {
+            if let (Some((v, k)), true) = (self.axis(across, if across { q.x } else { q.y }, tol), dv.abs() > 1e-9) {
                 let r = c + d * ((v - if across { c.x } else { c.y }) / dv);
                 if r.distance(p) <= tol * 1.5 {
-                    return Some(SnapHit { at: r, lines: vec![(across, v)], node: Some(r), kind: Some(SnapKind::Guide) });
+                    return Some(SnapHit { at: r, lines: vec![(across, v)], node: Some(r), kind: Some(SnapKind::Guide), kind2: Some(k) });
                 }
             }
         }
-        Some(SnapHit { at: q, lines: vec![], node: Some(q), kind: Some(SnapKind::Guide) })
+        Some(SnapHit { at: q, node: Some(q), kind: Some(SnapKind::Guide), ..Default::default() })
     }
     /// A point snapped (see `snap`): the point, the lines it landed on and the point target.
     pub fn point(&self, p: Point, tol: f64) -> (Point, Vec<(bool, f64)>, Option<Point>) {
@@ -889,6 +1235,16 @@ impl SnapTargets {
         (h.0, h.1, h.2)
     }
     pub fn moved_ex(&self, moving: Rect, delta: Vec2, tol: f64) -> (Vec2, Vec<(bool, f64)>, Option<Point>, Option<SnapKind>) {
+        let (d, h) = self.moved_hit(moving, delta, tol);
+        (d, h.lines, h.node, h.kind)
+    }
+    /// `moved`, with what it landed on as a snapped point is (`at` unused): the lines, the point
+    /// target and what they are (across first, then down).
+    pub fn moved_hit(&self, moving: Rect, delta: Vec2, tol: f64) -> (Vec2, SnapHit) {
+        let (d, lines, node, kind, kind2) = self.moved_all(moving, delta, tol);
+        (d, SnapHit { at: Point::ZERO, lines, node, kind, kind2 })
+    }
+    fn moved_all(&self, moving: Rect, delta: Vec2, tol: f64) -> (Vec2, Vec<(bool, f64)>, Option<Point>, Option<SnapKind>, Option<SnapKind>) {
         let m = moving + delta;
         let mut refs = vec![Point::new(m.x0, m.y0), Point::new(m.x1, m.y0), Point::new(m.x1, m.y1), Point::new(m.x0, m.y1), m.center()];
         if self.on.mids {
@@ -903,21 +1259,21 @@ impl SnapTargets {
             }
         }
         if let Some((_, d, q, k)) = near {
-            return (delta + d, vec![], Some(q), Some(k));
+            return (delta + d, vec![], Some(q), Some(k), None);
         }
-        // A corner, an edge's middle or the centre onto an inclined guide.
-        let mut slant: Option<(f64, Vec2)> = None;
+        // A corner, an edge's middle or the centre onto an inclined guide (shown where it lands).
+        let mut slant: Option<(f64, Vec2, Point)> = None;
         for &r in &refs {
             for (c, d) in &self.slants {
                 let q = *c + *d * (r - *c).dot(*d);
                 let dist = q.distance(r);
                 if dist <= tol && slant.is_none_or(|b| dist < b.0) {
-                    slant = Some((dist, q - r));
+                    slant = Some((dist, q - r, q));
                 }
             }
         }
-        if let Some((_, d)) = slant {
-            return (delta + d, vec![], None, Some(SnapKind::Guide));
+        if let Some((_, d, q)) = slant {
+            return (delta + d, vec![], Some(q), Some(SnapKind::Guide), None);
         }
         let best = |across: bool, edges: [f64; 3]| -> Option<(f64, f64, SnapKind)> {
             let mut b: Option<(f64, f64, SnapKind)> = None;
@@ -933,17 +1289,17 @@ impl SnapTargets {
         };
         let mut out = delta;
         let mut lines = vec![];
-        let mut kind = None;
+        let (mut kx, mut ky) = (None, None);
         let (dx, dy) = if self.on.distrib { (self.equal_gap(m, true, tol), self.equal_gap(m, false, tol)) } else { (None, None) };
         match (best(true, [m.x0, m.center().x, m.x1]), dx) {
             (Some((d, c, k)), g) if g.is_none_or(|g| d.abs() <= g.abs()) => {
                 out.x += d;
                 lines.push((true, c));
-                kind = Some(k);
+                kx = Some(k);
             }
             (_, Some(g)) => {
                 out.x += g;
-                kind = Some(SnapKind::Distance);
+                kx = Some(SnapKind::Distance);
             }
             _ => out.x += self.round(m.x0) - m.x0,
         }
@@ -951,15 +1307,20 @@ impl SnapTargets {
             (Some((d, c, k)), g) if g.is_none_or(|g| d.abs() <= g.abs()) => {
                 out.y += d;
                 lines.push((false, c));
-                kind = kind.or(Some(k));
+                ky = Some(k);
             }
             (_, Some(g)) => {
                 out.y += g;
-                kind = Some(SnapKind::Distance);
+                ky = Some(SnapKind::Distance);
             }
             _ => out.y += self.round(m.y0) - m.y0,
         }
-        (out, lines, None, kind)
+        // An equal distance shows where the box's middle lands.
+        let node = (kx == Some(SnapKind::Distance) || ky == Some(SnapKind::Distance)).then(|| (moving + out).center());
+        match (kx, ky) {
+            (Some(a), b) => (out, lines, node, Some(a), b),
+            (None, b) => (out, lines, node, b, None),
+        }
     }
     /// How far box `m` should move along one axis (across: x) to stand as far from a neighbour
     /// as other objects in its row (or column) stand from each other, or midway between two.
@@ -1010,5 +1371,248 @@ impl SnapTargets {
             }
         }
         best
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Snapping as the tools use it: where a point snaps (⌘ held turns it off for the moment), what it
+// landed on shown on the Lienzo while it snaps, and — with the tools that put points where they
+// snap (Pluma, Línea, Lápiz, the shapes, text, Cotas…) — where the pointer would snap, before the
+// press.
+
+use crate::tools::{Drag, Tool};
+use eframe::egui;
+
+/// The tools whose press puts a point where it snaps (a node, a corner, where a line or a text
+/// starts, a dimension's point): before the press, where the pointer would snap shows.
+pub fn places_points(tool: Tool) -> bool {
+    matches!(tool, Tool::Pen | Tool::Line | Tool::Pencil | Tool::Rect | Tool::Ellipse | Tool::Polygon | Tool::Star | Tool::Shape(_) | Tool::RectFrame | Tool::EllipseFrame | Tool::FrameText | Tool::ArtText | Tool::Rect3 | Tool::Ellipse3 | Tool::Dimension | Tool::Measure)
+}
+
+/// The colour of what shows where it snapped.
+const SNAP_C: egui::Color32 = egui::Color32::from_rgb(0xFF, 0x2D, 0x8A);
+
+/// What the Lienzo showed last time it was drawn: the name beside the point and where that point
+/// is on the screen (for the window checks).
+pub(crate) static SHOWN: std::sync::Mutex<Option<(String, egui::Pos2)>> = std::sync::Mutex::new(None);
+
+/// The nodes of the path the Pen is drawing on page `page` (page units, and whether each is
+/// smooth).
+fn pen_nodes(tab: &DocTab, page: usize) -> Option<Vec<(Point, bool)>> {
+    let id = tab.pen?;
+    if tab.page_of(id)? != page {
+        return None;
+    }
+    let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), xf, .. }), .. }) = tab.doc.get(id) else { return None };
+    Some(p.subs.iter().flat_map(|s| s.nodes.iter()).map(|nd| (xf.a() * Point::new(nd.p[0], nd.p[1]), nd.smooth)).collect())
+}
+
+/// The last node of the path the Pen is drawing (its page, and where it is there): its next
+/// stretch starts there (a line from it may meet a path square or touch a curve).
+pub(crate) fn pen_last(tab: &DocTab) -> Option<(usize, Point)> {
+    let id = tab.pen?;
+    let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), xf, .. }), .. }) = tab.doc.get(id) else { return None };
+    let nd = p.subs.last()?.nodes.last()?;
+    Some((tab.page_of(id)?, xf.a() * Point::new(nd.p[0], nd.p[1])))
+}
+
+impl crate::app::App {
+    /// Where point `p` of page `page` snaps with the person's choices, the objects in `skip`
+    /// left out (a line drawn from `from` may also meet a path square or touch a curve); None
+    /// while snapping is off (⌘ held turns it off for the moment).
+    pub(crate) fn snap_hit(&self, page: usize, p: Point, from: Option<Point>, skip: &[u64], mods: egui::Modifiers) -> Option<SnapHit> {
+        if !self.settings.snap || mods.command {
+            return None;
+        }
+        let tab = self.docs.get(self.active)?;
+        let o = self.settings.snap_to;
+        // The path the Pen is drawing: not its box (it grows with each node: its edges would hide
+        // a guide there), but its nodes, as other paths' nodes are, and lined up with them with
+        // «Nodos del mismo trazado».
+        let own = if self.tool() == Tool::Pen { tab.pen.zip(pen_nodes(tab, page)) } else { None };
+        let mut left_out = skip.to_vec();
+        left_out.extend(own.as_ref().map(|o| o.0));
+        let mut t = snap_targets(tab, page, &left_out, &o, self.settings.grid);
+        if let Some((_, nodes)) = &own {
+            t.own_nodes(nodes, true);
+        }
+        Some(t.snap(p, o.radius as f64 / tab.zoom, from))
+    }
+
+    /// Shows where hit `h` (on page `page`) snapped, while «Mostrar el ajuste» is on; nothing
+    /// for None.
+    pub(crate) fn show_snap(&mut self, page: usize, h: Option<&SnapHit>) {
+        self.snap_lines.clear();
+        self.snap_node = None;
+        self.snap_kind = None;
+        self.snap_kind2 = None;
+        if let Some(h) = h.filter(|_| self.settings.snap_to.show) {
+            self.snap_lines = h.lines.clone();
+            self.snap_node = h.node.map(|n| (page, n));
+            self.snap_kind = h.kind;
+            self.snap_kind2 = h.kind2;
+            self.snap_at = Some(page);
+        }
+    }
+
+    /// Where the anchor of a node of object `node` being dragged snaps (at `p` now, page `page`):
+    /// as any point, its own path left out but for its nodes that stay (`moving`: (part, node) of
+    /// those that move with it), which it snaps to and, with «Nodos del mismo trazado», lines up
+    /// with. Shown while it snaps.
+    pub(crate) fn snapped_node(&mut self, page: usize, p: Point, node: u64, moving: &[(usize, usize)], mods: egui::Modifiers) -> Point {
+        let hit = (|| {
+            if !self.settings.snap || mods.command {
+                return None;
+            }
+            let tab = self.docs.get(self.active)?;
+            let o = self.settings.snap_to;
+            let mut t = snap_targets(tab, page, &[node], &o, self.settings.grid);
+            let (path, xf) = crate::pennodes::path_of(tab.doc.get(node)?)?;
+            let mut own: Vec<(Point, bool)> = vec![];
+            for (s, sub) in path.subs.iter().enumerate() {
+                for (i, nd) in sub.nodes.iter().enumerate() {
+                    if !moving.contains(&(s, i)) {
+                        own.push((xf * Point::new(nd.p[0], nd.p[1]), nd.smooth));
+                    }
+                }
+            }
+            t.own_nodes(&own, true);
+            Some(t.snap(p, o.radius as f64 / tab.zoom, None))
+        })();
+        self.show_snap(page, hit.as_ref());
+        hit.map_or(p, |h| h.at)
+    }
+
+    /// Whether `pos` is on a handle of the chosen objects' box, its centre point or a live
+    /// shape's own handle: a press there with a shape tool changes what is chosen.
+    fn on_box_handle(&self, pos: egui::Pos2) -> bool {
+        let Some(tab) = self.tab() else { return false };
+        if tab.sel.is_empty() || tab.text.is_some() {
+            return false;
+        }
+        let rect = self.canvas_rect;
+        if let (Some((frame, b)), Some(sp)) = (tab.sel_box(), tab.sel_page()) {
+            let corners = crate::tools::box_corners(crate::canvas::xf_to_screen(tab, rect, sp) * frame, b);
+            let center = tab.pivot_point().unwrap_or(frame * b.center());
+            if crate::tools::handle_zone(&corners, pos).is_some() || crate::canvas::page_to_screen(tab, rect, sp, center).distance(pos) <= 7.0 {
+                return true;
+            }
+        }
+        tab.sel.iter().any(|id| {
+            let (Some(Node { kind: Kind::Shape(s), .. }), Some(sp)) = (tab.doc.get(*id), tab.page_of(*id)) else { return false };
+            if !crate::tools::has_shape_handles(&s.geom) {
+                return false;
+            }
+            let a = s.xf.a();
+            let scale = a.determinant().abs().sqrt().max(1e-6) * tab.zoom;
+            crate::tools::shape_handles(s, 12.0 / scale).iter().any(|(_, lp)| crate::canvas::page_to_screen(tab, rect, sp, a * *lp).distance(pos) <= 7.0)
+        })
+    }
+
+    /// With a tool that puts points where they snap, before its press: where the pointer would
+    /// snap now (its page and what it hit), when it snaps to something. Not over what such a
+    /// press would take instead (a text with the Text tools, the Pen's first node, the chosen
+    /// objects' handles with a shape tool).
+    pub(crate) fn hover_snap(&self, ctx: &egui::Context) -> Option<(usize, SnapHit)> {
+        let tool = self.tool();
+        if !matches!(self.drag, Drag::None) || self.dialog.is_some() || self.space_down || !self.settings.snap || !self.settings.snap_to.show || !places_points(tool) {
+            return None;
+        }
+        let pos = ctx.input(|i| i.pointer.hover_pos()).filter(|p| self.canvas_rect.contains(*p))?;
+        let (page, pt) = self.cursor_pt?;
+        let tab = self.tab()?;
+        let tol = 4.0 / tab.zoom;
+        match tool {
+            Tool::ArtText | Tool::FrameText => {
+                let over = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, pt, tol, true));
+                if tab.text.is_some() || over.is_some_and(|id| matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Text(_)))) {
+                    return None;
+                }
+            }
+            Tool::Pen if crate::pennodes::pen_close_target(tab, self.canvas_rect, pos).is_some() => return None,
+            Tool::Rect | Tool::Ellipse | Tool::Polygon | Tool::Star | Tool::Shape(_) | Tool::Line | Tool::RectFrame | Tool::EllipseFrame if self.on_box_handle(pos) => return None,
+            _ => {}
+        }
+        let mods = ctx.input(|i| i.modifiers);
+        // ⌘ with the Pen chooses a smooth node; it doesn't turn snapping off.
+        let (mods, from) = if tool == Tool::Pen { (egui::Modifiers { command: false, ..mods }, pen_last(tab).filter(|l| l.0 == page).map(|l| l.1)) } else { (mods, None) };
+        let h = self.snap_hit(page, pt, from, &[], mods)?;
+        h.snapped().then_some((page, h))
+    }
+
+    /// Where it snaps, on the Lienzo: the lines it landed on, a square on the point it landed on
+    /// and, beside it, what that is — during a drag as it snaps, and before a press where the
+    /// pointer would snap (`hover`, from `hover_snap`: a ring where the point would go when it
+    /// lands on lines only).
+    pub(crate) fn paint_snap(&self, ctx: &egui::Context, painter: &egui::Painter, view: egui::Rect, hover: Option<&(usize, SnapHit)>) {
+        use crate::canvas::page_to_screen;
+        let Some(tab) = self.tab() else { return };
+        let line_page = match hover {
+            Some((page, _)) => Some(*page),
+            None => self.snap_at.or(tab.sel_page()),
+        };
+        let lines = hover.map_or(&self.snap_lines, |(_, h)| &h.lines);
+        let node = match hover {
+            Some((page, h)) => h.node.map(|q| (*page, q)),
+            None => self.snap_node,
+        };
+        let stroke = egui::Stroke::new(1.0, SNAP_C);
+        if let Some(page) = line_page {
+            for (vertical, v) in lines {
+                let (s, e) = if *vertical { (Point::new(*v, -5000.0), Point::new(*v, 5000.0)) } else { (Point::new(-5000.0, *v), Point::new(5000.0, *v)) };
+                painter.line_segment([page_to_screen(tab, view, page, s), page_to_screen(tab, view, page, e)], stroke);
+            }
+        }
+        let mut mark = None;
+        if let Some((page, q)) = node {
+            let c = page_to_screen(tab, view, page, q);
+            painter.rect_stroke(egui::Rect::from_center_size(c, egui::vec2(9.0, 9.0)), 0.0, egui::Stroke::new(1.5, SNAP_C), egui::StrokeKind::Middle);
+            painter.circle_filled(c, 1.8, SNAP_C);
+            mark = Some(c);
+        } else if let Some((page, h)) = hover.filter(|(_, h)| !h.lines.is_empty()) {
+            // On lines only: where the point would go, on them.
+            let c = page_to_screen(tab, view, *page, h.at);
+            painter.circle_stroke(c, 3.5, egui::Stroke::new(1.5, SNAP_C));
+            mark = Some(c);
+        }
+        // What it snapped to, named beside the point (or the pointer).
+        let label = match hover {
+            Some((_, h)) => h.label(),
+            None if !matches!(self.drag, Drag::None) && (self.snap_node.is_some() || !self.snap_lines.is_empty()) => SnapHit { kind: self.snap_kind, kind2: self.snap_kind2, ..Default::default() }.label(),
+            None => None,
+        };
+        // On lines only (a box moved onto them): by them, level with the pointer (where two
+        // cross, there).
+        let at = mark.or_else(|| {
+            let mut at = ctx.input(|i| i.pointer.hover_pos())?;
+            if let Some(page) = line_page {
+                for (vertical, v) in lines {
+                    let s = page_to_screen(tab, view, page, Point::new(*v, *v));
+                    if *vertical {
+                        at.x = s.x;
+                    } else {
+                        at.y = s.y;
+                    }
+                }
+            }
+            Some(at)
+        });
+        if let Ok(mut s) = SHOWN.lock() {
+            *s = label.clone().zip(at);
+        }
+        let (Some(text), Some(at)) = (label, at) else { return };
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(11.0), egui::Color32::WHITE);
+        let size = galley.size() + egui::vec2(12.0, 5.0);
+        let mut min = at + egui::vec2(10.0, 10.0);
+        // Kept inside the Lienzo's view.
+        if min.x + size.x > view.max.x - 4.0 {
+            min.x = at.x - 10.0 - size.x;
+        }
+        if min.y + size.y > view.max.y - 4.0 {
+            min.y = at.y - 10.0 - size.y;
+        }
+        let r = egui::Rect::from_min_size(min, size);
+        painter.rect_filled(r, 8.0, SNAP_C);
+        painter.galley(r.min + egui::vec2(6.0, 2.5), galley, egui::Color32::WHITE);
     }
 }

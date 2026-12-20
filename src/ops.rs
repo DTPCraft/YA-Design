@@ -37,6 +37,14 @@ pub fn tidy_stories(doc: &mut Document) {
             alive.insert(n.id);
         }
     });
+    // The texts inside symbols (kept once, not on any Lienzo) keep their stories too.
+    for n in doc.symbols.iter().flat_map(|s| s.nodes.iter()) {
+        n.walk(&mut |c| {
+            if matches!(c.kind, Kind::Text(_)) {
+                alive.insert(c.id);
+            }
+        });
+    }
     for s in &mut doc.stories {
         s.frames.retain(|f| alive.contains(f));
     }
@@ -103,7 +111,7 @@ pub fn shape_outline(g: &Geom) -> kurbo::BezPath {
 /// nothing to turn into outlines: a text its letters' outlines, a figure a path; with a contour
 /// (Silueta) a group of the paths of its steps round its own (outside ones behind it); a blend
 /// (Mezcla, or anything inside one: `in_blend`) a group of the paths of its objects and steps.
-fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
+pub(crate) fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
     // An extrusion (a shape's or a text's): a group of its faces' paths round the object's own
     // outlines (src/textfx.rs).
     let extruded = n.vfx.extrude.is_some()
@@ -325,6 +333,9 @@ impl App {
         }
         self.clipboard = nodes;
         self.clip_stories = stories;
+        // What is on the system's clipboard now is this copy, until another program changes it
+        // (src/pasteext.rs).
+        crate::pasteext::mark_own_copy();
         if cut {
             self.edit("Cortar", |t| {
                 remove_nodes(&mut t.doc, &ids);
@@ -335,6 +346,11 @@ impl App {
     }
 
     pub fn paste(&mut self, in_place: bool, now: f64) {
+        // What another program copied after the last copy made here goes first: files, drawings,
+        // pictures and text, on the Lienzo in front (src/pasteext.rs).
+        if crate::pasteext::paste_outside(self, in_place, now) {
+            return;
+        }
         if self.clipboard.is_empty() {
             match crate::fileio::clipboard_image() {
                 Some(pm) => {
@@ -436,6 +452,7 @@ impl App {
         let node = Node::new(1, "Copia combinada", Kind::Pixel(PixelData { raster: Raster(std::sync::Arc::new(pm)), xf: Xf::from(Affine::scale(1.0 / scale) * Affine::translate((r.x0, r.y0))), source: None }));
         self.clipboard = vec![node];
         self.clip_stories.clear();
+        crate::pasteext::mark_own_copy();
         self.notify("Copiado combinado.", now);
     }
 
@@ -928,7 +945,11 @@ impl App {
     pub fn create_outlines(&mut self) {
         let Some(tab) = self.tab() else { return };
         let chosen = tab.sel.clone();
-        let repl: Vec<(u64, Node)> = chosen.iter().filter_map(|id| tab.doc.get(*id).and_then(|n| outlined(tab, n, false)).map(|m| (*id, m))).collect();
+        // A chart, a diagram or a package has no outline of its own: its parts as shapes and
+        // letters' outlines (src/outlinemodes.rs), instead of nothing.
+        let modes = self.mode_outlines(&chosen);
+        let Some(tab) = self.tab() else { return };
+        let repl: Vec<(u64, Node)> = chosen.iter().filter_map(|id| modes.iter().find(|m| m.0 == *id).cloned().or_else(|| tab.doc.get(*id).and_then(|n| outlined(tab, n, false)).map(|m| (*id, m)))).collect();
         if repl.is_empty() {
             return;
         }
@@ -977,6 +998,10 @@ impl App {
             t.text = None;
             t.sel = sel;
         });
+        if !modes.is_empty() {
+            let now = self.chart.now;
+            self.notify("Ahora son un grupo de formas, líneas y contornos de letras: edítalos como objetos.", now);
+        }
     }
 
     pub fn change_case(&mut self, k: u8) {

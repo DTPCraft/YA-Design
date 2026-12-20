@@ -302,11 +302,18 @@ impl App {
             Tool::Move => self.press_move(page, pt, pos, mods),
             Tool::Node => self.press_node(page, pt, pos, mods),
             Tool::Pen => {
-                // ⌘ held with the Pen chooses a smooth node: it doesn't turn snapping off too.
-                let pt = self.snapped(page, pt, &[], egui::Modifiers { command: false, ..mods });
+                // ⌘ held with the Pen chooses a smooth node: it doesn't turn snapping off too. The
+                // stretch from the last node may also meet a path square or touch a curve.
+                let from = crate::snapping::pen_last(&self.docs[self.active]).filter(|l| l.0 == page).map(|l| l.1);
+                let pt = self.snapped_from(page, pt, from, &[], egui::Modifiers { command: false, ..mods });
                 self.press_pen(page, pt, pos)
             }
-            Tool::Pencil | Tool::VBrush | Tool::Calligraphic => self.drag = Drag::Free { page, tool, pts: vec![pt] },
+            // The Pencil's line starts where it snaps (and ends where it snaps, when let go).
+            Tool::Pencil => {
+                let pt = self.snapped(page, pt, &[], mods);
+                self.drag = Drag::Free { page, tool, pts: vec![pt] };
+            }
+            Tool::VBrush | Tool::Calligraphic => self.drag = Drag::Free { page, tool, pts: vec![pt] },
             // Every shape of «Formas y figuras» is dragged out like the rectangle (a click makes it
             // 100 points wide).
             Tool::Rect | Tool::Ellipse | Tool::Polygon | Tool::Star | Tool::Shape(_) | Tool::Line | Tool::RectFrame | Tool::EllipseFrame => {
@@ -332,6 +339,8 @@ impl App {
                 } else if let Some(id) = hit_text {
                     self.begin_text_edit(id, Some(pt), mods.shift);
                     self.drag = Drag::TextSelect { node: id };
+                } else if self.text_tool_pick(page, pt) {
+                    // A chart's or a diagram's text: taken for Carácter and Párrafo (modetext.rs).
                 } else if self.type_on_outline(page, pt, tol * 1.5) {
                     // On the edge of a shape or a line: text along it (text on a path).
                 } else {
@@ -741,6 +750,17 @@ impl App {
                         }
                         let sq = crate::canvas::page_to_screen(tab, rect, sp, xf * Point::new(q[0], q[1]));
                         if sq.distance(pos) <= 7.0 {
+                            // ⇧ on a chosen node with others lying on it (the ends of two parts
+                            // that meet): the next of those is added, so both can be chosen.
+                            if part == NodePart::Anchor && mods.shift && self.node_chosen((id, si, ni)) {
+                                if let Some(k) = self.unchosen_beneath((id, si, ni)) {
+                                    if let Some(p) = self.node_sel {
+                                        self.node_more.push(p);
+                                    }
+                                    self.node_sel = Some(k);
+                                    return;
+                                }
+                            }
                             let mut orig = n.clone();
                             if let Kind::Shape(s2) = &mut orig.kind {
                                 s2.geom = Geom::Path(path.clone());
@@ -792,7 +812,13 @@ impl App {
         // Off the nodes: a stretch between two of them is dragged (the path stays where it is);
         // inside a path being edited (its fill) or off any object, with a shape chosen, a box
         // picks nodes (src/pennodes.rs).
-        match crate::pennodes::node_press(tab, rect, page, pt, pos) {
+        let press = crate::pennodes::node_press(tab, rect, page, pt, pos);
+        // A guide there (off the nodes and stretches of the paths being edited, and off other
+        // objects) is chosen and moved, as with the selection.
+        if matches!(press, crate::pennodes::NodePress::Marquee { .. }) && self.guide_press(pos, mods) {
+            return;
+        }
+        match press {
             crate::pennodes::NodePress::Segment(id, s, k, t) => {
                 self.press_segment(id, s, k, t, pos, mods);
                 return;
@@ -893,23 +919,9 @@ impl App {
     /// `snapped`, for a line drawn from `from`: it may also meet a path square or touch a curve
     /// (perpendicular and tangent snapping).
     pub(crate) fn snapped_from(&mut self, page: usize, p: Point, from: Option<Point>, skip: &[u64], mods: egui::Modifiers) -> Point {
-        self.snap_lines.clear();
-        self.snap_node = None;
-        self.snap_kind = None;
-        if !self.settings.snap || mods.command {
-            return p;
-        }
-        let Some(tab) = self.docs.get(self.active) else { return p };
-        let o = self.settings.snap_to;
-        let t = crate::tools::snap_targets(tab, page, skip, &o, self.settings.grid);
-        let hit = t.snap(p, o.radius as f64 / tab.zoom, from);
-        if o.show {
-            self.snap_lines = hit.lines;
-            self.snap_node = hit.node.map(|n| (page, n));
-            self.snap_kind = hit.kind;
-            self.snap_at = Some(page);
-        }
-        hit.at
+        let hit = self.snap_hit(page, p, from, skip, mods);
+        self.show_snap(page, hit.as_ref());
+        hit.map_or(p, |h| h.at)
     }
 
     /// A point snapped to guides, objects (their edges and middles) and their nodes, whatever
@@ -1009,21 +1021,15 @@ impl App {
                     }
                 }
                 let skip: Vec<u64> = orig.iter().map(|(i, _)| *i).collect();
-                self.snap_lines.clear();
-                self.snap_node = None;
-                self.snap_kind = None;
+                let mut hit = None;
                 if self.settings.snap && !mods.command {
                     let o = self.settings.snap_to;
                     let t = crate::tools::snap_targets(&self.docs[ai], *page, &skip, &o, self.settings.grid);
-                    let (sd, l, q, k) = t.moved_ex(*bounds, d, o.radius as f64 / zoom);
+                    let (sd, h) = t.moved_hit(*bounds, d, o.radius as f64 / zoom);
                     d = sd;
-                    if o.show {
-                        self.snap_lines = l;
-                        self.snap_node = q.map(|q| (*page, q));
-                        self.snap_kind = k;
-                        self.snap_at = Some(*page);
-                    }
+                    hit = Some(h);
                 }
+                self.show_snap(*page, hit.as_ref());
                 if d.hypot() > 0.0 {
                     *moved = true;
                 }
@@ -1234,6 +1240,10 @@ impl App {
             }
             Drag::Free { page, pts, tool } => {
                 let pt = self.to_page(*page, pos);
+                // The Pencil: where its end would snap shows as it goes.
+                if *tool == Tool::Pencil {
+                    let _ = self.snapped(*page, pt, &[], mods);
+                }
                 if pts.last().map(|l| (*l - pt).hypot() * zoom > 1.5).unwrap_or(true) {
                     pts.push(pt);
                     // The pen's pressure there (src/pressure.rs).
@@ -1256,8 +1266,11 @@ impl App {
                         };
                         match anchor {
                             Some(a) => {
+                                // It snaps as any point, and to its own path's nodes that stay.
                                 let off = a - *start;
-                                self.snapped(sp, raw + off, &[*node], mods) - off
+                                let mut moving: Vec<(usize, usize)> = self.node_more.iter().filter(|k| k.0 == *node).map(|k| (k.1, k.2)).collect();
+                                moving.push((*sub, *idx));
+                                self.snapped_node(sp, raw + off, *node, &moving, mods) - off
                             }
                             None => raw,
                         }
@@ -1403,6 +1416,8 @@ impl App {
     }
 
     fn release(&mut self, tool: Tool, pos: Pos2, mods: egui::Modifiers) {
+        // What it snapped to shows no more once the button is let go (whatever the drag was).
+        self.show_snap(0, None);
         if self.release_extra(tool, pos, mods) {
             return;
         }
@@ -1582,7 +1597,16 @@ impl App {
                     self.set_tool(Tool::Move);
                 }
             }
-            Drag::Free { page, tool: t, pts } => {
+            Drag::Free { page, tool: t, mut pts } => {
+                // The Pencil's line ends where it snaps.
+                if t == Tool::Pencil && pts.len() >= 2 {
+                    let end = self.to_page(page, pos);
+                    if let Some(h) = self.snap_hit(page, end, None, &[], mods).filter(|h| h.snapped()) {
+                        if let Some(l) = pts.last_mut() {
+                            *l = h.at;
+                        }
+                    }
+                }
                 if pts.len() >= 2 {
                     let (stroke0, fill0, vw) = (self.stroke.clone(), self.fill.clone(), self.shape_opts.vbrush_width);
                     // Drawn with a pen: its pressure along the line, as width points.
@@ -1768,7 +1792,7 @@ impl App {
             // it take the same type.
             Tool::Node => {
                 // With ⌥ on the chosen nodes: their box to scale and turn them; on its centre
-                // point, back to the middle; on a stretch, nothing (src/pennodes.rs).
+                // point, back to the middle; on a stretch, a new node there (src/pennodes.rs).
                 if self.node_double_click(pos) {
                     return;
                 }
@@ -1912,7 +1936,8 @@ impl App {
         let Some(lid) = self.ensure_pixel_layer(page, true) else { return };
         let tab = &self.docs[self.active];
         let Some(Node { kind: Kind::Pixel(p), .. }) = tab.doc.get(lid) else { return };
-        let mut sb = StrokeBuf::new((*p.raster.0).clone());
+        // The pixels at the stroke's start are the ones the step to undo holds: shared, not copied.
+        let mut sb = StrokeBuf::shared(std::sync::Arc::clone(&p.raster.0));
         if t == Tool::Clone {
             if let (Some((_, sx, sy)), Some((x, y))) = (self.clone_src, self.layer_px(lid, pt)) {
                 sb.clone_offset = (sx - x, sy - y);

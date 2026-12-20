@@ -73,6 +73,14 @@ impl App {
             }
             return;
         }
+        // A symbol being edited has a window of its own (src/symboledit.rs).
+        if let Dialog::Symbol(ed) = &mut d {
+            let close = self.symbol_window(ctx, ed);
+            if !close {
+                self.dialog = Some(d);
+            }
+            return;
+        }
         // The start window (new document, recent, samples) has its own, larger window.
         if let Dialog::NewDocument(st) = &mut d {
             let close = self.start_window(ctx, st);

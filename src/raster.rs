@@ -112,11 +112,42 @@ impl PenRun {
     }
 }
 
+const COVER_TILE: usize = 64;
+
+/// A stroke's coverage (0..1) per pixel, in tiles of 64 × 64 that exist only where the stroke has
+/// reached: a stroke on a big picture takes memory for what it touches, not for the whole picture.
+pub struct Cover {
+    cols: usize,
+    tiles: Vec<Option<Box<[f32; COVER_TILE * COVER_TILE]>>>,
+}
+
+impl Cover {
+    pub fn new(w: u32, h: u32) -> Cover {
+        let (cols, rows) = ((w as usize).div_ceil(COVER_TILE), (h as usize).div_ceil(COVER_TILE));
+        Cover { cols, tiles: (0..cols * rows).map(|_| None).collect() }
+    }
+    /// The coverage at pixel (x, y).
+    #[inline]
+    pub fn get(&self, x: usize, y: usize) -> f32 {
+        match &self.tiles[(y / COVER_TILE) * self.cols + x / COVER_TILE] {
+            Some(t) => t[(y % COVER_TILE) * COVER_TILE + x % COVER_TILE],
+            None => 0.0,
+        }
+    }
+    /// The coverage at pixel (x, y), to change (its tile is made when it's the first there).
+    #[inline]
+    pub fn at(&mut self, x: usize, y: usize) -> &mut f32 {
+        let t = self.tiles[(y / COVER_TILE) * self.cols + x / COVER_TILE].get_or_insert_with(|| Box::new([0.0; COVER_TILE * COVER_TILE]));
+        &mut t[(y % COVER_TILE) * COVER_TILE + x % COVER_TILE]
+    }
+}
+
 /// One stroke in progress on a pixel layer.
 pub struct StrokeBuf {
-    pub base: Pixmap,
+    /// The layer as it was when the stroke began: shared with the step to undo, not copied.
+    pub base: std::sync::Arc<Pixmap>,
     /// Coverage of the stroke so far (0..1) per pixel.
-    pub cover: Vec<f32>,
+    pub cover: Cover,
     pub last: Option<(f32, f32)>,
     pub residue: f32,
     /// Clone source offset (source = destination + offset).
@@ -127,8 +158,12 @@ pub struct StrokeBuf {
 
 impl StrokeBuf {
     pub fn new(base: Pixmap) -> StrokeBuf {
-        let n = (base.width() * base.height()) as usize;
-        StrokeBuf { base, cover: vec![0.0; n], last: None, residue: 0.0, clone_offset: (0.0, 0.0), smudge: None, dirty: None }
+        StrokeBuf::shared(std::sync::Arc::new(base))
+    }
+    /// A stroke on a layer whose pixels `base` already holds (no copy is made of them).
+    pub fn shared(base: std::sync::Arc<Pixmap>) -> StrokeBuf {
+        let cover = Cover::new(base.width(), base.height());
+        StrokeBuf { base, cover, last: None, residue: 0.0, clone_offset: (0.0, 0.0), smudge: None, dirty: None }
     }
 }
 
@@ -243,13 +278,13 @@ pub fn stroke_to(layer: &mut Pixmap, sb: &mut StrokeBuf, x: f32, y: f32, bp: &Br
                     // A lighter press of the pen builds the stroke up to its own opacity there,
                     // no further (and never lightens what a firmer one painted).
                     BrushMode::Paint | BrushMode::Erase | BrushMode::Clone if opacity_k < 1.0 => {
-                        let c = &mut sb.cover[i];
+                        let c = sb.cover.at(px as usize, py as usize);
                         if *c < opacity_k {
                             *c = (*c + (opacity_k - *c) * a).min(opacity_k);
                         }
                     }
                     BrushMode::Paint | BrushMode::Erase | BrushMode::Clone => {
-                        let c = &mut sb.cover[i];
+                        let c = sb.cover.at(px as usize, py as usize);
                         *c = (*c + (1.0 - *c) * a).min(1.0);
                     }
                     BrushMode::Blur | BrushMode::Sharpen => {
@@ -342,7 +377,7 @@ pub fn stroke_to(layer: &mut Pixmap, sb: &mut StrokeBuf, x: f32, y: f32, bp: &Br
             for py in y0..=y1 {
                 for px in x0..=x1 {
                     let i = (py * w + px) as usize;
-                    let m = sb.cover[i] * bp.opacity;
+                    let m = sb.cover.get(px as usize, py as usize) * bp.opacity;
                     if m <= 0.0 {
                         continue;
                     }

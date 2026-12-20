@@ -15,6 +15,8 @@ pub(super) struct Extra {
     pub anchors: HashMap<u32, Point>,
     pub decor: Vec<Decor>,
     pub labels: Vec<DLabel>,
+    /// Gantt: each task's bar.
+    pub bars: HashMap<u32, Rect>,
 }
 
 /// The ends a kind gives its lines unless they have their own: (start, end).
@@ -49,7 +51,10 @@ fn seg(a: Point, b: Point) -> BezPath {
     p
 }
 
-fn text_size(w: &Work, id: u32) -> (f64, f64) {
+pub(super) fn text_size(w: &Work, id: u32) -> (f64, f64) {
+    if let Some(s) = w.text.get(&id) {
+        return *s;
+    }
     let lines = w.lines.get(&id).map(|v| v.as_slice()).unwrap_or(&[]);
     (lines.iter().map(|l| l.w).fold(0.0, f64::max), lines.iter().map(|l| line_h(l) + l.pad).sum())
 }
@@ -429,8 +434,8 @@ pub(super) fn venn(w: &Work, rects: &mut HashMap<u32, Rect>, outs: &mut HashMap<
 // ---------------------------------------------------------------------------------------------
 // Gantt charts
 
-/// Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+/// Days since 1970-01-01 of a civil date.
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -440,8 +445,8 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
-/// The civil date of a day since 1970-01-01.
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+/// The civil date (year, month, day) of a day since 1970-01-01.
+pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = z - era * 146097;
@@ -468,9 +473,37 @@ pub fn parse_day(s: &str) -> Option<i64> {
 
 /// Today as AAAA-MM-DD (the computer's clock, in UTC).
 pub fn today_iso() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let (y, m, d) = civil_from_days((secs / 86_400) as i64);
+    let (y, m, d) = civil_from_days(today_day());
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Today as days since 1970 (the computer's clock, in UTC).
+pub fn today_day() -> i64 {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    (secs / 86_400) as i64
+}
+
+/// The days of a month.
+fn month_len(y: i64, m: i64) -> i64 {
+    match m {
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Where each month starts among `days` days from `first` (its day index; the first one at 0,
+/// even when it starts before), with its year and month.
+fn month_starts(first: i64, days: i64) -> Vec<(i64, i64, i64)> {
+    let mut out = vec![];
+    let mut i = 0;
+    while i < days {
+        let (y, m, dd) = civil_from_days(first + i);
+        out.push((i, y, m));
+        i += month_len(y, m) - dd + 1;
+    }
+    out
 }
 
 const MONTHS: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -530,12 +563,24 @@ pub(super) fn gantt(w: &Work, theme: &Theme, rects: &mut HashMap<u32, Rect>, edg
     let name_w = rows.iter().map(|id| text_size(w, *id).0 + indent * w.depth.get(id).copied().unwrap_or(0) as f64 + size * 2.0).fold(size * 9.0, f64::max);
     let head_h = size * 1.75;
     let hh = head_h * 2.0;
-    let dw = d.level_gap.clamp(6.0, 80.0);
+    let scale = d.gantt.scale;
+    let dw = d.level_gap.clamp(0.5, 80.0);
     let first = parse_day(&d.day0);
     let last = span.values().map(|s| s.1).fold(1.0, f64::max).ceil() as i64;
-    // Whole weeks (from a Monday when the first day is a date).
-    let lead = first.map(|f| (f + 3).rem_euclid(7)).unwrap_or(0);
-    let days = (((last + lead) as f64 / 7.0).ceil() as i64 * 7 - lead).max(7);
+    let days = match (scale, first) {
+        // Whole months: to the end of the one the last day is in (thirty days without a date).
+        (GanttScale::Months, Some(f)) => {
+            let (y, m, _) = civil_from_days(f + last.max(1) - 1);
+            let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+            (days_from_civil(ny, nm, 1) - f).max(28)
+        }
+        (GanttScale::Months, None) => ((last as f64 / 30.0).ceil() as i64 * 30).max(30),
+        // Whole weeks (to a Sunday when the first day is a date).
+        _ => {
+            let lead = first.map(|f| (f + 3).rem_euclid(7)).unwrap_or(0);
+            (((last + lead) as f64 / 7.0).ceil() as i64 * 7 - lead).max(7)
+        }
+    };
     let x0 = name_w + size * 0.6;
     let x_end = x0 + days as f64 * dw;
     let y_end = hh + rows.len() as f64 * rh;
@@ -548,72 +593,120 @@ pub(super) fn gantt(w: &Work, theme: &Theme, rects: &mut HashMap<u32, Rect>, edg
         let y = hh + i as f64 * rh;
         ex.decor.push(Decor::fill(Rect::new(0.0, y, x_end, y + rh).to_path(0.1), Rgba::hex(0xFAFAFC)));
     }
-    // Weekends, then the days' and weeks' lines.
+    // Weekends (Sunday 0, Monday 1 … Saturday 6; without a date the first day is a Monday).
     let weekday = |i: i64| match first {
         Some(f) => (f + i + 4).rem_euclid(7),
         None => (i + 1).rem_euclid(7),
     };
-    for i in 0..days {
-        if matches!(weekday(i), 0 | 6) {
-            let x = x0 + i as f64 * dw;
-            ex.decor.push(Decor::fill(Rect::new(x, head_h, x + dw, y_end).to_path(0.1), Rgba { r: 0.0, g: 0.0, b: 0.2, a: 0.045 }));
+    if !d.gantt.plain_weekends && scale != GanttScale::Months && dw >= 2.5 {
+        for i in 0..days {
+            if matches!(weekday(i), 0 | 6) {
+                let x = x0 + i as f64 * dw;
+                ex.decor.push(Decor::fill(Rect::new(x, head_h, x + dw, y_end).to_path(0.1), Rgba { r: 0.0, g: 0.0, b: 0.2, a: 0.045 }));
+            }
         }
     }
-    for i in 0..=days {
+    // The months in the grid (thirty days each without a date) and where each starts.
+    let months: Vec<(i64, i64, i64)> = match first {
+        Some(f) => month_starts(f, days),
+        None => (0..days).step_by(30).enumerate().map(|(k, i)| (i, 0, k as i64 + 1)).collect(),
+    };
+    // Lines down the grid: each day (Mondays stronger), each week (months stronger) or each
+    // month (years stronger); a strong one runs up through the header's top row.
+    let mut downs: Vec<(i64, bool)> = vec![];
+    match scale {
+        GanttScale::Days => downs.extend((0..=days).map(|i| (i, weekday(i) == 1))),
+        GanttScale::Weeks => {
+            downs.extend((0..=days).filter(|i| weekday(*i) == 1 || *i == days).map(|i| (i, false)));
+            downs.extend(months.iter().filter(|m| m.0 > 0 && first.is_some()).map(|m| (m.0, true)));
+        }
+        GanttScale::Months => {
+            downs.extend(months.iter().map(|m| (m.0, m.2 == 1 && first.is_some())));
+            downs.push((days, false));
+        }
+    }
+    for (i, strong) in downs {
         let x = x0 + i as f64 * dw;
-        let week = weekday(i) == 1;
-        ex.decor.push(Decor::line(seg(Point::new(x, if week { 0.0 } else { head_h }), Point::new(x, y_end)), if week { rule } else { grid }, if week { 0.8 } else { 0.5 }));
+        ex.decor.push(Decor::line(seg(Point::new(x, if strong { 0.0 } else { head_h }), Point::new(x, y_end)), if strong { rule } else { grid }, if strong { 0.8 } else { 0.5 }));
     }
     ex.decor.push(Decor::line(seg(Point::new(x0, head_h), Point::new(x_end, head_h)), grid, 0.6));
     ex.decor.push(Decor::line(seg(Point::new(0.0, hh), Point::new(x_end, hh)), rule, 1.0));
     ex.decor.push(Decor::line(seg(Point::new(x0, 0.0), Point::new(x0, y_end)), rule, 1.0));
     ex.decor.push(Decor::line(Rect::new(0.0, 0.0, x_end, y_end).to_path(0.1), rule, 1.0));
-    // The header's texts: the task column, the weeks (or months) and the days.
+    // The header's texts: the task column, then two rows over the grid.
     let small = size * 0.82;
     ex.labels.push(DLabel { text: "Tarea".into(), at: Point::new(size * 0.8, hh - head_h * 0.5 + size * 0.35), size: small, bold: true, color: muted, align: 0.0 });
-    match first {
-        Some(f) => {
-            let mut i = 0;
-            while i < days {
-                let (y, m, dd) = civil_from_days(f + i);
-                let text = format!("{} {}", MONTHS[(m - 1) as usize], y);
-                ex.labels.push(DLabel { text, at: Point::new(x0 + i as f64 * dw + 4.0, head_h * 0.5 + small * 0.35), size: small, bold: true, color: muted, align: 0.0 });
-                // On to the first of the next month.
-                let len = match m {
-                    2 => {
-                        if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
-                            29
-                        } else {
-                            28
-                        }
-                    }
-                    4 | 6 | 9 | 11 => 30,
-                    _ => 31,
-                };
-                i += len - dd + 1;
-                if i < days {
-                    let x = x0 + i as f64 * dw;
-                    ex.decor.push(Decor::line(seg(Point::new(x, 0.0), Point::new(x, head_h)), rule, 0.8));
+    let top_y = head_h * 0.5 + small * 0.35;
+    let low_y = head_h * 1.5 + small * 0.35;
+    let mut top = |text: String, i: f64, centre: bool| ex.labels.push(DLabel { text, at: Point::new(x0 + i * dw + if centre { 0.0 } else { 4.0 }, top_y), size: small, bold: true, color: muted, align: if centre { 0.5 } else { 0.0 } });
+    let month_name = |m: i64, room: f64| if room > small * 6.5 { MONTHS[(m - 1) as usize].to_string() } else { MONTHS[(m - 1) as usize].chars().take(3).collect() };
+    match (scale, first) {
+        // Months (and their year) over days and weeks.
+        (GanttScale::Days | GanttScale::Weeks, Some(_)) => {
+            for (k, (i, y, m)) in months.iter().enumerate() {
+                let room = (months.get(k + 1).map(|n| n.0).unwrap_or(days) - i) as f64 * dw;
+                if room > small * 3.0 {
+                    top(format!("{} {}", month_name(*m, room), y), *i as f64, false);
                 }
             }
         }
-        None => {
+        // Without a date, the weeks over the days.
+        (GanttScale::Days, None) => {
             for wk in 0..(days / 7) {
-                let text = if dw * 7.0 > small * 5.5 { format!("Semana {}", wk + 1) } else { format!("S{}", wk + 1) };
-                ex.labels.push(DLabel { text, at: Point::new(x0 + (wk as f64 * 7.0 + 3.5) * dw, head_h * 0.5 + small * 0.35), size: small, bold: true, color: muted, align: 0.5 });
+                top(if dw * 7.0 > small * 5.5 { format!("Semana {}", wk + 1) } else { format!("S{}", wk + 1) }, wk as f64 * 7.0 + 3.5, true);
             }
         }
-    }
-    let every = if dw >= small * 1.5 { 1 } else if dw * 2.0 >= small * 1.5 { 2 } else { 7 };
-    for i in 0..days {
-        let n = match first {
-            Some(f) => civil_from_days(f + i).2,
-            None => i + 1,
-        };
-        if every == 7 && weekday(i) != 1 || every == 2 && i % 2 == 1 {
-            continue;
+        // Years over the months.
+        (GanttScale::Months, Some(_)) => {
+            for (k, (i, y, m)) in months.iter().enumerate() {
+                if k == 0 || *m == 1 {
+                    top(y.to_string(), *i as f64, false);
+                }
+            }
         }
-        ex.labels.push(DLabel { text: n.to_string(), at: Point::new(x0 + (i as f64 + 0.5) * dw, head_h * 1.5 + small * 0.35), size: small * 0.92, bold: false, color: muted, align: 0.5 });
+        _ => {}
+    }
+    let low_size = small * 0.92;
+    let mut low = |text: String, mid: f64| ex.labels.push(DLabel { text, at: Point::new(x0 + mid * dw, low_y), size: low_size, bold: false, color: muted, align: 0.5 });
+    match scale {
+        // Each day's number (every other one, or Mondays only, when they're narrow).
+        GanttScale::Days => {
+            let every = if dw >= small * 1.5 { 1 } else if dw * 2.0 >= small * 1.5 { 2 } else { 7 };
+            for i in 0..days {
+                if every == 7 && weekday(i) != 1 || every == 2 && i % 2 == 1 {
+                    continue;
+                }
+                low(first.map(|f| civil_from_days(f + i).2).unwrap_or(i + 1).to_string(), i as f64 + 0.5);
+            }
+        }
+        // Each week: the day it starts on (its number without a date).
+        GanttScale::Weeks => {
+            let starts: Vec<i64> = (0..days).filter(|i| *i == 0 || weekday(*i) == 1).collect();
+            let every = if dw * 7.0 >= small * 2.4 { 1 } else { 2 };
+            for (k, i) in starts.iter().enumerate() {
+                if k % every != 0 {
+                    continue;
+                }
+                let end = starts.get(k + 1).copied().unwrap_or(days);
+                let text = match first {
+                    Some(f) => civil_from_days(f + i).2.to_string(),
+                    None => format!("S{}", k + 1),
+                };
+                low(text, (*i + end) as f64 / 2.0);
+            }
+        }
+        // Each month's name (its number without a date).
+        GanttScale::Months => {
+            for (k, (i, _, m)) in months.iter().enumerate() {
+                let end = months.get(k + 1).map(|n| n.0).unwrap_or(days);
+                let room = (end - i) as f64 * dw;
+                if room < small * 1.6 {
+                    continue;
+                }
+                let text = if first.is_some() { month_name(*m, room) } else if room > small * 4.0 { format!("Mes {m}") } else { format!("M{m}") };
+                low(text, (*i + end) as f64 / 2.0);
+            }
+        }
     }
     // Each row: its name in the column, its bar over its days.
     let mut row_y: HashMap<u32, f64> = HashMap::new();
@@ -639,17 +732,30 @@ pub(super) fn gantt(w: &Work, theme: &Theme, rects: &mut HashMap<u32, Rect>, edg
             bar(Rect::new(xa, t0, xb, t1).to_path(0.1), c);
             bar(poly(&[(xa, t1), (xa + k, t1), (xa, t1 + k)]), c);
             bar(poly(&[(xb - k, t1), (xb, t1), (xb, t1 + k)]), c);
+            ex.bars.insert(*id, Rect::new(xa, t0, xb, t1 + k));
         } else if n.days == Some(0.0) {
             // A milestone.
             let k = rh * 0.28;
             bar(poly(&[(xa, mid - k), (xa + k, mid), (xa, mid + k), (xa - k, mid)]), colour);
+            ex.bars.insert(*id, Rect::new(xa - k, mid - k, xa + k, mid + k));
         } else {
             let r = Rect::new(xa + 0.8, y + rh * 0.24, (xb - 0.8).max(xa + 1.6), y + rh * 0.76);
+            ex.bars.insert(*id, r);
             bar(kurbo::RoundedRect::from_rect(r, (r.height() * 0.3).min(4.0)).to_path(0.1), mix(colour, Rgba::WHITE, 0.15));
             if n.done > 0.0 {
                 let dn = Rect::new(r.x0, r.y0, r.x0 + r.width() * n.done.clamp(0.0, 1.0), r.y1);
                 bar(kurbo::RoundedRect::from_rect(dn, (r.height() * 0.3).min(4.0)).to_path(0.1), darker(colour, 0.28));
             }
+        }
+    }
+    // Today: a red line down the grid with a dot on the header's edge.
+    if let (true, Some(f)) = (d.gantt.today, first) {
+        let t = today_day() - f;
+        if (0..days).contains(&t) {
+            let x = x0 + (t as f64 + if dw >= 6.0 { 0.5 } else { 0.0 }) * dw;
+            let red = Rgba::hex(0xFF3B30);
+            ex.decor.push(Decor::line(seg(Point::new(x, hh), Point::new(x, y_end)), red, 1.2));
+            ex.decor.push(Decor::fill(kurbo::Circle::new(Point::new(x, hh), (size * 0.26).max(2.5)).to_path(0.1), red));
         }
     }
     // Dependencies: from the end of one bar to the start of the next, at right angles.

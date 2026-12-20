@@ -10,6 +10,15 @@ use crate::theme::Tip;
 use eframe::egui;
 use std::cell::Cell;
 
+// Draw's own Carácter and Párrafo cards for Chart's and Graph's texts, the 3D view's card and
+// turn control both share, and their checks (2026-12-19).
+#[path = "modetext.rs"]
+pub(crate) mod modetext;
+#[path = "view3dui.rs"]
+pub(crate) mod view3dui;
+#[path = "textos3dtest.rs"]
+pub(crate) mod textos3dtest;
+
 thread_local! {
     /// While Párrafo is drawn for a chart's piece: the rows of it the piece keeps.
     static PARA_ROWS: Cell<&'static [&'static str]> = const { Cell::new(&[]) };
@@ -219,25 +228,19 @@ pub fn set_part_words(c: &mut Chart, p: Part, s: &str) {
     }
 }
 
-/// How many degrees a point of drag turns the chart (across) and tilts it (up and down).
-const TURN_PER_PT: f64 = 0.5;
-const TILT_PER_PT: f64 = 0.4;
+/// How far a chart's 3D view turns and tilts (the «Vista 3D» card's sliders).
+pub fn turn_limits(kind: ChartKind) -> ((f64, f64), (f64, f64)) {
+    let most = if crate::chart::chart3d::lying(kind) { 180.0 } else { 90.0 };
+    ((-most, most), (-20.0, 89.0))
+}
 
 /// A 3D view turned by a drag of `dx`, `dy` points from where it was (`yaw`, `pitch`): across
 /// turns it round its upright axis, down tilts it to be seen more from above; ⇧ keeps to the
-/// larger of the two. Within the ranges of the «Vista 3D» card's sliders.
+/// larger of the two. Within the ranges of the «Vista 3D» card's sliders (view3dui.rs, which a
+/// diagram's turn control shares).
 pub fn turned(kind: ChartKind, yaw: f64, pitch: f64, dx: f64, dy: f64, shift: bool) -> (f64, f64) {
-    let (dx, dy) = if shift {
-        if dx.abs() >= dy.abs() {
-            (dx, 0.0)
-        } else {
-            (0.0, dy)
-        }
-    } else {
-        (dx, dy)
-    };
-    let most = if crate::chart::chart3d::lying(kind) { 180.0 } else { 90.0 };
-    ((yaw + dx * TURN_PER_PT).clamp(-most, most).round(), (pitch + dy * TILT_PER_PT).clamp(-20.0, 89.0).round())
+    let (yaws, pitches) = turn_limits(kind);
+    view3dui::turn_by(yaw, pitch, dx, dy, shift, yaws, pitches)
 }
 
 impl App {
@@ -447,7 +450,7 @@ impl App {
 
     /// The chart in 3D chosen alone with the selection or Chart tool: where its turn control goes
     /// on the screen (the middle of its plot).
-    fn turn_control_at(&self) -> Option<(u64, egui::Pos2)> {
+    pub(crate) fn turn_control_at(&self) -> Option<(u64, egui::Pos2)> {
         if !matches!(self.tool(), crate::tools::Tool::Move | crate::tools::Tool::Chart) {
             return None;
         }
@@ -477,48 +480,8 @@ impl App {
         let Some((c, _, _)) = self.chart_of(id) else { return };
         let (kind, yaw, pitch) = (c.kind, c.view3d.yaw, c.view3d.pitch);
         let pal = self.pal;
-        let r = 17.0;
-        let mut started = false;
-        let mut moved: Option<(f64, f64)> = None;
-        let mut ended = false;
-        let mut hot = false;
-        egui::Area::new(egui::Id::unique("chart-turn-control")).order(egui::Order::Middle).fixed_pos(at - egui::vec2(r + 3.0, r + 3.0)).show(ctx, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(2.0 * r + 6.0, 2.0 * r + 6.0), egui::Sense::drag());
-            let grabbing = resp.dragged();
-            let resp = resp.on_hover_cursor(if grabbing { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
-            let resp = crate::theme::Tip::tip(resp, "Arrastra para girar en 3D. ⇧: solo en un sentido");
-            hot = resp.hovered() || resp.dragged();
-            let p = ui.painter();
-            let ctr = rect.center();
-            // A round handle on a soft shadow, four arrows round a dot.
-            p.circle_filled(ctr + egui::vec2(0.0, 1.5), r + 0.5, egui::Color32::from_black_alpha(46));
-            p.circle_filled(ctr, r, if hot { pal.sel } else { pal.card });
-            p.circle_stroke(ctr, r, egui::Stroke::new(1.0, if hot { pal.accent } else { pal.line }));
-            let ink = pal.accent;
-            for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-                let dir = egui::vec2(dx, dy);
-                let side = egui::vec2(-dy, dx);
-                let tip = ctr + dir * (r - 4.0);
-                let base = ctr + dir * (r - 9.5);
-                p.add(egui::Shape::convex_polygon(vec![tip, base + side * 4.0, base - side * 4.0], ink, egui::Stroke::NONE));
-            }
-            p.circle_filled(ctr, 2.6, ink);
-            if resp.drag_started() {
-                started = true;
-            }
-            if resp.dragged() {
-                if let (Some(o), Some(now)) = (ui.input(|i| i.pointer.press_origin()), resp.interact_pointer_pos()) {
-                    let shift = ui.input(|i| i.modifiers.shift);
-                    moved = Some(((now.x - o.x) as f64, (now.y - o.y) as f64));
-                    if shift {
-                        moved = moved.map(|(x, y)| if x.abs() >= y.abs() { (x, 0.0) } else { (0.0, y) });
-                    }
-                }
-            }
-            if resp.drag_stopped() {
-                ended = true;
-            }
-        });
+        // The round handle a diagram in 3D has too (view3dui.rs).
+        let view3dui::Knob { started, moved, ended, .. } = view3dui::knob(ctx, "chart", at, &pal);
         if started {
             self.chart.turning = Some((id, yaw, pitch));
             if let Some(t) = self.tab_mut() {
@@ -544,12 +507,7 @@ impl App {
         let showing = self.chart.turning.is_some_and(|(t, _, _)| t == id) || std::env::var("YADESIGN_TEST").is_ok_and(|t| t == "chartturn");
         if showing {
             let (y, p) = self.chart_of(id).map(|(c, _, _)| (c.view3d.yaw, c.view3d.pitch)).unwrap_or((yaw, pitch));
-            let text = format!("Giro {y:.0}°   Inclinación {p:.0}°");
-            egui::Area::new(egui::Id::unique("chart-turn-values")).order(egui::Order::Tooltip).interactable(false).fixed_pos(at + egui::vec2(-74.0, r + 10.0)).show(ctx, |ui| {
-                egui::Frame::popup(&ctx.global_style()).corner_radius(8).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
-                    ui.label(egui::RichText::new(text).size(12.0).color(pal.ink));
-                });
-            });
+            view3dui::readout(ctx, "chart", at, &pal, y, p);
         }
         if ended {
             self.chart.turning = None;
@@ -673,8 +631,8 @@ impl App {
         }
     }
 
-    /// Draw's Párrafo on a chart's piece: its alignment and the room round it, where it has
-    /// them (the rest dimmed).
+    /// Draw's Párrafo on a chart's piece: its alignment, its lines' spacing, its indents and the
+    /// room round it, where they act on it (the rest dimmed).
     pub(crate) fn chart_paragraph(&mut self, ui: &mut egui::Ui, id: u64, part: Option<Part>) {
         let Some((c, _, _)) = self.chart_of(id) else { return };
         let pf = c.para_fmt(part);
@@ -692,15 +650,9 @@ impl App {
             Align::Justify => aligns[3],
             _ => false,
         };
-        let mut ch = TextFmt::default();
+        let mut ch = TextFmt::para_between(&pf, &v, rows);
         if v.align != pf.align && kept(v.align) {
             ch.align = Some(v.align);
-        }
-        if v.space_before != pf.space_before && rows.contains(&"Espacio antes") {
-            ch.space_before = Some(v.space_before);
-        }
-        if v.space_after != pf.space_after && rows.contains(&"Espacio después") {
-            ch.space_after = Some(v.space_after);
         }
         if !ch.is_empty() {
             self.live_edit("Párrafo", |t| {

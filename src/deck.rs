@@ -775,7 +775,7 @@ impl App {
             if show.pages[page].is_none() {
                 if let Some(tab) = self.tab() {
                     let pg = &tab.doc.pages[page];
-                    let scale = (4096.0 / pg.w.max(pg.h).max(1.0)).min(4.0);
+                    let scale = (crate::memoria::sharp_side() / pg.w.max(pg.h).max(1.0)).min(4.0);
                     let ctxr = crate::render::Ctx { doc: &tab.doc, fonts: &self.fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(page as u32 + 1)), grid: None, stitches: false };
                     if let Some(pm) = crate::render::render_page_image(&ctxr, pg, scale, false) {
                         let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());

@@ -33,8 +33,6 @@ const RASTER_PPI: f64 = 200.0;
 /// The largest such picture: pixels on its longer side, and in all.
 const MAX_SIDE: f64 = 4000.0;
 const MAX_PIXELS: f64 = 16.0e6;
-/// The ink diagrams write their lines' labels in (graph.rs's own).
-const DIAGRAM_INK: u32 = 0x1D1D1F;
 
 // ---------------------------------------------------------------------------------------------
 // Numbers, strings and paths as PDF writes them
@@ -256,10 +254,11 @@ struct Writer {
     /// Pictures already written, by the pixels they hold (a picture used twice goes in once):
     /// its object and whether it has transparency.
     images: HashMap<usize, (usize, bool)>,
-    /// A CMYK document: the colours defined in CMYK (and its CMYK swatches) go in as CMYK.
+    /// A CMYK document: every colour and picture goes in as CMYK (colours defined in inks with
+    /// exactly those inks); elsewhere only the colours defined in inks do.
     cmyk: bool,
-    defs: HashMap<[u32; 3], [f32; 4]>,
-    swatches: Vec<[u32; 3]>,
+    /// The registration colour's and the spot inks' colour spaces (inks.rs, colormgmt.rs).
+    inks: Vec<InkSpace>,
     /// Resolution of the pictures made for what PDF can't draw.
     ppi: f64,
     /// The version in the file's header.
@@ -272,8 +271,29 @@ struct Writer {
     links: bool,
 }
 
-fn color_key(c: Rgba) -> [u32; 3] {
-    [c.r.to_bits(), c.g.to_bits(), c.b.to_bits()]
+/// An ink with a colour space of its own: printed on every plate (the registration colour) or on
+/// its own plate (a spot ink: its colour in the document and its inks in CMYK, the alternate).
+struct InkSpace {
+    /// Its name in the pages' resources, and its object.
+    name: String,
+    id: usize,
+    spot: Option<(Rgba, [f32; 4])>,
+}
+
+/// A name as PDF writes it (spaces, accents and delimiters as #xx).
+fn pdf_name(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'*' | b'!' | b'?' | b':' | b';' | b',' | b'@' | b'$' | b'&' | b'\'' | b'"' | b'^' | b'`' | b'|' | b'~' | b'=') {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "#{b:02X}");
+        }
+    }
+    if out.is_empty() {
+        out.push_str("Tinta");
+    }
+    out
 }
 
 impl Writer {
@@ -282,8 +302,7 @@ impl Writer {
             objs: vec![],
             images: HashMap::new(),
             cmyk: doc.color_mode == ColorMode::Cmyk,
-            defs: doc.color_defs.iter().map(|d| (color_key(d.rgba), d.cmyk)).collect(),
-            swatches: doc.swatches.iter().filter(|s| s.cmyk || s.spot).map(|s| color_key(s.color)).collect(),
+            inks: vec![],
             // A Pixel document's pictures keep its own resolution.
             ppi: if doc.kind == DocKind::Pixel { doc.dpi.clamp(72.0, 600.0) } else { RASTER_PPI },
             version: "1.7",
@@ -322,32 +341,63 @@ impl Writer {
         id
     }
 
-    /// The CMYK values a colour goes in with: those it was defined with in a CMYK document (or
-    /// its CMYK swatch's, through the document's profile); None goes in as RGB.
-    fn cmyk_of(&self, c: Rgba) -> Option<[f32; 4]> {
-        if !self.cmyk {
-            return None;
+    /// The colour spaces of the registration colour (every plate: Separation /All) and of the
+    /// document's spot inks (each its own plate, its CMYK as the alternate), in every page's
+    /// resources.
+    fn init_inks(&mut self, doc: &Document) {
+        let tint = |k: [f32; 4]| format!("<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [{}] /N 1 >>", k.iter().map(|v| num(v.clamp(0.0, 1.0) as f64)).collect::<Vec<_>>().join(" "));
+        if doc.color_defs.iter().any(|d| d.registration) || crate::colormgmt::all_defs().iter().any(|d| d.registration) {
+            let id = self.add(format!("[/Separation /All /DeviceCMYK {}]", tint([1.0; 4])));
+            self.inks.push(InkSpace { name: "CSReg".into(), id, spot: None });
         }
-        let key = color_key(c);
-        if let Some(v) = self.defs.get(&key) {
-            return Some(*v);
-        }
-        if self.swatches.contains(&key) {
-            // Black and white are plain black ink and no ink, as print apps keep them.
-            if c.r <= 0.0 && c.g <= 0.0 && c.b <= 0.0 {
-                return Some([0.0, 0.0, 0.0, 1.0]);
+        let mut names: Vec<String> = vec![];
+        for s in doc.swatches.iter().filter(|s| s.spot && s.color.a > 0.0) {
+            let name = pdf_name(s.name.trim());
+            if names.contains(&name) {
+                continue;
             }
-            if c.r >= 1.0 && c.g >= 1.0 && c.b >= 1.0 {
-                return Some([0.0; 4]);
-            }
-            return Some(crate::colormgmt::rgb_to_cmyk(c));
+            let alt = crate::colormgmt::rgb_to_cmyk(s.color);
+            let id = self.add(format!("[/Separation /{name} /DeviceCMYK {}]", tint(alt)));
+            names.push(name);
+            self.inks.push(InkSpace { name: format!("CSInk{}", names.len()), id, spot: Some((s.color, alt)) });
         }
-        None
     }
 
-    /// The operator that picks a colour to fill (or stroke) with.
+    /// The colour spaces' entry of a page's resources.
+    fn spaces(&self) -> String {
+        if self.inks.is_empty() {
+            return String::new();
+        }
+        format!(" /ColorSpace << {} >>", self.inks.iter().map(|s| format!("/{} {} 0 R", s.name, s.id)).collect::<Vec<_>>().join(" "))
+    }
+
+    /// The CMYK values a colour goes in with: in a CMYK document every colour's (those defined in
+    /// inks exactly as typed, plain black as black ink alone, the rest through the document's
+    /// profile); elsewhere those of the colours defined in inks. None goes in as RGB.
+    fn cmyk_of(&self, c: Rgba) -> Option<[f32; 4]> {
+        if self.cmyk {
+            return Some(crate::colormgmt::rgb_to_cmyk(c));
+        }
+        crate::colormgmt::defined_inks(c).map(|i| i.cmyk())
+    }
+
+    /// The operator that picks a colour to fill (or stroke) with: the registration colour and the
+    /// spot inks (and their tints) in their own colour spaces, others in CMYK or RGB.
     fn color(&self, c: Rgba, stroke: bool) -> String {
         let v = |x: f32| num(x.clamp(0.0, 1.0) as f64);
+        let (cs, sc) = if stroke { ("CS", "SCN") } else { ("cs", "scn") };
+        if crate::colormgmt::defined(c).is_some_and(|d| d.registration) {
+            if let Some(s) = self.inks.iter().find(|s| s.spot.is_none()) {
+                return format!("/{} {cs} 1 {sc}", s.name);
+            }
+        }
+        for s in &self.inks {
+            if let Some((ink, _)) = s.spot {
+                if let Some(t) = crate::spot::tint_of(c, ink) {
+                    return format!("/{} {cs} {} {sc}", s.name, v(t));
+                }
+            }
+        }
         match self.cmyk_of(c) {
             Some([cc, m, y, k]) => format!("{} {} {} {} {}", v(cc), v(m), v(y), v(k), if stroke { "K" } else { "k" }),
             None => format!("{} {} {} {}", v(c.r), v(c.g), v(c.b), if stroke { "RG" } else { "rg" }),
@@ -379,7 +429,38 @@ impl Writer {
             let id = self.add_stream(&format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 /DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns {w} >>"), &predict(&alpha, w, 1), true);
             format!(" /SMask {id} 0 R")
         };
-        let id = self.add_stream(&format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8{smask} /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns {w} >>"), &predict(&rgb, w, 3), true);
+        // A CMYK document's pictures go in CMYK, through its profile.
+        let (space, n, px) = if self.cmyk { ("DeviceCMYK", 4, crate::colormgmt::rgb8_to_cmyk8(&rgb)) } else { ("DeviceRGB", 3, rgb) };
+        let id = self.add_stream(&format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /{space} /BitsPerComponent 8{smask} /DecodeParms << /Predictor 15 /Colors {n} /BitsPerComponent 8 /Columns {w} >>"), &predict(&px, w, n), true);
+        (id, !opaque)
+    }
+
+    /// A picture drawn as its plates (colormgmt.rs `plates`) as a CMYK image XObject with its
+    /// transparency as a soft mask: every colour with its exact inks. Its object and whether it
+    /// has transparency.
+    fn plates_object(&mut self, cmy: &tiny_skia::Pixmap, k: &tiny_skia::Pixmap) -> (usize, bool) {
+        let (w, h) = (cmy.width() as usize, cmy.height() as usize);
+        let mut px = Vec::with_capacity(w * h * 4);
+        let mut alpha = Vec::with_capacity(w * h);
+        let mut opaque = true;
+        for (a, b) in cmy.pixels().iter().zip(k.pixels()) {
+            // Premultiplied light left by the ink: the ink comes back by dividing by alpha.
+            let ink = |v: u8, al: u8| match al {
+                255 => 255 - v,
+                0 => 0,
+                _ => 255 - ((v as u32 * 255 + al as u32 / 2) / al as u32).min(255) as u8,
+            };
+            px.extend_from_slice(&[ink(a.red(), a.alpha()), ink(a.green(), a.alpha()), ink(a.blue(), a.alpha()), ink(b.red(), b.alpha())]);
+            alpha.push(a.alpha());
+            opaque &= a.alpha() == 255;
+        }
+        let smask = if opaque {
+            String::new()
+        } else {
+            let id = self.add_stream(&format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 /DecodeParms << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns {w} >>"), &predict(&alpha, w, 1), true);
+            format!(" /SMask {id} 0 R")
+        };
+        let id = self.add_stream(&format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceCMYK /BitsPerComponent 8{smask} /DecodeParms << /Predictor 15 /Colors 4 /BitsPerComponent 8 /Columns {w} >>"), &predict(&px, w, 4), true);
         (id, !opaque)
     }
 
@@ -526,7 +607,8 @@ impl Res {
         self.shadings.push((n.clone(), id));
         n
     }
-    fn dict(&self) -> String {
+    /// The dictionary, with the document's ink colour spaces (`spaces`, Writer::spaces).
+    fn dict(&self, spaces: &str) -> String {
         let list = |name: &str, v: &[(String, usize)]| {
             if v.is_empty() {
                 String::new()
@@ -534,7 +616,7 @@ impl Res {
                 format!(" /{name} << {} >>", v.iter().map(|(n, id)| format!("/{n} {id} 0 R")).collect::<Vec<_>>().join(" "))
             }
         };
-        format!("<< /ProcSet [/PDF /ImageB /ImageC]{}{}{}{}{} >>", list("ExtGState", &self.gs), list("Pattern", &self.patterns), list("Shading", &self.shadings), list("XObject", &self.xobjects), list("Properties", &self.props))
+        format!("<< /ProcSet [/PDF /ImageB /ImageC]{}{}{}{}{}{spaces} >>", list("ExtGState", &self.gs), list("Pattern", &self.patterns), list("Shading", &self.shadings), list("XObject", &self.xobjects), list("Properties", &self.props))
     }
 }
 
@@ -652,13 +734,6 @@ fn shaped(face: &FontData, s: &str, size: f64, at: Affine) -> BezPath {
     out
 }
 
-/// A diagram line's baseline below its top (graph.rs's own).
-fn diagram_baseline(l: &crate::graph::TextLine, face: &FontData) -> f64 {
-    let asc = face.ascent.max(0.6);
-    let body = (face.ascent - face.descent).max(0.9);
-    l.size * asc + (crate::graph::line_h(l) - l.size * body) / 2.0
-}
-
 // ---------------------------------------------------------------------------------------------
 // Writing a page
 
@@ -766,6 +841,34 @@ impl<'a> Em<'a> {
         (self.res.xobject(id), pm.width(), pm.height())
     }
 
+    /// A picture `w` × `h` pixels that `draw` makes, in this page's resources: in a CMYK document
+    /// drawn as its plates, so its colours keep their exact inks (pictures in it through the
+    /// profile). None when it shows nothing.
+    fn drawn(&mut self, w: u32, h: u32, mut draw: impl FnMut(&mut tiny_skia::Pixmap)) -> Option<(String, u32, u32)> {
+        if !self.w.cmyk {
+            let mut pm = tiny_skia::Pixmap::new(w, h)?;
+            draw(&mut pm);
+            if pm.pixels().iter().all(|p| p.alpha() == 0) {
+                return None;
+            }
+            return Some(self.image(&pm, None));
+        }
+        let (cmy, k) = crate::colormgmt::plates(|| {
+            let mut pm = tiny_skia::Pixmap::new(w, h)?;
+            draw(&mut pm);
+            Some(pm)
+        });
+        let (cmy, k) = (cmy?, k?);
+        if cmy.pixels().iter().all(|p| p.alpha() == 0) {
+            return None;
+        }
+        let (id, alpha) = self.w.plates_object(&cmy, &k);
+        if alpha {
+            self.res.transparency = true;
+        }
+        Some((self.res.xobject(id), w, h))
+    }
+
     /// Places a picture `w` × `h` pixels with `to` mapping its pixel grid (top row first) onto
     /// the page.
     fn place(&mut self, out: &mut Ops, name: &str, w: u32, h: u32, to: Affine, gs: Option<String>) {
@@ -861,11 +964,9 @@ impl<'a> Em<'a> {
         let k0 = self.w.ppi / 72.0 * avg_scale(a);
         let k = k0.min(MAX_SIDE / bbox.width().max(bbox.height())).min((MAX_PIXELS / (bbox.width() * bbox.height())).sqrt());
         let (pw, ph) = ((bbox.width() * k).ceil().clamp(1.0, MAX_SIDE) as u32, (bbox.height() * k).ceil().clamp(1.0, MAX_SIDE) as u32);
-        let Some(mut pm) = tiny_skia::Pixmap::new(pw, ph) else { return };
         let to = Affine::scale_non_uniform(pw as f64 / bbox.width(), ph as f64 / bbox.height()) * Affine::translate((-bbox.x0, -bbox.y0));
         let Some(rect) = crate::render::to_skia_path(&bbox.to_path(0.1)) else { return };
-        crate::paints::fill_path(&mut pm, &rect, local, p, bbox, to, None);
-        let (name, w, h) = self.image(&pm, None);
+        let Some((name, w, h)) = self.drawn(pw, ph, |pm| crate::paints::fill_path(pm, &rect, local, p, bbox, to, None)) else { return };
         let mut clip = local.clone();
         clip.apply_affine(a);
         out.op("q\n");
@@ -1490,7 +1591,7 @@ impl<'a> Em<'a> {
     /// A diagram as graph.rs draws it: its lines (dashed, with arrowheads), its nodes' shapes
     /// and text, folded nodes' badges and the lines' labels.
     fn diagram(&mut self, out: &mut Ops, d: &crate::graph::Diagram, a: Affine) {
-        use crate::graph::{edge_body, edge_heads, fold_badge, line_places, node_band, node_outline, node_rules, NodeShape};
+        use crate::graph::{edge_body, edge_heads, fold_badge, node_band, node_outline, node_rules, NodeShape};
         let fonts = self.fonts;
         let laid = match d.laid_now() {
             Some(l) => l.clone(),
@@ -1558,19 +1659,12 @@ impl<'a> Em<'a> {
                     }
                 }
             }
-            for (l, at) in n.lines.iter().zip(line_places(n)) {
-                let style = match (l.bold, l.italic) {
-                    (true, true) => "Bold Italic",
-                    (true, false) => "Bold",
-                    (false, true) => "Italic",
-                    _ => "Regular",
-                };
-                let own = n.font.as_ref().and_then(|f| fonts.face(f, style).or_else(|| fonts.face(f, if l.bold { "Bold" } else { "Regular" })).or_else(|| fonts.face(f, "Regular")));
-                let face = own.or_else(|| if l.bold { bold.clone() } else { regular.clone() });
-                let Some(face) = face else { break };
-                let base = at.y + diagram_baseline(l, &face);
-                let path = shaped(&face, &l.text, l.size, na * Affine::translate((at.x, base)));
-                self.solid(out, &path, l.ink.unwrap_or(n.ink), Rule::NonZero);
+            // Its text as Draw's engine set it (its letters, their strokes, underlines, fills).
+            if let Some(b) = &n.block {
+                let fx = na * crate::graph::text_affine(n);
+                let fl = b.frame();
+                self.letters(out, &fl, fx);
+                self.letter_strokes(out, &fl, fx, None);
             }
             // Folded: a badge with how many ideas it hides.
             if n.hidden > 0 {
@@ -1591,19 +1685,16 @@ impl<'a> Em<'a> {
         }
         // The lines' labels, on a white pill.
         for e in &laid.edges {
-            if e.label.is_empty() {
-                continue;
-            }
-            let Some(face) = regular.as_ref() else { break };
-            let size = d.size * 0.85;
-            let w: f64 = face.shape(&e.label).iter().map(|g| g.adv).sum::<f64>() * size;
-            let pill = kurbo::RoundedRect::from_rect(Rect::from_center_size(e.label_at, (w + 10.0, size * 1.5)), size * 0.75).to_path(0.1);
+            let (Some(pill), Some(b), Some(o)) = (crate::graph::label_pill(e), e.label_block.as_ref(), crate::graph::label_origin(e)) else { continue };
+            let pill = kurbo::RoundedRect::from_rect(pill, crate::graph::label_radius(e)).to_path(0.1);
             let mut pp = pill.clone();
             pp.apply_affine(a);
             self.solid(out, &pp, Rgba::WHITE, Rule::NonZero);
             self.plain_line(out, &pill, e.color, 0.8, Cap::Butt, Join::Miter, &[], a);
-            let path = shaped(face, &e.label, size, a * Affine::translate((e.label_at.x - w / 2.0, e.label_at.y + size * 0.35)));
-            self.solid(out, &path, Rgba::hex(DIAGRAM_INK), Rule::NonZero);
+            let fx = a * Affine::translate(o.to_vec2());
+            let fl = b.frame();
+            self.letters(out, &fl, fx);
+            self.letter_strokes(out, &fl, fx, None);
         }
         // The diagram's own texts (a Gantt's weeks and days).
         for lb in &laid.labels {
@@ -1873,16 +1964,15 @@ impl<'a> Em<'a> {
         let reach = letters.iter().map(|l| crate::strokes::stroke_bounds(l, st)).fold(bbox, |a, b| a.union(b));
         let spread = (ts.mix.blur as f64 * 3.0 + 2.0) * avg_scale(fx);
         let Some((b, k, pw, ph)) = self.box_pixels(fx.transform_rect_bbox(reach).inflate(spread, spread).intersect(self.keep)) else { return };
-        let Some(mut pm) = tiny_skia::Pixmap::new(pw, ph) else { return };
         let to = Affine::scale(k) * Affine::translate((-b.x0, -b.y0)) * fx;
-        for l in letters {
-            crate::strokes::draw(&mut pm, l, st, bbox, to, None, true);
-        }
-        crate::filters::gaussian_blur(&mut pm, ts.mix.blur * avg_scale(to) as f32);
-        if pm.pixels().iter().all(|p| p.alpha() == 0) {
+        let Some((name, w, h)) = self.drawn(pw, ph, |pm| {
+            for l in letters {
+                crate::strokes::draw(pm, l, st, bbox, to, None, true);
+            }
+            crate::filters::gaussian_blur(pm, ts.mix.blur * avg_scale(to) as f32);
+        }) else {
             return;
-        }
-        let (name, w, h) = self.image(&pm, None);
+        };
         let gs = self.gs(ts.mix.opacity * self.alpha, ts.mix.opacity * self.alpha, if ts.mix.blend != Blend::Normal { ts.mix.blend } else { self.blend }, None);
         self.place(out, &name, w, h, Affine::translate((b.x0, b.y0)) * Affine::scale(1.0 / k), gs);
     }
@@ -1921,13 +2011,9 @@ impl<'a> Em<'a> {
         c.repeat = None;
         c.visible = true;
         let Some((b, k, pw, ph)) = self.raster_frame(&c, m) else { return };
-        let Some(mut pm) = tiny_skia::Pixmap::new(pw, ph) else { return };
         let ctx = self.ctx();
-        crate::render::render_node(&ctx, &c, &mut pm, Affine::scale(k) * Affine::translate((-b.x0, -b.y0)) * m, None);
-        if pm.pixels().iter().all(|p| p.alpha() == 0) {
-            return;
-        }
-        let (name, w, h) = self.image(&pm, None);
+        let xf = Affine::scale(k) * Affine::translate((-b.x0, -b.y0)) * m;
+        let Some((name, w, h)) = self.drawn(pw, ph, |pm| crate::render::render_node(&ctx, &c, pm, xf, None)) else { return };
         let gs = self.gs(n.opacity * self.alpha, n.opacity * self.alpha, if n.blend != Blend::Normal { n.blend } else { self.blend }, None);
         self.place(out, &name, w, h, Affine::translate((b.x0, b.y0)) * Affine::scale(1.0 / k), gs);
     }
@@ -1943,33 +2029,32 @@ impl<'a> Em<'a> {
         let mut without = with.clone();
         without.effects = Effects::default();
         let Some((b, k, pw, ph)) = self.raster_frame(&with, m) else { return };
-        let (Some(mut full), Some(mut own)) = (tiny_skia::Pixmap::new(pw, ph), tiny_skia::Pixmap::new(pw, ph)) else { return };
         let ctx = self.ctx();
         let xf = Affine::scale(k) * Affine::translate((-b.x0, -b.y0)) * m;
-        crate::render::render_node(&ctx, &with, &mut full, xf, None);
-        crate::render::render_node(&ctx, &without, &mut own, xf, None);
-        // With the object `own` laid over the picture `u`, it must give `full`: where the object
-        // covers a part `ao`, u = (full − own) / (1 − ao).
-        let Some(mut under) = tiny_skia::Pixmap::new(pw, ph) else { return };
-        let mut any = false;
-        for (u, (f, o)) in under.pixels_mut().iter_mut().zip(full.pixels().iter().zip(own.pixels())) {
-            let ao = o.alpha() as f32 / 255.0;
-            if ao >= 0.999 {
-                continue;
+        // In a CMYK document drawn as its plates (`drawn`): a shadow in a colour defined in inks
+        // (or plain black) keeps those inks.
+        let Some((name, w, h)) = self.drawn(pw, ph, |under| {
+            let (Some(mut full), Some(mut own)) = (tiny_skia::Pixmap::new(pw, ph), tiny_skia::Pixmap::new(pw, ph)) else { return };
+            crate::render::render_node(&ctx, &with, &mut full, xf, None);
+            crate::render::render_node(&ctx, &without, &mut own, xf, None);
+            // With the object `own` laid over the picture `u`, it must give `full`: where the
+            // object covers a part `ao`, u = (full − own) / (1 − ao).
+            for (u, (f, o)) in under.pixels_mut().iter_mut().zip(full.pixels().iter().zip(own.pixels())) {
+                let ao = o.alpha() as f32 / 255.0;
+                if ao >= 0.999 {
+                    continue;
+                }
+                let k = 1.0 / (1.0 - ao);
+                let ch = |x: u8, y: u8| ((x as f32 - y as f32) * k).round().clamp(0.0, 255.0) as u8;
+                let al = ch(f.alpha(), o.alpha());
+                if al == 0 {
+                    continue;
+                }
+                *u = tiny_skia::PremultipliedColorU8::from_rgba(ch(f.red(), o.red()).min(al), ch(f.green(), o.green()).min(al), ch(f.blue(), o.blue()).min(al), al).unwrap_or(tiny_skia::PremultipliedColorU8::TRANSPARENT);
             }
-            let k = 1.0 / (1.0 - ao);
-            let ch = |x: u8, y: u8| ((x as f32 - y as f32) * k).round().clamp(0.0, 255.0) as u8;
-            let al = ch(f.alpha(), o.alpha());
-            if al == 0 {
-                continue;
-            }
-            any = true;
-            *u = tiny_skia::PremultipliedColorU8::from_rgba(ch(f.red(), o.red()).min(al), ch(f.green(), o.green()).min(al), ch(f.blue(), o.blue()).min(al), al).unwrap_or(tiny_skia::PremultipliedColorU8::TRANSPARENT);
-        }
-        if !any {
+        }) else {
             return;
-        }
-        let (name, w, h) = self.image(&under, None);
+        };
         self.place(out, &name, w, h, Affine::translate((b.x0, b.y0)) * Affine::scale(1.0 / k), None);
     }
 
@@ -2165,7 +2250,8 @@ fn write_page(w: &mut Writer, tab: &DocTab, fonts: &FontDb, i: usize, parent: us
     }
     let res = std::mem::replace(&mut em.res, Res::new(0));
     let contents = w.add_stream("", out.s.as_bytes(), true);
-    w.set(res_id, res.dict());
+    let spaces = w.spaces();
+    w.set(res_id, res.dict(&spaces));
     // A page with transparency says how it composites (in the document's colour space).
     let group = if res.transparency { format!(" /Group << /S /Transparency /CS /{} >>", if doc.color_mode == ColorMode::Cmyk { "DeviceCMYK" } else { "DeviceRGB" }) } else { String::new() };
     // Hyperlinks: a link annotation over each piece of linked text on the page.
@@ -2201,10 +2287,14 @@ pub(crate) fn vector_pdf(tab: &DocTab, fonts: &FontDb, pages: &[usize], data: Op
 /// PDF/A-3b (XMP marked PDF/A-3B, the editable document attached as its source) or PDF 1.7.
 pub(crate) fn vector_pdf_as(tab: &DocTab, fonts: &FontDb, pages: &[usize], data: Option<&[u8]>, intent: Option<(&str, &[u8], u8)>, kind: PdfKind) -> Vec<u8> {
     let doc = &tab.doc;
-    // CMYK values are worked out through this document's own profile while it's written.
+    // CMYK values are worked out through this document's own profile while it's written, its
+    // colours defined in inks known; pictures of what PDF can't draw are drawn with the profile's
+    // colours, not the screen's (the screen's table is left out).
     let view = crate::colormgmt::active();
-    crate::colormgmt::set_active(crate::colormgmt::view_for(doc, 0.0));
+    crate::colormgmt::set_active(crate::colormgmt::View { lut: None, ..crate::colormgmt::view_for(doc, 0.0) });
+    crate::colormgmt::load_defs(&doc.color_defs);
     let mut w = Writer::new(doc);
+    w.init_inks(doc);
     let (date, xdate) = pdf_dates();
     if kind == PdfKind::X4 {
         w.version = "1.6";

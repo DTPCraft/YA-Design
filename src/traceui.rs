@@ -73,6 +73,9 @@ pub struct TraceState {
     similar: f32,
     /// The name being typed for the settings to keep («Mis ajustes»).
     preset_name: String,
+    /// Since when another mode is in use (seconds): the trace and its preview are let go after a
+    /// while and made again on coming back.
+    left_at: Option<f64>,
 }
 
 impl TraceState {
@@ -112,6 +115,7 @@ impl Default for TraceState {
             batch_done: 0,
             similar: 10.0,
             preset_name: String::new(),
+            left_at: None,
         }
     }
 }
@@ -293,8 +297,19 @@ impl App {
             self.trace.picking = false;
             self.trace.queue.clear();
             self.trace.apply_when_ready = false;
+            // Out of Trace for half a minute: the trace made and its preview (a picture as big as
+            // the working one) are let go; coming back makes them again.
+            let away = ctx.input(|i| i.time);
+            let since = *self.trace.left_at.get_or_insert(away);
+            if away - since > 30.0 && (self.trace.result.is_some() || self.trace.tex.is_some()) {
+                self.trace.result = None;
+                self.trace.tex = None;
+                self.trace.lines = Arc::new(vec![]);
+                self.trace.ticked.clear();
+            }
             return;
         }
+        self.trace.left_at = None;
         let now = ctx.input(|i| i.time);
         let active = self.active;
         let skip = self.trace.skip;

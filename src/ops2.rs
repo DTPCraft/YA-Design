@@ -230,10 +230,13 @@ impl App {
             let psel = t.psel.clone();
             if let Some(Node { kind: Kind::Pixel(p), .. }) = t.doc.get_mut(id) {
                 let xf = p.xf.a();
-                let orig = (*p.raster.0).clone();
+                // The pixels as they were, for what the selection leaves out: the step to undo
+                // already holds them, so they are shared, not copied (and not kept at all
+                // without a selection).
+                let orig = psel.is_some().then(|| std::sync::Arc::clone(&p.raster.0));
                 let pm = p.raster.make_mut();
                 f(pm);
-                if let Some(s) = psel {
+                if let (Some(s), Some(orig)) = (psel, orig) {
                     let w = pm.width();
                     let mask: Vec<u8> = (0..pm.width() * pm.height())
                         .map(|i| {
@@ -411,6 +414,10 @@ impl App {
     pub fn run_export(&mut self, st: crate::dialogs::ExportState, now: f64) {
         let Some(tab) = self.tab() else { return };
         let Some(path) = crate::fileio::pick_export(&tab.title(), st.kind) else { return };
+        // «Máxima compatibilidad»: a copy of the document with what the format can't keep as
+        // outlines and paths, for the file alone (src/exportcompat.rs).
+        let compat = self.compat_tab(&st);
+        let Some(tab) = compat.as_ref().or(self.tab()) else { return };
         // Pictures are encoded away from the window: the message comes when they're written.
         match crate::export::export_soon(tab, &self.fonts, &st, &path) {
             Ok(Some(n)) => self.notify(crate::export::exported_message(&path, n), now),
@@ -490,18 +497,15 @@ impl App {
     /// Keeps `c` among the document's swatches (named by its values), unless it's there already.
     pub(crate) fn add_color_to_swatches(&mut self, c: Rgba, now: f64) {
         let Some(tab) = self.tab() else { return };
-        if tab.doc.swatches.iter().any(|s| s.color == c) {
+        if crate::inks::has_swatch(&tab.doc, c) {
             self.notify("Ese color ya está en las muestras.", now);
             return;
         }
-        let cmyk = tab.doc.color_mode == ColorMode::Cmyk;
-        let name = if cmyk {
-            let [cc, m, y, k] = c.to_cmyk();
-            format!("C{:.0} M{:.0} Y{:.0} K{:.0}", cc * 100.0, m * 100.0, y * 100.0, k * 100.0)
-        } else {
-            c.to_hex()
-        };
-        self.edit("Añadir a las muestras", |t| t.doc.swatches.push(Swatch { name: name.clone(), color: c, cmyk, spot: false }));
+        // Named after its exact inks in a print document (inks.rs).
+        self.edit("Añadir a las muestras", |t| {
+            crate::inks::add_swatch(&mut t.doc, c);
+        });
+        let name = self.tab().and_then(|t| t.doc.swatches.last()).map(|s| s.name.clone()).unwrap_or_default();
         self.notify(format!("«{name}» se añadió a las muestras."), now);
     }
 
@@ -555,6 +559,8 @@ impl App {
             items.push(a("Contornear trazado", A::ExpandStroke));
             // The objects' outline as an arrowhead for lines (dimmed unless they are vector).
             items.push(a("Crear punta de flecha con la selección", A::MakeArrow));
+            // The objects kept once as a symbol, whose copies follow it (paleta Símbolos).
+            items.push(a("Crear símbolo", A::MakeSymbol));
             // The colours the object wears, kept as swatches.
             let (fill, stroke) = self.selection_colors();
             if fill.is_some() || stroke.is_some() {

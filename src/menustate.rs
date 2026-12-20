@@ -96,7 +96,9 @@ impl App {
             A::SelectInverse | A::Feather | A::Grow | A::Shrink | A::FillSelection | A::StrokeSelection | A::CropToSelection | A::MaskFromSelection => psel,
             A::CopyMerged => psel || any,
             A::ApplyMask | A::DeleteMask => tab.selected().iter().any(|n| n.mask.is_some()),
-            A::AddMask | A::DuplicateLayer | A::DeleteLayer | A::MergeDown | A::SelectSame(_) | A::MakeSymbol | A::MakePattern | A::MakeMotif | A::StepRepeat | A::CropToObjects => any,
+            // (Not while a symbol is edited: its window works on a document of its own.)
+            A::MakeSymbol => any && !crate::symboledit::editing(),
+            A::AddMask | A::DuplicateLayer | A::DeleteLayer | A::MergeDown | A::SelectSame(_) | A::MakePattern | A::MakeMotif | A::StepRepeat | A::CropToObjects => any,
             A::Rasterize => s.shapes + s.texts + s.groups >= 1,
             A::ExpandStroke => tab.selected().iter().any(|n| matches!(&n.kind, Kind::Shape(sd) if sd.stroke.visible() && !matches!(sd.geom, Geom::Table(_) | Geom::Chart(_) | Geom::Diagram(_) | Geom::Pack(_)))),
             // Vector objects only (shapes, paths, texts, groups of those).

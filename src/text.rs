@@ -175,7 +175,10 @@ pub fn font_dirs() -> Vec<PathBuf> {
 pub fn fonts_fingerprint() -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut stack: Vec<(PathBuf, u32)> = font_dirs().into_iter().map(|d| (d, 0)).collect();
+    // The system's own fonts (macOS's sealed volume) never change while the program runs: only the
+    // folders a font manager writes to are looked at, every second and a half, for the program's
+    // life (hundreds of files each time otherwise).
+    let mut stack: Vec<(PathBuf, u32)> = font_dirs().into_iter().filter(|d| !d.starts_with("/System")).map(|d| (d, 0)).collect();
     while let Some((dir, depth)) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         let mut entries: Vec<_> = rd.flatten().collect();
@@ -255,7 +258,7 @@ pub struct ShapedGlyph {
 
 pub struct FontData {
     pub id: usize,
-    pub bytes: Arc<Vec<u8>>,
+    pub bytes: Arc<crate::memoria::FileBytes>,
     pub index: u32,
     pub upem: f64,
     pub ascent: f64,
@@ -273,7 +276,7 @@ pub struct FontData {
 }
 
 impl FontData {
-    fn load(id: usize, bytes: Arc<Vec<u8>>, index: u32) -> Option<FontData> {
+    fn load(id: usize, bytes: Arc<crate::memoria::FileBytes>, index: u32) -> Option<FontData> {
         let face = ttf_parser::Face::parse(&bytes, index).ok()?;
         let upem = face.units_per_em() as f64;
         let ascent = face.ascender() as f64 / upem;
@@ -417,7 +420,13 @@ impl FontData {
             face.outline_glyph(ttf_parser::GlyphId(gid), &mut b)?;
             b.0.finish()
         });
-        self.glyphs.borrow_mut().insert(gid, path.clone());
+        // A font with tens of thousands of glyphs (Chinese, Japanese) used all over a long text
+        // doesn't keep every outline: past a few thousand they're made again as they come.
+        let mut kept = self.glyphs.borrow_mut();
+        if kept.len() >= 6000 {
+            kept.clear();
+        }
+        kept.insert(gid, path.clone());
         path
     }
 
@@ -453,8 +462,9 @@ pub struct FontDb {
     /// Family → its faces.
     pub families: BTreeMap<String, Vec<FaceInfo>>,
     loaded: RefCell<HashMap<(PathBuf, u32), Option<Arc<FontData>>>>,
-    /// Each font file's bytes, read once (a collection's families share them).
-    files: RefCell<HashMap<PathBuf, Arc<Vec<u8>>>>,
+    /// Each font file's bytes, read once (a collection's families share them); the system's own
+    /// fonts are mapped, not read (src/memoria.rs).
+    files: RefCell<HashMap<PathBuf, Arc<crate::memoria::FileBytes>>>,
     resolved: RefCell<HashMap<(String, String), Option<Arc<FontData>>>>,
     /// The font found for characters the font in use lacks (family, style).
     fallbacks: RefCell<HashMap<char, Option<(String, String)>>>,
@@ -623,7 +633,7 @@ impl FontDb {
             let cached = self.files.borrow().get(path).cloned();
             match cached {
                 Some(b) => Some(b),
-                None => std::fs::read(path).ok().map(Arc::new).inspect(|b| {
+                None => crate::memoria::FileBytes::open(path).map(Arc::new).inspect(|b| {
                     self.files.borrow_mut().insert(path.to_path_buf(), b.clone());
                 }),
             }
@@ -679,7 +689,7 @@ pub fn sample_image(db: &FontDb, family: &str, style: &str, size: f64) -> Option
         return None;
     }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let bytes = std::fs::read(&info.path).ok()?;
+        let bytes = crate::memoria::FileBytes::open(&info.path)?;
         let face = ttf_parser::Face::parse(&bytes, info.index).ok()?;
         let upem = face.units_per_em() as f32;
         let k = size as f32 / upem.max(1.0);

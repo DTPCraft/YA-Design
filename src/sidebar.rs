@@ -24,6 +24,17 @@ pub fn side_w(edge_gap: bool) -> f32 {
 
 /// The palettes that open from the Tools sidebar's strip, per mode.
 pub fn palettes(p: Persona) -> Vec<u8> {
+    let mut list = palettes_of(p);
+    // Símbolos in every mode: any mode can make a symbol of its objects (Objeto ▸ Crear símbolo),
+    // and «Panel Símbolos» opens it wherever it is chosen.
+    if !list.contains(&P_SYMBOLS) {
+        let at = list.iter().position(|id| *id == P_STYLE).map_or(list.len(), |i| i + 1);
+        list.insert(at, P_SYMBOLS);
+    }
+    list
+}
+
+fn palettes_of(p: Persona) -> Vec<u8> {
     match p {
         // Text, fill and stroke are in Estilo, which shows what the selection has.
         // Color holds Muestras as its second section.

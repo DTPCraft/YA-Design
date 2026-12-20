@@ -438,23 +438,18 @@ impl App {
         out
     }
 
-    /// Keeps a colour among the document's swatches (named after its Hex, or its CMYK values in
-    /// a print document).
+    /// Keeps a colour among the document's swatches (named after its Hex, or in a print document
+    /// after its exact inks: inks.rs).
     pub(crate) fn add_swatch(&mut self, c: Rgba) {
         let Some(tab) = self.tab() else { return };
-        let cmyk_doc = tab.doc.color_mode == ColorMode::Cmyk;
-        if tab.doc.swatches.iter().any(|s| s.color == c) {
+        if crate::inks::has_swatch(&tab.doc, c) {
             let now = self.graph.now;
             self.notify("Ese color ya está en Muestras.", now);
             return;
         }
-        let name = if cmyk_doc {
-            let [cc, m, y, k] = c.to_cmyk();
-            format!("C{:.0} M{:.0} Y{:.0} K{:.0}", cc * 100.0, m * 100.0, y * 100.0, k * 100.0)
-        } else {
-            format!("#{}", c.to_hex())
-        };
-        self.edit("Nueva muestra", |t| t.doc.swatches.push(Swatch { name, color: c, cmyk: cmyk_doc, spot: false }));
+        self.edit("Nueva muestra", |t| {
+            crate::inks::add_swatch(&mut t.doc, c);
+        });
     }
 
     /// A swatch clicked: the fill's or the stroke's colour (or none).
@@ -646,12 +641,8 @@ impl App {
                     if draft.open && draft.edit == Some(idx) {
                         ui.painter().rect_stroke(r.expand(2.0), 6.0, egui::Stroke::new(2.0, pal.accent), egui::StrokeKind::Inside);
                     }
-                    let values = if s.cmyk {
-                        let [c, m, y, kk] = s.color.to_cmyk();
-                        format!("C{:.0} M{:.0} Y{:.0} K{:.0}", c * 100.0, m * 100.0, y * 100.0, kk * 100.0)
-                    } else {
-                        format!("#{}", s.color.to_hex())
-                    };
+                    // Its exact inks (inks.rs), or its Hex.
+                    let values = if s.cmyk || cmyk_doc || crate::colormgmt::defined_inks(s.color).is_some() { crate::inks::values_text(s.color) } else { format!("#{}", s.color.to_hex()) };
                     let tip = if s.spot { format!("{} — tinta plana · {values}", s.name) } else { format!("{} — {values}", s.name) };
                     let tip = match (as_fill, as_stroke) {
                         (true, true) => format!("{tip} · relleno y trazo de la selección"),
@@ -718,12 +709,7 @@ impl App {
                         if crate::colorui::edit(ui, &mut c) {
                             draft.color = [c.r, c.g, c.b, 1.0];
                         }
-                        let shown = if cmyk_doc {
-                            let [cc, m, y, k] = c.to_cmyk();
-                            format!("C{:.0} M{:.0} Y{:.0} K{:.0}", cc * 100.0, m * 100.0, y * 100.0, k * 100.0)
-                        } else {
-                            format!("#{}", c.to_hex())
-                        };
+                        let shown = if cmyk_doc || crate::colormgmt::defined_inks(c).is_some() { crate::inks::values_text(c) } else { format!("#{}", c.to_hex()) };
                         ui.label(RichText::new(shown).size(11.0).color(pal.muted));
                     });
                     ui.end_row();

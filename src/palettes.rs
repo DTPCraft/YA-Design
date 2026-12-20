@@ -1688,11 +1688,14 @@ impl App {
         // part (the first one); «Cerrar» needs that part open.
         let part = sel.map(|k| k.1).unwrap_or(0);
         let open = matches!(tab.doc.get(id).map(|n| &n.kind), Some(Kind::Shape(ShapeData { geom: Geom::Path(p), .. })) if p.subs.get(part).is_some_and(|sp| !sp.closed && sp.nodes.len() >= 2));
-        let join = self.join_pair().is_some() || (chosen.len() <= 1 && open);
+        // Two end nodes chosen (of two parts, or of two paths): «Unir» joins them in one node and
+        // «Cerrar» with a straight stretch.
+        let pair = self.join_pair().is_some();
+        let join = pair || (chosen.len() <= 1 && open);
         let can = |o: NodeOp| match o {
             NodeOp::ToLine | NodeOp::ToCurve | NodeOp::Add | NodeOp::Delete | NodeOp::Break | NodeOp::SetStart => sel.is_some(),
             NodeOp::Join => join,
-            NodeOp::Close => open,
+            NodeOp::Close => open || pair,
             _ => true,
         };
         // The types in one row; adding and deleting, to line and to curve, joining, separating
@@ -1711,8 +1714,9 @@ impl App {
                 op = Some(row[k]);
             }
         }
-        // Two end nodes chosen: «Unir» joins them (of one path or of two).
-        if op == Some(NodeOp::Join) && self.join_chosen() {
+        // Two end nodes chosen: «Unir» joins them (of one path or of two), as does one with
+        // another end lying on it; «Cerrar» joins two with a straight stretch.
+        if (op == Some(NodeOp::Join) && self.join_chosen()) || (op == Some(NodeOp::Close) && self.close_chosen()) {
             op = None;
         }
         if let Some(o) = op {
@@ -2200,7 +2204,10 @@ impl App {
                 // no text chosen they don't show.
                 if sel.is_empty() || self.texts_chosen() {
                     section(ui, &pal, "Carácter", None, |ui| self.panel_character(ui));
-                    section(ui, &pal, "Párrafo", None, |ui| self.panel_paragraph(ui));
+                    // A chart's piece of one line has no paragraph (src/modetext.rs).
+                    if self.text_host().is_none_or(|h| self.host_has_paragraphs(h)) {
+                        section(ui, &pal, "Párrafo", None, |ui| self.panel_paragraph(ui));
+                    }
                 }
                 // The letters' own stroke: open when they have one.
                 let stroked = self.letters_stroke().style.visible();

@@ -919,9 +919,10 @@ pub fn shown(n: &Node, p: &PixelData) -> Arc<Pixmap> {
     if let Ok(mut m) = MADE.lock() {
         let held = ex.fx.iter().filter_map(|e| e.mask.as_ref().map(|k| k.data.clone())).collect();
         m.push(Made { src: p.raster.0.clone(), _held: held, key, out: out.clone(), used: tick });
-        // The most recently used ones stay (about 600 MB at most).
+        // The most recently used ones stay (about 600 MB at most; less on a modest computer).
         let size = |e: &Made| e.out.data().len() * 2;
-        while m.len() > 24 || (m.len() > 2 && m.iter().map(size).sum::<usize>() > 600 << 20) {
+        let room = crate::memoria::share(24, 64 << 20, 600 << 20);
+        while m.len() > 24 || (m.len() > 2 && m.iter().map(size).sum::<usize>() > room) {
             let Some(old) = m.iter().enumerate().min_by_key(|(_, e)| e.used).map(|(i, _)| i) else { break };
             let gone = m.remove(old);
             if let Ok(mut g) = GONE.lock() {
@@ -933,6 +934,21 @@ pub fn shown(n: &Node, p: &PixelData) -> Arc<Pixmap> {
         }
     }
     out
+}
+
+/// Lets go of every picture the effects made (they are made again when they are asked for).
+pub fn forget_made() {
+    let Ok(mut m) = MADE.lock() else { return };
+    if let Ok(mut g) = GONE.lock() {
+        for e in m.drain(..) {
+            g.push_back(Arc::downgrade(&e.out));
+        }
+        while g.len() > 4096 {
+            g.pop_front();
+        }
+    } else {
+        m.clear();
+    }
 }
 
 /// `shown` as a picture's pixels (exports).
@@ -1813,8 +1829,9 @@ impl App {
                     .collect()
             });
             if mask & full_mask(&sp) != 0 {
-                let orig = (*p.raster.0).clone();
-                let mut pm = orig.clone();
+                // The pixels as they were are the ones already in the picture (shared, not copied).
+                let orig = Arc::clone(&p.raster.0);
+                let mut pm = (*orig).clone();
                 limited(&mut pm, f, mask, &sp);
                 if let Some(m) = &sel {
                     crate::filters::mix_by_mask(&mut pm, &orig, m);

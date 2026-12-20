@@ -647,6 +647,11 @@ impl App {
             let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
             ctx.load_texture(format!("font-sample-{fam}"), img, egui::TextureOptions::LINEAR)
         });
+        // A long list scrolled through whole doesn't fill the memory: past a few hundred, the
+        // pictures are let go and made again as the rows come into view.
+        if self.font_samples.len() >= 400 {
+            self.font_samples.clear();
+        }
         self.font_samples.insert(fam.to_string(), tex.clone());
         tex
     }

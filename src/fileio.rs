@@ -43,11 +43,14 @@ fn corners_missing(doc: &Document) -> Vec<CustomCorner> {
 /// The editable document as a zip (mimetype first, then document.json).
 pub fn document_bytes(doc: &Document) -> Result<Vec<u8>, String> {
     let missing = corners_missing(doc);
-    let json = if missing.is_empty() {
+    // The inks of colours it uses that it doesn't keep yet (pasted from another document).
+    let defs = crate::inks::unsaved_defs(doc);
+    let json = if missing.is_empty() && defs.is_empty() {
         serde_json::to_vec(doc)
     } else {
         let mut d = doc.clone();
         d.library.corners.extend(missing);
+        d.color_defs.extend(defs);
         serde_json::to_vec(&d)
     }
     .map_err(|e| e.to_string())?;
@@ -72,6 +75,8 @@ pub fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     crate::fontmode::sync_guides(&mut doc, None);
     // Its own corner kinds, known to every drawing.
     crate::model_ext::register_corners(&doc.library.corners);
+    // Muestras made before swatches had their inks: the default process colours get them.
+    crate::inks::upgrade(&mut doc);
     // Lienzos maestros made before 2026-12-08 were named «A-Maestra»: they're «A-Maestro» now.
     for m in &mut doc.masters {
         if let Some(letter) = m.name.strip_suffix("-Maestra") {
@@ -199,8 +204,19 @@ pub fn pixmap_from_rgba(w: u32, h: u32, rgba: &[u8]) -> Option<tiny_skia::Pixmap
 /// A picture file in any format imgformats.rs reads (PNG, JPEG, HEIF, WebP, AVIF, JPEG XL, TIFF,
 /// GIF, BMP, TGA, PCX, PICT, WBMP, ICO, ICNS).
 pub fn load_image(path: &Path) -> Result<tiny_skia::Pixmap, String> {
-    let pic = crate::imgformats::load(path)?;
-    pixmap_from_rgba(pic.w, pic.h, &pic.rgba).ok_or_else(|| "imagen vacía".to_string())
+    let mut pic = crate::imgformats::load(path)?;
+    let (w, h) = (pic.w, pic.h);
+    // Premultiplied where it is (no second buffer as big as the picture: a photo of 24 million
+    // pixels takes 96 MB, twice that while it was copied).
+    for c in pic.rgba.chunks_exact_mut(4) {
+        let a = c[3] as u32;
+        if a != 255 {
+            for v in &mut c[..3] {
+                *v = ((*v as u32 * a + 127) / 255) as u8;
+            }
+        }
+    }
+    tiny_skia::IntSize::from_wh(w, h).and_then(|size| tiny_skia::Pixmap::from_vec(pic.rgba, size)).ok_or_else(|| "imagen vacía".to_string())
 }
 
 /// A file window's list of extensions with every picture format's added (those not in it yet).

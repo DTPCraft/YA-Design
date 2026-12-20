@@ -61,8 +61,14 @@ fn be32(b: &[u8], o: usize) -> Option<u32> {
 
 /// A profile's space, class and name, from its header and its description tag.
 pub fn read(path: &Path) -> Option<Profile> {
-    let b = std::fs::read(path).ok()?;
-    if b.len() < 132 || b.get(36..40)? != b"acsp" {
+    use std::io::{Read, Seek, SeekFrom};
+    // Only the header, the tag table and the description are read (the profiles of a computer
+    // are megabytes each, and the whole list is made when the program starts).
+    let mut f = std::fs::File::open(path).ok()?;
+    let file_len = f.metadata().ok()?.len();
+    let mut b = vec![0u8; 132];
+    f.read_exact(&mut b).ok()?;
+    if b.get(36..40)? != b"acsp" {
         return None;
     }
     let space = match b.get(16..20)? {
@@ -76,14 +82,22 @@ pub fn read(path: &Path) -> Option<Profile> {
     let output = class == b"prtr";
     let usable = matches!(class, b"prtr" | b"mntr" | b"scnr" | b"spac");
     let count = be32(&b, 128)? as usize;
+    let mut table = vec![0u8; count.min(200) * 12];
+    f.read_exact(&mut table).ok()?;
     let mut name = None;
     for i in 0..count.min(200) {
-        let e = 132 + i * 12;
-        if b.get(e..e + 4)? != b"desc" {
+        let e = i * 12;
+        if table.get(e..e + 4)? != b"desc" {
             continue;
         }
-        let (off, size) = (be32(&b, e + 4)? as usize, be32(&b, e + 8)? as usize);
-        let tag = b.get(off..off.checked_add(size)?)?;
+        let (off, size) = (be32(&table, e + 4)? as usize, be32(&table, e + 8)? as usize);
+        if off.checked_add(size)? as u64 > file_len {
+            return None;
+        }
+        f.seek(SeekFrom::Start(off as u64)).ok()?;
+        let mut tag = vec![0u8; size];
+        f.read_exact(&mut tag).ok()?;
+        let tag = &tag[..];
         name = match tag.get(0..4)? {
             // ICC 2: an ASCII string after its length.
             b"desc" => {

@@ -229,6 +229,10 @@ pub struct DocTab {
     pub dirty: bool,
     pub undo: Vec<(String, Document)>,
     pub redo: Vec<(String, Document)>,
+    /// What each step of `undo` and `redo` takes of memory, and what the ones made cheap kept of
+    /// their pictures (src/memoria.rs): the oldest go when it's too much.
+    pub undo_cost: Vec<crate::memoria::Cost>,
+    pub redo_cost: Vec<crate::memoria::Cost>,
     pub rev: u64,
     pub layouts: HashMap<u64, StoryLayout>,
     pub layout_rev: u64,
@@ -278,6 +282,8 @@ impl DocTab {
             dirty: false,
             undo: vec![],
             redo: vec![],
+            undo_cost: vec![],
+            redo_cost: vec![],
             rev: 1,
             layouts: HashMap::new(),
             layout_rev: 0,
@@ -348,11 +354,16 @@ impl DocTab {
     }
     /// Remembers the document before a change (one undo step) and marks it changed.
     pub fn snapshot(&mut self, label: &str) {
+        self.sync_costs();
+        let cost = crate::memoria::cost_of(&self.doc);
         self.undo.push((label.to_string(), self.doc.clone()));
-        if self.undo.len() > 100 {
-            self.undo.remove(0);
-        }
+        self.undo_cost.push(cost);
+        // The steps the person allows are kept here; the older steps keep only what changed in
+        // their pictures, and the memory the history takes is looked at, between frames
+        // (`maintain_history`, src/memoria.rs).
+        crate::memoria::trim_to(&mut self.undo, &mut self.undo_cost, usize::MAX, crate::memoria::undo_levels());
         self.redo.clear();
+        self.redo_cost.clear();
         self.dirty = true;
         self.touch();
     }
@@ -362,9 +373,17 @@ impl DocTab {
         self.doc.sync_masters();
     }
     pub fn undo(&mut self) -> bool {
-        if let Some((label, d)) = self.undo.pop() {
+        self.sync_costs();
+        if let Some((label, mut d)) = self.undo.pop() {
+            // A step that keeps only what changed gets the rest (objects, stories, pictures)
+            // from the document as it is now.
+            if let Some(c) = self.undo_cost.pop() {
+                crate::memoria::restore(&mut d, c, &self.doc);
+            }
+            let cost = crate::memoria::cost_of(&self.doc);
             let cur = std::mem::replace(&mut self.doc, d);
             self.redo.push((label, cur));
+            self.redo_cost.push(cost);
             self.after_history();
             true
         } else {
@@ -372,9 +391,15 @@ impl DocTab {
         }
     }
     pub fn redo(&mut self) -> bool {
-        if let Some((label, d)) = self.redo.pop() {
+        self.sync_costs();
+        if let Some((label, mut d)) = self.redo.pop() {
+            if let Some(c) = self.redo_cost.pop() {
+                crate::memoria::restore(&mut d, c, &self.doc);
+            }
+            let cost = crate::memoria::cost_of(&self.doc);
             let cur = std::mem::replace(&mut self.doc, d);
             self.undo.push((label, cur));
+            self.undo_cost.push(cost);
             self.after_history();
             true
         } else {
@@ -928,8 +953,9 @@ pub struct App {
     /// The page the snap lines are on, and the node something snapped onto there.
     pub snap_at: Option<usize>,
     pub snap_node: Option<(usize, kurbo::Point)>,
-    /// What it snapped to (named beside the point).
+    /// What it snapped to (named beside the point), and what else when two at once.
     pub snap_kind: Option<crate::snapping::SnapKind>,
+    pub snap_kind2: Option<crate::snapping::SnapKind>,
     /// The keys held now (snapping is off for the moment while ⌘ is down).
     pub mods_now: egui::Modifiers,
     pub node_sel: Option<(u64, usize, usize)>,
@@ -1081,6 +1107,8 @@ impl App {
         // egui paints red notes over widgets that share an id in debug builds (the build Craft
         // Anything starts): they're for developers, shown only with YADESIGN_DEBUG_IDS.
         cc.egui_ctx.options_mut(|o| o.warn_on_id_clash = std::env::var_os("YADESIGN_DEBUG_IDS").is_some());
+        // ⌘/Ctrl with «+» and «−» zoom the Lienzo's view on every system, not the whole interface.
+        crate::keyclip::configure(&cc.egui_ctx);
         let settings = Settings::load();
         let dark = settings.dark.unwrap_or_else(|| cc.egui_ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true));
         let pal = Pal::new(dark);
@@ -1164,6 +1192,7 @@ impl App {
             snap_at: None,
             snap_node: None,
             snap_kind: None,
+            snap_kind2: None,
             mods_now: egui::Modifiers::NONE,
             node_sel: None,
             node_more: vec![],
@@ -1631,6 +1660,9 @@ pub(crate) fn take_tab_keys(events: &mut Vec<egui::Event>) -> Vec<bool> {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         raw.events.append(&mut self.pending_events);
+        // Ctrl+C, X and V (and the other keys for them) as the events egui's text and the
+        // document answer (src/keyclip.rs).
+        self.clip_keys(ctx, raw);
         // The test of every tool keeps its own clock, a sixtieth of a second per frame: a window
         // the system slows down while it is covered would otherwise turn a scripted click into a
         // long press (and the tool would seem to do nothing).
@@ -1680,21 +1712,8 @@ impl eframe::App for App {
         crate::colormgmt::set_active(self.tab().map(|t| crate::colormgmt::view_for(&t.doc, t.exposure)).unwrap_or_default());
         // Colours defined in the colour editor (typed in CMYK, HSB or LAB) are kept in the
         // document in front exactly as typed, and its own ones are known again when it opens.
-        {
-            let defs = crate::colormgmt::take_new_defs();
-            if let Some(t) = self.docs.get_mut(self.active) {
-                for d in defs {
-                    let key = |c: Rgba| [c.r.to_bits(), c.g.to_bits(), c.b.to_bits()];
-                    t.doc.color_defs.retain(|x| key(x.rgba) != key(d.rgba));
-                    t.doc.color_defs.push(d);
-                }
-                let n = t.doc.color_defs.len();
-                if n > 600 {
-                    t.doc.color_defs.drain(0..n - 600);
-                }
-                crate::colormgmt::load_defs(&t.doc.color_defs);
-            }
-        }
+        crate::inks::sync_frame(self.docs.get_mut(self.active).map(|t| &mut t.doc));
+        self.inks_test_step();
         // Files dropped on the window: a picture or an SVG goes on the Lienzo in front, as with
         // «Colocar»; anything else (or any file, with no document open) opens.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_file()).collect());
@@ -1722,6 +1741,7 @@ impl eframe::App for App {
             }
         }
         self.screenshot_step(&ctx, now);
+        crate::memoria::frame(self, &ctx); // memory: what isn't in front is let go, too much given back
         self.tool_test_step(&ctx);
         // YADESIGN_TEST=mezclar…, =orient… and =pagedrag… (src/blends.rs, src/pagemove.rs).
         self.blend_test();
@@ -1739,10 +1759,12 @@ impl eframe::App for App {
         crate::pressure::frame(self, &ctx);
         self.overflow_test_step(&ctx);
         self.opciones_test_step(&ctx);
+        self.keyclip_test(&ctx); // YADESIGN_TECLADO=… (src/keyclip.rs)
         self.pulido_test(&ctx);
         self.unify_test(&ctx);
         // Graph, Board, Code, Math and Trace's later additions: file windows and YADESIGN_TEST=m1:…
         self.modulos1_test(&ctx);
+        self.graph_plus_test(&ctx);
         // Pixel: an opened picture closes when it's gone, on another Lienzo or in another mode
         // (and YADESIGN_TEST=pic…, src/picture.rs).
         self.picture_step(&ctx);
@@ -1753,6 +1775,7 @@ impl eframe::App for App {
         self.guide_test_step(&ctx);
         self.chart_look_test(&ctx);
         self.chart_step(&ctx);
+        self.textos3d_step(&ctx); // a diagram in 3D's turn control; YADESIGN_TX=… (src/textos3dtest.rs)
         self.font_family_window(&ctx);
         self.modulos2_test_step(&ctx);
         self.stitch_frame(&ctx);
@@ -2106,6 +2129,7 @@ impl eframe::App for App {
         self.tool_flyout(&ctx);
         self.modes_popover(&ctx);
         self.spring_palette(&ctx);
+        self.symbol_test_step(&ctx); // YADESIGN_SIMBOLOS=… (src/symboltest.rs)
         self.dialogs(&ctx);
         // A colour, fill, stroke, effects or style being carried to an object: its chip follows
         // the pointer.

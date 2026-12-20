@@ -25,6 +25,8 @@ pub fn set_color_mode(doc: &mut Document, m: ColorMode, profile: Option<String>)
             }
         }
     }
+    // In CMYK, Muestras' default colours are their inks (inks.rs).
+    crate::inks::upgrade(doc);
 }
 
 /// What a page's content does when the page becomes `w` × `h`: it scales with the page (each
@@ -538,7 +540,7 @@ impl App {
                 });
             }
             A::Unthread => self.unthread(),
-            A::ShowTab(_, panel) => self.show_panel(panel),
+            A::ShowTab(_, panel) => self.show_tab(panel),
             A::ColorHarmony => self.open_harmony(ctx),
             A::DataMerge => self.merge.open = true,
             A::TableInText => self.dialog = Some(crate::dialogs::Dialog::CreateTable(crate::tablemode::TableDraft { in_text: true, ..Default::default() })),
@@ -725,10 +727,12 @@ impl App {
                     self.pixel_op(f.name(), now, &move |pm| crate::filters::apply_filter(pm, f, fg, bg, None));
                 }
             }
+            // The view comes closer (or goes farther) with the chosen objects, or the Lienzo, in
+            // its middle (src/keyclip.rs).
             A::ZoomIn | A::ZoomOut => {
+                let pixel = self.persona == Persona::Pixel;
                 if let Some(t) = self.tab_mut() {
-                    let z = if act == A::ZoomIn { t.zoom * 1.25 } else { t.zoom / 1.25 };
-                    crate::canvas::set_zoom_center(t, z);
+                    crate::keyclip::zoom_step(t, pixel, if act == A::ZoomIn { 1 } else { -1 });
                 }
             }
             A::FitPage => {

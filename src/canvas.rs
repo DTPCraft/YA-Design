@@ -85,6 +85,33 @@ fn skew_glyph(painter: &egui::Painter, c: Pos2, along: Vec2, col: Color32) {
     }
 }
 
+/// What a scroll does to the last picture of the view (`w` × `h` pixels of 4 bytes, rows from the
+/// top): its pixels move `dx` across and `dy` down where they are, in the same buffer. What it
+/// uncovers is left as it was: the strips drawn next cover all of it.
+pub(crate) fn shift_rows(data: &mut [u8], w: usize, h: usize, dx: i64, dy: i64) {
+    let (adx, ady) = (dx.unsigned_abs() as usize, dy.unsigned_abs() as usize);
+    if data.len() < w * h * 4 || adx >= w || ady >= h {
+        return;
+    }
+    let row = w * 4;
+    let (from_x, to_x) = if dx >= 0 { (0, adx) } else { (adx, 0) };
+    let len = (w - adx) * 4;
+    let mut copy = |from: usize, to: usize| {
+        let s = from * row + from_x * 4;
+        data.copy_within(s..s + len, to * row + to_x * 4);
+    };
+    if dy > 0 {
+        // Downwards: the bottom rows first, so no row is covered before it is moved.
+        for y in (ady..h).rev() {
+            copy(y - ady, y);
+        }
+    } else {
+        for y in 0..h - ady {
+            copy(y + ady, y);
+        }
+    }
+}
+
 pub fn page_rect_to_screen(tab: &DocTab, rect: Rect, page: usize, r: kurbo::Rect) -> Rect {
     Rect::from_two_pos(page_to_screen(tab, rect, page, Point::new(r.x0, r.y0)), page_to_screen(tab, rect, page, Point::new(r.x1, r.y1)))
 }
@@ -204,28 +231,62 @@ fn quad(a: Affine, r: kurbo::Rect) -> Vec<Pos2> {
 }
 
 pub(crate) fn bez_to_screen(a: Affine, b: &kurbo::BezPath) -> Vec<Vec<Pos2>> {
+    use kurbo::{PathEl, Shape as _};
+    // Flattened once on the screen, a tenth of a point from the curve: curves stay curves at any
+    // zoom. Curves wholly far off the screen go straight (zoomed far in, they would be cut into a
+    // great many pieces no one sees).
+    let far = kurbo::Rect::new(-4000.0, -4000.0, 12000.0, 12000.0);
     let mut out: Vec<Vec<Pos2>> = vec![];
     let mut cur: Vec<Pos2> = vec![];
-    kurbo::flatten(b.elements().iter().cloned(), 0.25, |el| match el {
-        kurbo::PathEl::MoveTo(p) => {
-            if cur.len() > 1 {
-                out.push(std::mem::take(&mut cur));
+    let (mut start, mut last) = (Point::ZERO, Point::ZERO);
+    for el in (a * b).elements() {
+        match *el {
+            PathEl::MoveTo(p) => {
+                if cur.len() > 1 {
+                    out.push(std::mem::take(&mut cur));
+                }
+                cur.clear();
+                cur.push(pt(p));
+                (start, last) = (p, p);
             }
-            cur.clear();
-            cur.push(pt(a * p));
+            PathEl::LineTo(p) => {
+                cur.push(pt(p));
+                last = p;
+            }
+            PathEl::QuadTo(..) | PathEl::CurveTo(..) => {
+                let end = match *el {
+                    PathEl::QuadTo(_, p) | PathEl::CurveTo(_, _, p) => p,
+                    _ => last,
+                };
+                let hull = match *el {
+                    PathEl::QuadTo(c, p) => kurbo::QuadBez::new(last, c, p).bounding_box(),
+                    PathEl::CurveTo(c1, c2, p) => kurbo::CubicBez::new(last, c1, c2, p).bounding_box(),
+                    _ => kurbo::Rect::ZERO,
+                };
+                let near = hull.x1 >= far.x0 && hull.x0 <= far.x1 && hull.y1 >= far.y0 && hull.y0 <= far.y1;
+                if !near {
+                    cur.push(pt(end));
+                } else {
+                    kurbo::flatten([PathEl::MoveTo(last), *el], 0.1, |e| {
+                        if let PathEl::LineTo(q) = e {
+                            cur.push(pt(q));
+                        }
+                    });
+                }
+                last = end;
+            }
+            PathEl::ClosePath => {
+                if let Some(f) = cur.first().copied() {
+                    cur.push(f);
+                }
+                if cur.len() > 1 {
+                    out.push(std::mem::take(&mut cur));
+                }
+                cur.clear();
+                last = start;
+            }
         }
-        kurbo::PathEl::LineTo(p) => cur.push(pt(a * p)),
-        kurbo::PathEl::ClosePath => {
-            if let Some(f) = cur.first().copied() {
-                cur.push(f);
-            }
-            if cur.len() > 1 {
-                out.push(std::mem::take(&mut cur));
-            }
-            cur.clear();
-        }
-        _ => {}
-    });
+    }
     if cur.len() > 1 {
         out.push(cur);
     }
@@ -352,6 +413,9 @@ impl App {
                 Plan::Full
             }
         };
+        // A view drawn whole is drawn over the last picture, and a scroll moves it where it is,
+        // when it is as big (no second buffer the size of the view beside it while it is made).
+        let reuse: Option<tiny_skia::Pixmap> = if matches!(plan, Plan::Full | Plan::Shift(..)) { self.docs[ai].canvas.pm.take().filter(|p| p.width() == w && p.height() == h) } else { None };
         let tab = &self.docs[ai];
         if matches!(plan, Plan::Full | Plan::Shift(..)) {
             let outline = mode == crate::app::ViewMode::Outline;
@@ -415,13 +479,10 @@ impl App {
             };
             let picture = match plan {
                 Plan::Shift(dx, dy) => {
-                    // The last picture moved by the scroll; then each uncovered strip, drawn a
-                    // little wider (an effect's spread crosses its edge) and copied in.
-                    let old = self.docs[ai].canvas.pm.as_ref();
-                    tiny_skia::Pixmap::new(w, h).map(|mut pm| {
-                        if let Some(old) = old {
-                            pm.draw_pixmap(dx as i32, dy as i32, old.as_ref(), &tiny_skia::PixmapPaint { blend_mode: tiny_skia::BlendMode::Source, ..Default::default() }, tiny_skia::Transform::identity(), None);
-                        }
+                    // The last picture moved by the scroll, where it is; then each uncovered strip,
+                    // drawn a little wider (an effect's spread crosses its edge) and copied in.
+                    reuse.map(|mut pm| {
+                        shift_rows(pm.data_mut(), w as usize, h as usize, dx, dy);
                         let (wi, hi) = (w as i64, h as i64);
                         let mut strips: Vec<(i64, i64, i64, i64)> = vec![];
                         if dx > 0 {
@@ -455,10 +516,16 @@ impl App {
                         pm
                     })
                 }
-                _ => tiny_skia::Pixmap::new(w, h).map(|mut pm| {
-                    draw_part(&mut pm, 0, 0);
-                    pm
-                }),
+                _ => reuse
+                    .map(|mut old| {
+                        old.fill(tiny_skia::Color::TRANSPARENT);
+                        old
+                    })
+                    .or_else(|| tiny_skia::Pixmap::new(w, h))
+                    .map(|mut pm| {
+                        draw_part(&mut pm, 0, 0);
+                        pm
+                    }),
             };
             if let Some(pm) = picture {
                 let img = egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], pm.data());
@@ -711,6 +778,9 @@ impl App {
         let now = ui.ctx().input(|i| i.time);
         let tool = self.tool();
         let thin = Stroke::new(1.0, sel_c);
+        // Before a press with a tool that puts points where they snap: where the pointer would
+        // snap (the Pen's stretch to come ends there).
+        let hover_snap = self.hover_snap(ui.ctx());
         // Margins, columns and guides (the grid is on the paper, drawn with the page).
         for (i, p) in tab.pages().iter().enumerate() {
             let a = xf_to_screen(tab, view, i);
@@ -1126,6 +1196,8 @@ impl App {
                                 crate::pennodes::paint_close_cue(painter, fs, smooth, hp, sel_c);
                             }
                             _ => {
+                                // To where the next node would go (where the pointer snaps).
+                                let hp = hover_snap.as_ref().map_or(hp, |(pg, h)| page_to_screen(tab, view, *pg, h.at));
                                 painter.add(egui::epaint::CubicBezierShape::from_points_stroke([lp, c, hp, hp], false, Color32::TRANSPARENT, Stroke::new(1.0, sel_c)));
                             }
                         }
@@ -1194,36 +1266,16 @@ impl App {
             }
             _ => {}
         }
-        // Where it snapped: the lines, and a node it landed on (a square marker).
-        let snap_c = Color32::from_rgb(0xFF, 0x2D, 0x8A);
-        for (vertical, v) in &self.snap_lines {
-            if let Some(page) = self.snap_at.or(tab.sel_page()) {
-                let (s, e) = if *vertical { (Point::new(*v, -5000.0), Point::new(*v, 5000.0)) } else { (Point::new(-5000.0, *v), Point::new(5000.0, *v)) };
-                painter.line_segment([page_to_screen(tab, view, page, s), page_to_screen(tab, view, page, e)], Stroke::new(1.0, snap_c));
-            }
-        }
-        if let Some((page, q)) = self.snap_node {
-            let c = page_to_screen(tab, view, page, q);
-            painter.rect_stroke(egui::Rect::from_center_size(c, egui::vec2(9.0, 9.0)), 0.0, Stroke::new(1.5, snap_c), egui::StrokeKind::Middle);
-            painter.circle_filled(c, 1.8, snap_c);
-        }
         // A formula being edited: its caret and its box. Deck: the views.
         self.math_overlay(&painter, view, ui.ctx().input(|i| i.time));
         self.deck_overlay(&painter, view);
         if self.math_edit.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
         }
-        // What it snapped to, named beside the point (or the pointer), while dragging.
-        if let Some(k) = self.snap_kind.filter(|_| !matches!(self.drag, crate::tools::Drag::None) && (self.snap_node.is_some() || !self.snap_lines.is_empty())) {
-            let at = self.snap_node.map(|(page, q)| page_to_screen(tab, view, page, q)).or_else(|| ui.ctx().input(|i| i.pointer.hover_pos()));
-            if let Some(at) = at {
-                let font = egui::FontId::proportional(11.0);
-                let galley = painter.layout_no_wrap(k.name().to_string(), font, Color32::WHITE);
-                let r = egui::Rect::from_min_size(at + egui::vec2(10.0, 10.0), galley.size() + egui::vec2(12.0, 5.0));
-                painter.rect_filled(r, 8.0, snap_c);
-                painter.galley(r.min + egui::vec2(6.0, 2.5), galley, Color32::WHITE);
-            }
-        }
+        // Where it snaps: the lines, a square on the point it landed on and what that is, named
+        // beside it — during a drag, and before a press with the tools that put points where
+        // they snap (src/snapping.rs).
+        self.paint_snap(ui.ctx(), painter, view, hover_snap.as_ref());
         // Pixel selection: marching ants.
         if let Some(s) = &tab.psel {
             let a = xf_to_screen(tab, view, s.page);

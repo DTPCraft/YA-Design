@@ -122,6 +122,19 @@ static BLOCKS: Mutex<Option<HashMap<u64, Arc<Vec<Block>>>>> = Mutex::new(None);
 #[allow(clippy::type_complexity)]
 static BY_ID: Mutex<Option<HashMap<u64, (u64, u64, Arc<Vec<Block>>)>>> = Mutex::new(None);
 
+/// Lets go of what is kept between frames.
+pub fn forget() {
+    if let Ok(mut g) = POLYS.lock() {
+        *g = None;
+    }
+    if let Ok(mut g) = BLOCKS.lock() {
+        *g = None;
+    }
+    if let Ok(mut g) = BY_ID.lock() {
+        *g = None;
+    }
+}
+
 /// What an embroidered object covers when it is a fill: its closed shapes, in page units.
 fn covered_by(n: &Node, key: u64, layouts: &Layouts) -> Option<Polys> {
     if n.stitch.as_ref().is_none_or(|s| s.kind != StitchKind::Fill) {

@@ -32,6 +32,10 @@ pub struct GraphState {
     pub now: f64,
     /// A node dragged freely: the lines it's lined up on (diagram units).
     pub guides: Vec<(Point, Point)>,
+    /// A Gantt's bar being dragged (graphganttui.rs).
+    pub gantt: Option<crate::graphplus::gantt::GanttDrag>,
+    /// A 3D diagram's round handle being dragged (graph3dui.rs).
+    pub orbit: Option<crate::graphplus::view3d::Orbit>,
 }
 
 pub struct Typing {
@@ -55,7 +59,7 @@ pub enum LabelOf {
 
 /// What a point on the Lienzo is in a diagram.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Hit {
+pub(crate) enum Hit {
     Node(u32),
     Edge(usize),
     Inside,
@@ -71,7 +75,7 @@ fn diag_mut(t: &mut crate::app::DocTab, id: u64) -> Option<&mut Diagram> {
 
 impl App {
     /// A diagram object, its map from diagram units to the page, and its page.
-    fn diagram_of(&self, id: u64) -> Option<(&Diagram, Affine, usize)> {
+    pub(crate) fn diagram_of(&self, id: u64) -> Option<(&Diagram, Affine, usize)> {
         let tab = self.tab()?;
         let n = tab.doc.get(id)?;
         let Kind::Shape(s) = &n.kind else { return None };
@@ -102,7 +106,7 @@ impl App {
     }
 
     /// What is under a page point: the topmost diagram and its node, line or empty inside.
-    fn graph_hit(&self, page: usize, pt: Point) -> Option<(u64, Hit)> {
+    pub(crate) fn graph_hit(&self, page: usize, pt: Point) -> Option<(u64, Hit)> {
         let zoom = self.tab()?.zoom;
         for id in self.diagrams_on(page).into_iter().rev() {
             let Some((d, xf, _)) = self.diagram_of(id) else { continue };
@@ -152,7 +156,7 @@ impl App {
     }
 
     /// Chooses a node (and its diagram as the object chosen).
-    fn graph_choose(&mut self, did: u64, nid: Option<u32>) {
+    pub(crate) fn graph_choose(&mut self, did: u64, nid: Option<u32>) {
         self.graph.sel = nid.map(|n| (did, n));
         self.graph.line = None;
         if let Some(t) = self.tab_mut() {
@@ -466,6 +470,7 @@ impl App {
     /// A press with Graph's tools (true: it was theirs).
     pub(crate) fn graph_press(&mut self, tool: Tool, page: usize, pt: Point, mods: egui::Modifiers) -> bool {
         let pos = self.graph_screen(page, pt);
+        // (A 3D diagram's turn control answers on its own: graph3dui.rs.)
         // The chosen node's buttons: «+» adds a child, «−» folds.
         if tool == Tool::Diagram {
             for (at, plus) in self.graph_buttons() {
@@ -559,7 +564,11 @@ impl App {
                 let kind = self.graph.kind;
                 let mut id = 0;
                 let fonts_node = {
-                    let d = Diagram::new(kind);
+                    let mut d = Diagram::new(kind);
+                    // A Gantt made here starts today (with dates; its calendar card takes them away).
+                    if kind == DiagramKind::Gantt {
+                        d.day0 = graph::today_iso();
+                    }
                     let b = graph::layout(&d, &self.fonts).bounds;
                     let root = graph::layout(&d, &self.fonts).nodes.first().map(|n| n.rect.center()).unwrap_or(b.center());
                     (d, root)
@@ -602,27 +611,20 @@ impl App {
                 let zoom = self.tab().map(|t| t.zoom).unwrap_or(1.0);
                 if !*moved && cur.distance(*start) * zoom > 4.0 {
                     *moved = true;
+                    let rows = self.diagram_of(*diagram).is_some_and(|(d, _, _)| d.kind == DiagramKind::Gantt);
+                    let step = self.gantt_step_name().unwrap_or(if rows { "Orden de las tareas" } else { "Mover nodo" });
                     if let Some(t) = self.tab_mut() {
-                        t.snapshot("Mover nodo");
+                        t.snapshot(step);
                     }
                 }
                 // Dragged freely, the node goes where it's put (what hangs from it along, its
                 // lines following), lined up with the other nodes.
-                let gantt = self.diagram_of(*diagram).map(|(d, xf, _)| (d.kind == DiagramKind::Gantt, d.level_gap.clamp(6.0, 80.0), xf, d.kids(*node).is_empty())).filter(|g| g.0);
-                if let (true, Some((_, dw, xf, leaf))) = (*moved && *free, gantt) {
-                    // A Gantt's task: dragged across, it starts that many days later or sooner.
-                    let inv = xf.inverse();
-                    let days = (((inv * *cur) - (inv * *start)).x / dw).round();
-                    let first = (base[0] + days).max(0.0);
-                    let (did, nid) = (*diagram, *node);
-                    if leaf {
-                        if let Some(t) = self.tab_mut() {
-                            if let Some(n) = diag_mut(t, did).and_then(|dg| dg.node_mut(nid)) {
-                                n.start = Some(first);
-                            }
-                            t.touch();
-                        }
-                        self.hint = format!("Empieza el día {}", first as i64 + 1);
+                if self.diagram_of(*diagram).is_some_and(|(d, _, _)| d.kind == DiagramKind::Gantt) {
+                    // A Gantt's bar: moved or stretched by whole days (graphganttui.rs); its name
+                    // goes up or down the list when let go.
+                    if *moved && *free {
+                        let (did, nid, st, at) = (*diagram, *node, *start, *cur);
+                        self.gantt_drag_to(did, nid, st, at);
                     }
                 } else if *moved && *free {
                     let (did, nid, st, at, b) = (*diagram, *node, *start, *cur, *base);
@@ -713,14 +715,13 @@ impl App {
                             })
                         })
                         .unwrap_or([0.0, 0.0])
-                } else if d.kind == DiagramKind::Gantt {
-                    // A task's first day when the drag began.
-                    [graph::gantt_days(d).get(&nid).map(|s| s.0).unwrap_or(0.0), 0.0]
                 } else {
                     n.and_then(|n| n.offset).unwrap_or([0.0, 0.0])
                 }
             })
             .unwrap_or([0.0, 0.0]);
+        // A Gantt's bar is moved or stretched by days; its name goes up or down the list.
+        let free = self.gantt_grab(did, nid, pt, free).unwrap_or(free);
         self.drag = Drag::GraphNode { diagram: did, node: nid, page, start: pt, cur: pt, moved: false, base, free };
     }
 
@@ -875,7 +876,8 @@ impl App {
         let Some((did, nid)) = self.graph.sel else { return vec![] };
         let Some((d, xf, page)) = self.diagram_of(did) else { return vec![] };
         let Some(n) = d.laid.as_ref().and_then(|l| l.node(nid)) else { return vec![] };
-        if self.graph.typing.is_some() || n.shape.open() {
+        // (A Gantt's rows have their bars' ends instead.)
+        if self.graph.typing.is_some() || n.shape.open() || d.kind == DiagramKind::Gantt {
             return vec![];
         }
         let zoom = self.tab().map(|t| t.zoom).unwrap_or(1.0) * xf.determinant().abs().sqrt().max(1e-6);
@@ -1048,9 +1050,15 @@ impl App {
                 if !moved {
                     return;
                 }
-                // A Gantt's task was moved by days while dragged.
-                if self.diagram_of(diagram).is_some_and(|(d, _, _)| d.kind == DiagramKind::Gantt) && free {
-                    self.hint.clear();
+                // A Gantt: its bar was moved or stretched while dragged; its name, let go, puts the
+                // task where it shows (graphganttui.rs).
+                if self.diagram_of(diagram).is_some_and(|(d, _, _)| d.kind == DiagramKind::Gantt) {
+                    if free {
+                        self.gantt_release();
+                    } else {
+                        let at = self.to_page(page, pos);
+                        self.gantt_drop_row(diagram, node, at);
+                    }
                     return;
                 }
                 let at = self.to_page(page, pos);
@@ -1166,6 +1174,9 @@ impl App {
     /// Draws Graph's marks on the Lienzo: the chosen node and line, the node under the pointer,
     /// the buttons, a node being dragged and where it would go, a link being drawn.
     pub(crate) fn paint_graph(&self, painter: &egui::Painter, hover: Option<Pos2>) {
+        // A Gantt's bars: the chosen one, the pointer on them, where a name dragged goes (a 3D
+        // diagram's turn control is drawn on its own: graph3dui.rs).
+        self.paint_gantt(painter, hover);
         if self.persona != crate::app::Persona::Graph && self.graph.sel.is_none() {
             return;
         }
@@ -1332,7 +1343,9 @@ impl App {
                     }
                 }
             }
-            match self.graph_drop(*diagram, *node, *cur) {
+            // (A Gantt's rows show theirs in paint_gantt.)
+            let gantt = self.diagram_of(*diagram).is_some_and(|(d, _, _)| d.kind == DiagramKind::Gantt);
+            match self.graph_drop(*diagram, *node, *cur).filter(|_| !gantt) {
                 Some(Drop::Onto(t)) => {
                     ring(*diagram, t, 4.0, Stroke::new(3.0, accent));
                     if let Some((d, xf, pg)) = self.diagram_of(*diagram) {
@@ -1380,7 +1393,7 @@ impl App {
         let (rect, size, fill, ink) = match (label, laid.as_ref()) {
             (None, Some(l)) => match l.node(nid) {
                 Some(n) => {
-                    let tr = n.text_rect.unwrap_or(n.rect);
+                    let tr = graph::text_box(n);
                     let q = [Point::new(tr.x0, tr.y0), Point::new(tr.x1, tr.y1)].map(|p| self.graph_screen(page, xf * p));
                     let r = egui::Rect::from_two_pos(q[0], q[1]);
                     let s = n.lines.first().map(|l| l.size).unwrap_or(d.size);
@@ -1577,6 +1590,8 @@ impl App {
             return;
         };
         let Some(d) = current else { return };
+        // A Gantt: its tasks and its calendar (graphganttui.rs).
+        self.gantt_cards(ui, id);
         // The look: theme, shapes, lines, type and spacing.
         section(ui, &pal, "Estilo", None, |ui| {
             ui.label(RichText::new("Tema").size(11.0).color(pal.muted));
@@ -1666,66 +1681,39 @@ impl App {
                 changed |= pslider(ui, "Esquinas redondeadas", &mut v.round, 0.0..=30.0, " pt", 0, false).tip("Redondea los ángulos de las líneas; 0: esquinas vivas").changed();
             }
             changed |= pslider(ui, "Grosor de las líneas", &mut v.link_width, 0.5..=6.0, " pt", 1, false).changed();
-            changed |= pslider(ui, "Tamaño del texto", &mut v.size, 7.0..=36.0, " pt", 1, false).changed();
+            // (The nodes' family, style and size are Draw's «Carácter», below: src/modetext.rs.)
             changed |= pslider(ui, "Ancho del texto", &mut v.max_w, 60.0..=400.0, " pt", 0, false).tip("Lo más ancho que llega el texto de un nodo antes de seguir en otra línea").changed();
-            let gantt = d.kind == DiagramKind::Gantt;
-            changed |= pslider(ui, if gantt { "Aire en las filas" } else { "Separación" }, &mut v.gap, if gantt { 0.0..=40.0 } else { 2.0..=80.0 }, " pt", 0, false).changed();
-            let (gap_name, gap_range) = match d.kind {
-                DiagramKind::Network => ("Largo de las uniones", 10.0..=200.0),
-                DiagramKind::Gantt => ("Ancho de un día", 6.0..=80.0),
-                _ => ("Entre niveles", 10.0..=200.0),
-            };
-            changed |= pslider(ui, gap_name, &mut v.level_gap, gap_range, " pt", 0, false).changed();
-            if gantt {
-                let mut day0 = d.day0.clone();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Primer día").size(12.0)).tip("La fecha en que empieza el proyecto: los días y meses se muestran con ella");
-                    let field_w = (ui.available_width() - 52.0).max(80.0);
-                    ui.add(egui::TextEdit::singleline(&mut day0).desired_width(field_w).hint_text("AAAA-MM-DD"));
-                    if ui.small_button("Hoy").clicked() {
-                        day0 = graph::today_iso();
-                    }
-                });
-                if day0 != d.day0 {
-                    self.live_edit("Primer día del proyecto", |t| {
-                        if let Some(dg) = diag_mut(t, id) {
-                            dg.day0 = day0.clone();
-                        }
-                    });
-                }
-                let hint = if d.day0.trim().is_empty() { "Sin fecha: las semanas y los días van por número." } else if graph::parse_day(&d.day0).is_none() { "Escribe la fecha como 2026-12-01 o 01/12/2026." } else { "Los sábados y domingos van sombreados." };
-                if !d.day0.trim().is_empty() && graph::parse_day(&d.day0).is_none() { ui.label(RichText::new(hint).size(11.0).color(pal.muted)); } else { crate::theme::note(ui, hint); }
-            }
-            let mut font = v.font.clone();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Tipo de letra").size(12.0));
-                let fams: Vec<String> = self.fonts.families.keys().cloned().collect();
-                crate::theme::combo("graph-font").width((ui.available_width() - 4.0).max(120.0)).selected_text(font.clone()).height(320.0).show_ui(ui, |ui| {
-                    for f in fams {
-                        let label = f.clone();
-                        ui.selectable_value(&mut font, f, label);
-                    }
-                });
-            });
-            if font != v.font {
-                v.font = font;
-                changed = true;
+            // (A Gantt's rows and days are set in its «Calendario» card.)
+            if d.kind != DiagramKind::Gantt {
+                changed |= pslider(ui, "Separación", &mut v.gap, 2.0..=80.0, " pt", 0, false).changed();
+                let (gap_name, gap_range) = match d.kind {
+                    DiagramKind::Network => ("Largo de las uniones", 10.0..=200.0),
+                    _ => ("Entre niveles", 10.0..=200.0),
+                };
+                changed |= pslider(ui, gap_name, &mut v.level_gap, gap_range, " pt", 0, false).changed();
             }
             if changed {
-                let (lw, sz, mw, gap, lg, font, round) = (v.link_width, v.size, v.max_w, v.gap, v.level_gap, v.font.clone(), v.round);
+                let (lw, mw, gap, lg, round) = (v.link_width, v.max_w, v.gap, v.level_gap, v.round);
                 self.live_edit("Estilo del diagrama", |t| {
                     if let Some(dg) = diag_mut(t, id) {
                         dg.round = round;
                         dg.link_width = lw;
-                        dg.size = sz;
                         dg.max_w = mw;
                         dg.gap = gap;
                         dg.level_gap = lg;
-                        dg.font = font;
                     }
                 });
             }
+            // A way back to the kind's own type for every node (graphplus.rs).
+            self.graph_text_reset(ui, id, graph::TextOf::All);
         });
+        // With nothing of it chosen, every node's text with Draw's own «Carácter» and «Párrafo»
+        // (src/modetext.rs).
+        if self.graph.sel.filter(|s| s.0 == id).is_none() && self.graph.line.filter(|l| l.0 == id).is_none() {
+            self.mode_text_cards(ui, crate::unify::Host::Diagram(id, None));
+        }
+        // Its 3D view (graph3dui.rs).
+        self.graph_view3d_card(ui, id);
         // The chosen node.
         if let Some((did, nid)) = self.graph.sel.filter(|(did, _)| *did == id) {
             if let Some(n) = d.node(nid).cloned() {
@@ -1824,10 +1812,7 @@ impl App {
                             }
                         });
                     }
-                    // Its text with Draw's Carácter and paragraph alignment (src/unify.rs).
-                    if crate::theme::fold_header(ui, &pal, "graph-node-text", "Texto", n.font.is_some() || n.font_size.is_some() || n.bold.is_some() || n.italic || n.ink.is_some() || n.align != 0) {
-                        self.host_text_of(ui, crate::unify::Host::Diagram(did, Some(nid)));
-                    }
+                    // (Its text is Draw's own «Carácter» and «Párrafo», after this card.)
                     // Its outline as Draw's: colour, width and dash style.
                     if crate::theme::fold_header(ui, &pal, "graph-node-stroke", "Trazo", n.stroke.is_some()) {
                         let mut st = n.stroke.clone().unwrap_or_else(|| StrokeStyle::solid(d.laid.as_ref().and_then(|l| l.node(nid)).map(|l| l.stroke).unwrap_or(Rgba::BLACK), 1.0));
@@ -1871,44 +1856,7 @@ impl App {
                             });
                         }
                     }
-                    // A Gantt's task: when it starts, how long it lasts and how much is done.
-                    if d.kind == DiagramKind::Gantt {
-                        crate::theme::section_title(ui, &pal, "Tiempo");
-                        let span = graph::gantt_days(&d).get(&nid).copied().unwrap_or((0.0, 3.0));
-                        if !d.kids(nid).is_empty() {
-                            ui.label(RichText::new(format!("Fase: del día {} al {}", span.0.round() as i64 + 1, span.1.round().max(span.0.round() + 1.0) as i64)).size(11.0).color(pal.muted)).tip("Las fechas de una fase salen de las de sus tareas");
-                        } else {
-                            let mut auto = n.start.is_none();
-                            let mut start = n.start.unwrap_or(span.0) + 1.0;
-                            let mut days = n.days.unwrap_or(span.1 - span.0);
-                            let mut done = n.done * 100.0;
-                            let mut ch = false;
-                            egui::Grid::new("graph-node-gantt").num_columns(2).spacing([6.0, 4.0]).show(ui, |ui| {
-                                ui.label(RichText::new("Empieza").size(12.0)).tip("El día del proyecto en que empieza (1: el primero)");
-                                ui.horizontal(|ui| {
-                                    ch |= crate::theme::checkbox(ui, &mut auto, "Tras la anterior").tip("Empieza cuando acaba la tarea de antes o la que lleva a ella").changed();
-                                    if !auto {
-                                        ch |= crate::theme::num_field!(ui, &mut start, 1.0..=3650.0, ui.add(crate::units::Num::new(&mut start).range(1.0..=3650.0).speed(0.2).max_decimals(0).prefix("día "))).changed();
-                                    }
-                                });
-                                ui.end_row();
-                                ui.label(RichText::new("Dura").size(12.0));
-                                ch |= crate::theme::num_field!(ui, &mut days, 0.0..=3650.0, ui.add(crate::units::Num::new(&mut days).range(0.0..=3650.0).speed(0.2).max_decimals(1).suffix(" días"))).tip("0 días: un hito (un rombo)").changed();
-                                ui.end_row();
-                            });
-                            ch |= pslider(ui, "Hecho", &mut done, 0.0..=100.0, " %", 0, false).changed();
-                            if ch {
-                                self.live_edit("Días de la tarea", |t| {
-                                    if let Some(m) = diag_mut(t, did).and_then(|dg| dg.node_mut(nid)) {
-                                        m.start = (!auto).then_some((start - 1.0).max(0.0).round());
-                                        m.days = Some(days.max(0.0));
-                                        m.done = (done / 100.0).clamp(0.0, 1.0);
-                                    }
-                                });
-                            }
-                            crate::theme::note(ui, "Une dos tareas con una línea para que una empiece al acabar la otra.");
-                        }
-                    }
+                    // (A Gantt's task: its days are in the «Tareas» card, graphganttui.rs.)
                     // Its size and turn (also with its handles on the Lienzo).
                     if crate::theme::fold_header(ui, &pal, "graph-node-geom", "Tamaño y giro", n.size.is_some() || n.rotate != 0.0) {
                         let shown = d.laid.as_ref().and_then(|l| l.node(nid)).map(|l| (l.rect.width(), l.rect.height())).unwrap_or((80.0, 40.0));
@@ -1990,7 +1938,11 @@ impl App {
                             self.graph_delete();
                         }
                     });
+                    // Its text back to the diagram's (graphplus.rs).
+                    self.graph_text_reset(ui, did, graph::TextOf::Node(nid));
                 });
+                // Its text with Draw's own «Carácter» and «Párrafo» (src/modetext.rs).
+                self.mode_text_cards(ui, crate::unify::Host::Diagram(did, Some(nid)));
             }
         }
         // The chosen line: its own route, ends, stroke, colour and width (the connector
@@ -2111,7 +2063,50 @@ impl App {
                             }
                         });
                     }
+                    // Its label: written here, and its text with all of Draw's Carácter and
+                    // Párrafo (graphplus.rs).
+                    let label_now = match link {
+                        Some(i) => d.links.get(i).map(|l| l.label.clone()),
+                        None => d.node(to).map(|n| n.label.clone()),
+                    }
+                    .unwrap_or_default();
+                    let mut label = label_now.clone();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Etiqueta").size(12.0));
+                        ui.add(egui::TextEdit::singleline(&mut label).desired_width(f32::INFINITY).hint_text("Sí, No…"));
+                    });
+                    if label != label_now {
+                        self.live_edit("Etiqueta de la línea", |t| {
+                            if let Some(dg) = diag_mut(t, did) {
+                                match link {
+                                    Some(i) => {
+                                        if let Some(l) = dg.links.get_mut(i) {
+                                            l.label = label.clone();
+                                        }
+                                    }
+                                    None => {
+                                        if let Some(n) = dg.node_mut(to) {
+                                            n.label = label.clone();
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    if !label_now.is_empty() {
+                        // Its label's text back to the diagram's (graphplus.rs).
+                        let of = link.map(graph::TextOf::Link).unwrap_or(graph::TextOf::Child(to));
+                        self.graph_text_reset(ui, did, of);
+                    }
                 });
+                // Its label's text with Draw's own «Carácter» and «Párrafo» (src/modetext.rs).
+                let labelled = match link {
+                    Some(i) => d.links.get(i).is_some_and(|l| !l.label.is_empty()),
+                    None => d.node(to).is_some_and(|n| !n.label.is_empty()),
+                };
+                if labelled {
+                    self.mode_text_cards(ui, crate::unify::Host::DiagramLine(did));
+                }
             }
         }
         self.graph_outline_card(ui, Some(id));
@@ -2206,7 +2201,11 @@ impl App {
 
     /// An example of the kind chosen, in the middle of the page.
     pub(crate) fn graph_insert_example(&mut self) {
-        let d = graph::example(self.graph.kind);
+        let mut d = graph::example(self.graph.kind);
+        // A Gantt made here starts today (with dates; its calendar card takes them away).
+        if d.kind == DiagramKind::Gantt {
+            d.day0 = graph::today_iso();
+        }
         self.graph_insert(d);
     }
 
@@ -2218,7 +2217,7 @@ impl App {
             Some(l) => (**l).clone(),
             None => graph::layout(d, &self.fonts),
         };
-        let (font, name, d_size) = (d.font.clone(), d.kind.name().to_string(), d.size);
+        let (font, name) = (d.font.clone(), d.kind.name().to_string());
         let faces = crate::chart::Faces::new(&self.fonts, &d.font);
         let shape = |geom: kurbo::BezPath, fill: Paint, stroke: StrokeStyle| -> ShapeData {
             let mut p = geom;
@@ -2246,6 +2245,8 @@ impl App {
             // editor changes them), dashed or dotted as they were.
             let k = xf.determinant().abs().sqrt();
             for e in &laid.edges {
+                // (In 3D a line is drawn among what it draws besides; only its label is left.)
+                let shown = e.color.a > 0.0;
                 let mut st = StrokeStyle::solid(e.color, e.width * k);
                 st.cap = Cap::Round;
                 st.join = Join::Round;
@@ -2256,24 +2257,20 @@ impl App {
                 if e.tail.is_some() {
                     st.start_arrow = e.tail_head;
                 }
-                let lid = t.doc.new_id();
-                group.children.push(Node::new(lid, "Conector", Kind::Shape(shape(e.path.clone(), Paint::None, st))));
-                // Its label on a white pill, with its text.
-                if !e.label.is_empty() {
-                    let size = d_size * 0.85;
-                    let tw = faces.width(&e.label, size, false) + 10.0;
-                    let pill = kurbo::RoundedRect::from_rect(kurbo::Rect::from_center_size(e.label_at, (tw, size * 1.5)), size * 0.75);
-                    let pill = kurbo::Shape::to_path(&pill, 0.1);
+                if shown {
+                    let lid = t.doc.new_id();
+                    group.children.push(Node::new(lid, "Conector", Kind::Shape(shape(e.path.clone(), Paint::None, st))));
+                }
+                // Its label on a white pill, with its text where it was.
+                if let (Some(pill), Some(b), Some(o)) = (graph::label_pill(e), e.label_block.as_ref(), graph::label_origin(e)) {
+                    let pill = kurbo::Shape::to_path(&kurbo::RoundedRect::from_rect(pill, graph::label_radius(e)), 0.1);
                     let lg = t.doc.new_id();
                     let mut lnode = Node::new(lg, &format!("Etiqueta: {}", e.label), Kind::Group);
                     let pid = t.doc.new_id();
                     lnode.children.push(Node::new(pid, "Fondo de la etiqueta", Kind::Shape(shape(pill, Paint::Solid(Rgba::WHITE), StrokeStyle::solid(e.color, 0.8 * k)))));
-                    let cf = CharFmt { family: font.clone(), style: "Regular".into(), size, color: Rgba::hex(0x1D1D1F), ..CharFmt::default() };
-                    let pf = ParaFmt { align: Align::Center, ..ParaFmt::default() };
-                    let (mut frame, _) = crate::sample::text_node(&mut t.doc, "Texto de la etiqueta", 0.0, 0.0, tw, size * 1.5, vec![Para::new(&e.label, "[Párrafo básico]", cf, pf)], 1);
+                    let (mut frame, _) = crate::sample::text_node(&mut t.doc, "Texto de la etiqueta", 0.0, 0.0, b.width, b.ink.y1 + 2.0, (*b.paras).clone(), 1);
                     if let Kind::Text(td) = &mut frame.kind {
-                        td.xf = Xf::from(xf * Affine::translate((e.label_at.x - tw / 2.0, e.label_at.y - size * 0.75)));
-                        td.valign = VAlign::Center;
+                        td.xf = Xf::from(xf * Affine::translate(o.to_vec2()));
                     }
                     lnode.children.push(frame);
                     group.children.push(lnode);
@@ -2311,41 +2308,15 @@ impl App {
                     let rid = t.doc.new_id();
                     node_group.children.push(Node::new(rid, "Separador", Kind::Shape(shape(turned(rule), Paint::None, StrokeStyle::solid(n.stroke, 1.0)))));
                 }
-                // Its text in a frame of its own over where it was, each line aligned as it was.
-                let th = graph::text_height(n);
-                let top = graph::text_top(n, th);
-                let tb = n.text_rect.unwrap_or(n.rect);
-                let family = n.font.clone().unwrap_or_else(|| font.clone());
-                let paras: Vec<Para> = n
-                    .lines
-                    .iter()
-                    .map(|l| {
-                        let style = match (l.bold, l.italic) {
-                            (true, true) => "Bold Italic",
-                            (true, false) => "Bold",
-                            (false, true) => "Italic",
-                            _ => "Regular",
-                        };
-                        let cf = CharFmt { family: family.clone(), style: style.into(), size: l.size, color: l.ink.unwrap_or(n.ink), ..CharFmt::default() };
-                        let align = match if l.left { 1 } else { n.align } {
-                            1 => Align::Left,
-                            2 => Align::Right,
-                            _ => Align::Center,
-                        };
-                        let pf = ParaFmt { align, space_before: l.pad, ..ParaFmt::default() };
-                        Para::new(&l.text, "[Párrafo básico]", cf, pf)
-                    })
-                    .collect();
-                let pad = n.lines.first().map(|l| l.size * 0.9).unwrap_or(8.0);
-                let tw = n.lines.iter().map(|l| l.w).fold(0.0, f64::max) + 6.0;
-                let any_side = n.align != 0 || n.lines.iter().any(|l| l.left);
-                let (x0, fw) = if any_side { (tb.x0 + pad - 3.0, (tb.width() - 2.0 * pad + 6.0).max(tw)) } else { (tb.center().x - tw / 2.0, tw) };
-                let (mut frame, _) = crate::sample::text_node(&mut t.doc, "Texto del nodo", 0.0, 0.0, fw, th + 4.0, paras, 1);
-                if let Kind::Text(td) = &mut frame.kind {
-                    td.xf = Xf::from(xf * turn * Affine::translate((x0, top - 1.0)));
-                    td.valign = VAlign::Center;
+                // Its text in a frame of its own exactly where it was: the paragraphs Draw's engine
+                // set it from, as wide as they were set.
+                if let Some(b) = &n.block {
+                    let (mut frame, _) = crate::sample::text_node(&mut t.doc, "Texto del nodo", 0.0, 0.0, b.width, b.ink.y1 + 2.0, (*b.paras).clone(), 1);
+                    if let Kind::Text(td) = &mut frame.kind {
+                        td.xf = Xf::from(xf * turn * graph::text_affine(n));
+                    }
+                    node_group.children.push(frame);
                 }
-                node_group.children.push(frame);
                 group.children.push(node_group);
             }
             // The diagram's own texts (a Gantt's weeks and days).

@@ -58,12 +58,14 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         Ok(t) if t.starts_with("tool:") || t.starts_with("palette:") || matches!(t, "guides" | "seltext" | "widths" | "startform" | "docsetup" | "textframe" | "canvassize" | "imagesize" | "pages" | "tracecurves" | "traceresult" | "traceapply" | "traceplace" | "textpath" | "tabruler" | "fillgizmo" | "gradmove" | "arrowedit" | "strokepanel" | "dashes" | "effects" | "repeat" | "repeatgrid" | "scrollstrips" | "graphkinds" | "graphedit" | "graphtype" | "graphexpand" | "chartkinds" | "chartdata" | "chartsel" | "chartpart" | "chartexpand" | "graphline" | "graphmove" | "tablemode" | "tabledialog" | "tablestyles" | "overflow" | "cornerlines" | "linepatterns" | "fxwarp" | "stylecolor" | "threads" | "gradplus" | "stepper" | "packkinds" | "pack3d" | "stitchsample" | "stitchsim" | "stitchdesign" | "stitchkinds" | "chartframe" | "graphframe" | "arrowmade" | "arrowmenu" | "arrowmenupic" | "objmenu" | "objmenupic" | "cornereditor" | "cornercustom" | "outlinefit") || t.starts_with("pack3d:") || t.starts_with("graphshow:") => return,
         // Math mode reading a picture, and its Fórmula tool: mathui.rs does the steps.
         Ok(t) if t.starts_with("math") => return,
+        // The inks' pictures (src/inks.rs) make their own document.
+        Ok(t) if t.starts_with("tintas") => return,
         // The secondary modes' later additions (src/modulos1test.rs).
         Ok(t) if t.starts_with("m1:") => return,
         // Deck, Font, Pack and AI: src/modulos2test.rs prepares each capture.
         Ok(t) if t.starts_with("m2-") => return,
         // Pixel's pictures with layers send their own events (src/picture.rs, src/nestedtest.rs).
-        Ok(t) if t.starts_with("pic") || t.starts_with("anid") => return,
+        Ok(t) if t.starts_with("pic") || t.starts_with("anid") || t.starts_with("memoria:") => return,
         // The tab ruler (topbar.rs types in the first text frame): =tabdrag takes the first tab
         // and drags it to the right, still held for the picture; =tabhover rests on the left
         // indent's triangle. YADESIGN_DEBUG_CURSOR=1 prints the pointer the ruler asks for.
@@ -3167,9 +3169,13 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
         check(&name, ok, r);
     }
     for (n, ok) in crate::storyeditor::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::keyclip::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::unifytest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
+    for (n, ok) in crate::graphplus::test::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::memoria::selftest_checks() { check(&n, ok, r); }
+    for (n, ok) in crate::inks::selftest_checks(fonts) { check(&n, ok, r); }
     // Generador de formas: regions, joining and taking away, lines and gaps.
     for (name, ok) in crate::shapebuilder::self_checks() {
         check(&name, ok, r);
@@ -3182,6 +3188,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (name, ok) in crate::fontmode::self_checks().into_iter().chain(crate::snapping::self_checks()) {
         check(&name, ok, r);
     }
+    for (n, ok) in crate::snapping::option_checks(fonts) { check(&n, ok, r); }
     pack_stitch_checks(fonts, r);
     for (n, ok) in crate::modulos2test::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::stitchtest::selftest_checks(fonts) { check(&n, ok, r); }
@@ -3193,6 +3200,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     chart_checks(fonts, r);
     for (n, ok) in crate::chartlook::self_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::chartplus::self_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::chartplus::textos3dtest::self_checks(fonts) { check(&n, ok, r); }
     for (name, ok) in crate::mathocr::samples::checks() {
         check(&name, ok, r);
     }
@@ -3215,6 +3223,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (n, ok) in crate::motifedit::selftest_checks(fonts) { check(&n, ok, r); }
     onpath_checks(fonts, r);
     text_contour_checks(fonts, r);
+    for (n, ok) in crate::symboledit::selftest_checks(fonts).into_iter().chain(crate::outlinemodes::selftest_checks(fonts)).chain(crate::exportcompat::selftest_checks(fonts)) { check(&n, ok, r); }
     // A rectangle turned 30°: its box turns with it, and scaling along its own sides changes its
     // size (not its turn or its outline).
     {
@@ -3253,7 +3262,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
             Some(name) => {
                 let lut = crate::colormgmt::lut_for(ColorMode::Cmyk, &name);
                 let blue = lut.as_ref().map(|l| l.map([0.0, 0.0, 1.0])).unwrap_or([0.0, 0.0, 1.0]);
-                crate::colormgmt::set_active(crate::colormgmt::View { lut: None, exposure: 0.0, hdr: false, cmyk: Some(name), intent: Default::default() });
+                crate::colormgmt::set_active(crate::colormgmt::View { lut: None, exposure: 0.0, hdr: false, cmyk: Some(name), intent: Default::default(), ..Default::default() });
                 let black = crate::colormgmt::cmyk_to_rgb([0.0, 0.0, 0.0, 1.0]);
                 crate::colormgmt::set_active(crate::colormgmt::View::default());
                 lut.is_some() && (blue[0] > 0.05 || blue[2] < 0.95) && black.r < 0.35 && black.r > 0.05

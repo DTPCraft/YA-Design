@@ -254,7 +254,10 @@ fn options(ui: &mut egui::Ui, pal: &Pal, st: &mut ExportState) {
             crate::theme::segmented(ui, pal, &mut o.png_level, &[(0, "Rápida"), (1, "Normal"), (2, "Máxima")], W);
             ui.end_row();
         }
-        ExportKind::Jpeg => slider(ui, "Calidad", &mut st.quality, 10..=100, " %", "Más calidad: archivos más grandes", true, ""),
+        ExportKind::Jpeg => {
+            slider(ui, "Calidad", &mut st.quality, 10..=100, " %", "Más calidad: archivos más grandes", true, "");
+            ink_model(ui, pal, &mut o.cmyk);
+        }
         ExportKind::Heif => slider(ui, "Calidad", &mut o.heif_quality, 10..=100, " %", "Más calidad: archivos más grandes", true, ""),
         ExportKind::WebP => {
             check(ui, &mut o.webp_lossless, "Sin pérdida", "Cada píxel exacto; archivos más grandes", true, "");
@@ -270,6 +273,7 @@ fn options(ui: &mut egui::Ui, pal: &Pal, st: &mut ExportState) {
             ui.label("Compresión");
             crate::theme::segmented(ui, pal, &mut o.tiff, &[(TiffCompression::None, "Ninguna"), (TiffCompression::Lzw, "LZW"), (TiffCompression::Deflate, "ZIP"), (TiffCompression::PackBits, "PackBits")], W);
             ui.end_row();
+            ink_model(ui, pal, &mut o.cmyk);
         }
         ExportKind::Gif => {
             slider(ui, "Colores", &mut o.gif_colors, 2..=256, "", "Menos colores: archivos más pequeños", true, "");
@@ -301,10 +305,23 @@ fn options(ui: &mut egui::Ui, pal: &Pal, st: &mut ExportState) {
         }
         ExportKind::Icns => sizes(ui, &mut o.icns_sizes, &ICNS_SIZES),
     }
+    // The formats written from the SVG: what they can't keep as it is goes in as outlines and
+    // paths (src/exportcompat.rs).
+    if crate::exportcompat::applies(k) {
+        check(ui, &mut st.compat, "Máxima compatibilidad", "Lo que este formato no guarda tal cual (flechas y trazos especiales, tablas, objetos doblados, repeticiones, letras de gráficos) va como contornos y trazados. El documento no cambia.", true, "");
+    }
     // Transparency, where the format keeps it (with these options).
     if k.has_alpha() {
         let can = k.alpha(&st.img);
         let tip = if k == ExportKind::Gif { "Lo transparente toma un color de la paleta que no se ve" } else { "Sin el blanco del Lienzo" };
-        check(ui, &mut st.transparent, "Fondo transparente", tip, can, "Solo a 32 bits");
+        let why = if k == ExportKind::Tiff { "En CMYK la imagen va sobre el papel" } else { "Solo a 32 bits" };
+        check(ui, &mut st.transparent, "Fondo transparente", tip, can, why);
     }
+}
+
+/// TIFF and JPEG: the pixels in CMYK (each colour with its exact inks) or in RGB.
+fn ink_model(ui: &mut egui::Ui, pal: &Pal, cmyk: &mut bool) {
+    ui.label("Color").tip("CMYK: cada color con sus tintas exactas. RGB: como se ve en pantalla");
+    crate::theme::segmented(ui, pal, cmyk, &[(true, "CMYK"), (false, "RGB")], W);
+    ui.end_row();
 }

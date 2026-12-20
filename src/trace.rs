@@ -368,9 +368,12 @@ impl Picture {
 /// picture's size).
 pub fn run(job: &Job, cancel: &AtomicBool) -> Option<(Traced, Option<tiny_skia::Pixmap>)> {
     let src = Picture::from_pixmap(&job.pic);
-    let mut work = working(&src, job.opts.enlarge);
+    let src_w = src.w;
+    // The working picture takes the place of the source (a photo's own size isn't kept while the
+    // trace is made).
+    let mut work = working(src, job.opts.enlarge);
     prepare(&mut work, &job.opts);
-    let scale = work.w as f64 / src.w.max(1) as f64;
+    let scale = work.w as f64 / src_w.max(1) as f64;
     let px_per_pt = job.px_per_pt * scale;
     let traced = match job.opts.kind {
         TraceKind::Outline => trace_outline(&work, &job.opts, job.fix.as_ref(), &job.swatches, cancel)?,
@@ -494,24 +497,34 @@ fn refine_chain(pts: &mut [Point], closed: bool, pic: &Picture, right: [f32; 3],
     }
 }
 
-/// The working picture: reduced to MAX_SIDE, or enlarged up to four times and sharpened.
-fn working(pic: &Picture, enlarge: bool) -> Picture {
+/// The working picture: reduced to MAX_SIDE, or enlarged up to four times and sharpened; the
+/// picture itself when it needs neither.
+fn working(pic: Picture, enlarge: bool) -> Picture {
+    match resized(&pic, enlarge) {
+        Some(out) => out,
+        None => pic,
+    }
+}
+
+/// The picture made smaller or larger for tracing, or None when it stays as it is.
+fn resized(pic: &Picture, enlarge: bool) -> Option<Picture> {
     use image::imageops::{self, FilterType};
     let side = pic.w.max(pic.h);
-    let Some(img) = image::RgbaImage::from_raw(pic.w, pic.h, pic.rgba.clone()) else { return pic.clone() };
+    // The pixels are looked at where they are, not copied into an image of their own.
+    let img = image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(pic.w, pic.h, &pic.rgba[..])?;
     if side > MAX_SIDE {
         let s = MAX_SIDE as f64 / side as f64;
         let (nw, nh) = (((pic.w as f64 * s).round() as u32).max(1), ((pic.h as f64 * s).round() as u32).max(1));
         let out = imageops::resize(&img, nw, nh, FilterType::Triangle);
-        return Picture { w: nw, h: nh, rgba: out.into_raw() };
+        return Some(Picture { w: nw, h: nh, rgba: out.into_raw() });
     }
     if enlarge && side > 0 && side < ENLARGE_BELOW {
         let f = ((ENLARGE_BELOW as f64 / side as f64).ceil() as u32).clamp(2, 4);
         let out = imageops::resize(&img, pic.w * f, pic.h * f, FilterType::CatmullRom);
         let out = imageops::unsharpen(&out, 0.8, 2);
-        return Picture { w: pic.w * f, h: pic.h * f, rgba: out.into_raw() };
+        return Some(Picture { w: pic.w * f, h: pic.h * f, rgba: out.into_raw() });
     }
-    pic.clone()
+    None
 }
 
 /// The picture made ready before it is traced (the options' «Preparar la imagen»): noise taken
@@ -527,7 +540,7 @@ fn prepare(p: &mut Picture, o: &TraceOpts) {
         median_filter(p, passes);
     }
     if o.sharpen > 0.5 {
-        if let Some(img) = image::RgbaImage::from_raw(p.w, p.h, p.rgba.clone()) {
+        if let Some(img) = image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(p.w, p.h, &p.rgba[..]) {
             let sigma = 0.5 + o.sharpen.clamp(0.0, 100.0) / 100.0 * 1.5;
             let sharp = image::imageops::unsharpen(&img, sigma, 1).into_raw();
             if sharp.len() == p.rgba.len() {
@@ -995,18 +1008,20 @@ fn quantize(pic: &Picture, opts: &TraceOpts, fix: Option<&PaletteFix>, swatches:
         }
         TraceColors::Color => {
             let k = (opts.colors as usize).clamp(2, 256);
-            let opaque: Vec<usize> = (0..n).filter(|i| pic.opaque(*i)).collect();
+            // Pixel numbers in 32 bits (half the memory of the lists on a big picture).
+            let opaque: Vec<u32> = (0..n as u32).filter(|i| pic.opaque(*i as usize)).collect();
             // The colours come from what isn't a gradient (all of it when everything is).
-            let flat: Vec<usize> = opaque.iter().copied().filter(|i| counts(*i)).collect();
+            let flat: Vec<u32> = opaque.iter().copied().filter(|i| counts(*i as usize)).collect();
             let from = if flat.is_empty() { &opaque } else { &flat };
             // More samples when more colours are asked for (rare colours still get theirs).
             let budget = 40_000usize.max(k * 400);
             let step = (from.len() / budget).max(1);
-            let samples: Vec<[f32; 3]> = from.iter().step_by(step).map(|i| to_lab(pic.rgb(*i))).collect();
+            let samples: Vec<[f32; 3]> = from.iter().step_by(step).map(|i| to_lab(pic.rgb(*i as usize))).collect();
+            drop(flat);
             let centres = kmeans(&samples, k);
             let table = lab_table(&centres);
             for i in opaque {
-                labels[i] = table[table_index(pic.rgb(i))] as u16;
+                labels[i as usize] = table[table_index(pic.rgb(i as usize))] as u16;
             }
             (labels, centres.len())
         }

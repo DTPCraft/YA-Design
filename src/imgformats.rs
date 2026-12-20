@@ -247,6 +247,8 @@ impl ExportKind {
     /// Whether the format keeps transparency with these options.
     pub fn alpha(self, o: &ImgOptions) -> bool {
         match self {
+            // In CMYK the picture is over the paper.
+            ExportKind::Tiff if o.cmyk => false,
             ExportKind::Png | ExportKind::WebP | ExportKind::Avif | ExportKind::Heif | ExportKind::Jxl | ExportKind::Tiff | ExportKind::Gif | ExportKind::Tga | ExportKind::Ico | ExportKind::Icns => true,
             ExportKind::Bmp => o.bmp == BmpDepth::Rgba32,
             _ => false,
@@ -317,6 +319,9 @@ pub struct ImgOptions {
     /// systems read them).
     pub ico_png: bool,
     pub icns_sizes: Vec<u32>,
+    /// TIFF and JPEG: the pixels in CMYK, each colour with its exact inks (inks.rs); otherwise
+    /// in RGB, as the screen shows them.
+    pub cmyk: bool,
 }
 
 impl Default for ImgOptions {
@@ -341,6 +346,7 @@ impl Default for ImgOptions {
             ico_sizes: vec![16, 32, 48, 256],
             ico_png: false,
             icns_sizes: ICNS_SIZES.to_vec(),
+            cmyk: false,
         }
     }
 }

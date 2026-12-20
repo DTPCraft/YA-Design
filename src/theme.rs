@@ -132,7 +132,8 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let candidates = ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/HelveticaNeue.ttc", "C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"];
     for c in candidates {
-        if let Ok(bytes) = std::fs::read(c) {
+        // The system's font is mapped, not read: only the pages the interface's text uses stay.
+        if let Some(bytes) = crate::memoria::FileBytes::open(std::path::Path::new(c)) {
             let blob: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> = std::sync::Arc::new(bytes);
             fonts.font_data.insert("system".into(), std::sync::Arc::new(egui::FontData::from_blob(blob.clone(), 0)));
             let mut semi = egui::FontData::from_blob(blob, 0);

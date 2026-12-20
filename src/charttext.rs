@@ -17,7 +17,7 @@
 //! objetos»; the SVG writes it as real text with the same attributes.
 
 use super::*;
-use crate::model::{Align, Caps, CharFmt, Kerning, LineOpts, OtFeatures, ParaFmt};
+use crate::model::{Align, Caps, CharFmt, Kerning, Leading, LineOpts, OtFeatures, ParaFmt};
 
 // ---------------------------------------------------------------------------------------------
 // A piece's own format
@@ -76,6 +76,16 @@ pub struct TextFmt {
     pub space_before: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_after: Option<f64>,
+    /// Its lines' spacing (a title's, a note's, the legend's rows) and its indents: left, right
+    /// and the first line's (points).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leading: Option<Leading>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_indent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right_indent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_indent: Option<f64>,
 }
 
 /// The character fields a format can set (all but the highlight, which is apart).
@@ -117,7 +127,7 @@ impl TextFmt {
             ($($x:ident),*) => { $( if o.$x.is_some() { self.$x = o.$x.clone(); } )* };
         }
         char_fields!(put);
-        put!(highlight, align, space_before, space_after);
+        put!(highlight, align, space_before, space_after, leading, left_indent, right_indent, first_indent);
     }
     /// Forgets what `o` sets.
     pub fn forget(&mut self, o: &TextFmt) {
@@ -125,7 +135,40 @@ impl TextFmt {
             ($($x:ident),*) => { $( if o.$x.is_some() { self.$x = None; } )* };
         }
         char_fields!(clear);
-        clear!(highlight, align, space_before, space_after);
+        clear!(highlight, align, space_before, space_after, leading, left_indent, right_indent, first_indent);
+    }
+    /// The paragraph fields that differ from `a` to `b` (of the rows `rows` of Párrafo a piece
+    /// keeps), as a format.
+    pub fn para_between(a: &ParaFmt, b: &ParaFmt, rows: &[&str]) -> TextFmt {
+        let mut t = TextFmt::default();
+        let keeps = |r: &str| rows.contains(&r);
+        if a.space_before != b.space_before && keeps("Espacio antes") {
+            t.space_before = Some(b.space_before);
+        }
+        if a.space_after != b.space_after && keeps("Espacio después") {
+            t.space_after = Some(b.space_after);
+        }
+        if a.leading != b.leading && keeps("Interlineado") {
+            t.leading = Some(b.leading);
+        }
+        if a.left_indent != b.left_indent && keeps("Sangría izquierda") {
+            t.left_indent = Some(b.left_indent);
+        }
+        if a.right_indent != b.right_indent && keeps("Sangría derecha") {
+            t.right_indent = Some(b.right_indent);
+        }
+        if a.first_indent != b.first_indent && keeps("Primera línea") {
+            t.first_indent = Some(b.first_indent);
+        }
+        t
+    }
+}
+
+/// A line spacing in points for type `size`.
+pub fn lead_pt(l: Leading, size: f64) -> f64 {
+    match l {
+        Leading::Auto(p) => size * p.clamp(1.0, 1000.0) / 100.0,
+        Leading::Fixed(v) => v.clamp(0.5, 2000.0),
     }
 }
 
@@ -151,6 +194,15 @@ fn align_of_title(a: chartfinish::TitleAlign) -> Align {
         chartfinish::TitleAlign::Left => Align::Left,
         chartfinish::TitleAlign::Center => Align::Center,
         chartfinish::TitleAlign::Right => Align::Right,
+    }
+}
+
+/// A piece's natural line spacing (% of its size): the legend's rows as they always were, the
+/// lines of a title or a note as Draw's texts.
+fn default_leading(p: Option<Part>) -> f64 {
+    match p {
+        Some(Part::Legend | Part::LegendEntry(_)) => 155.0,
+        _ => 120.0,
     }
 }
 
@@ -265,25 +317,49 @@ impl Chart {
         self.fmt_of(p).over(&mut f);
         f
     }
-    /// A piece's paragraph, as Párrafo shows it: its alignment and the room round it.
+    /// A piece's paragraph, as Párrafo shows it: its alignment, its lines' spacing, its indents
+    /// and the room round it.
     pub fn para_fmt(&self, p: Option<Part>) -> ParaFmt {
         let t = self.fmt_of(p);
         let align = match p {
             None | Some(Part::Title | Part::Subtitle | Part::Legend | Part::LegendEntry(_)) => t.align.unwrap_or(align_of_title(self.finish.title_align)),
             _ => t.align.unwrap_or(Align::Center),
         };
-        ParaFmt { align, space_before: t.space_before.unwrap_or(0.0), space_after: t.space_after.unwrap_or(0.0), ..ParaFmt::default() }
+        ParaFmt {
+            align,
+            space_before: t.space_before.unwrap_or(0.0),
+            space_after: t.space_after.unwrap_or(0.0),
+            leading: t.leading.unwrap_or(Leading::Auto(default_leading(p))),
+            left_indent: t.left_indent.unwrap_or(0.0),
+            right_indent: t.right_indent.unwrap_or(0.0),
+            first_indent: t.first_indent.unwrap_or(0.0),
+            ..ParaFmt::default()
+        }
     }
     /// What of Párrafo a piece keeps: which alignments (left, centre, right, justified) and its
-    /// rows besides.
+    /// rows besides — the ones that act on it (a piece of one line, a value's label, keeps none).
     pub fn para_takes(p: Option<Part>) -> ([bool; 4], &'static [&'static str]) {
+        const LINES: &[&str] = &["Sangría izquierda", "Sangría derecha", "Primera línea", "Interlineado"];
+        const TITLES: &[&str] = &["Sangría izquierda", "Sangría derecha", "Primera línea", "Interlineado", "Espacio antes", "Espacio después"];
+        const LEGEND: &[&str] = &["Sangría izquierda", "Sangría derecha", "Interlineado", "Espacio antes", "Espacio después"];
         match p {
-            None => ([true, true, true, false], &[]),
-            Some(Part::Title | Part::Subtitle | Part::Legend | Part::XTitle | Part::YTitle | Part::Y2Title | Part::Note(_)) => ([true, true, true, false], &["Espacio antes", "Espacio después"]),
-            Some(Part::LegendEntry(_)) => ([false; 4], &[]),
-            Some(Part::Table) => ([true, true, true, false], &[]),
-            Some(_) => ([false; 4], &["Espacio antes", "Espacio después"]),
+            None => ([true, true, true, false], LINES),
+            Some(Part::Title | Part::Subtitle) => ([true, true, true, false], TITLES),
+            Some(Part::Note(_)) => ([true, true, true, false], LINES),
+            Some(Part::Legend) => ([true, true, true, false], LEGEND),
+            Some(Part::XTitle | Part::YTitle | Part::Y2Title) => ([true, true, true, false], &[]),
+            Some(_) => ([false; 4], &[]),
         }
+    }
+    /// The line spacing of a piece's text of type `size`, in points (its own, the pieces' it
+    /// belongs to, the whole chart's, or its natural one).
+    pub fn lead_of(&self, p: Option<Part>, size: f64) -> f64 {
+        lead_pt(self.fmt_of(p).leading.unwrap_or(Leading::Auto(default_leading(p))), size)
+    }
+    /// A piece's indents: left, right and its first line's.
+    pub fn indents_of(&self, p: Option<Part>) -> (f64, f64, f64) {
+        let t = self.fmt_of(p);
+        (t.left_indent.unwrap_or(0.0), t.right_indent.unwrap_or(0.0), t.first_indent.unwrap_or(0.0))
     }
     /// `ch` on piece `p` (None: the whole chart): what it sets becomes that piece's own and the
     /// pieces it holds forget theirs (for the whole chart: every piece), so all of them show it.
@@ -358,6 +434,35 @@ impl Chart {
     /// Whether a piece (or one it holds) has a format of its own.
     pub fn has_own_fmt(&self, p: Part) -> bool {
         self.fmts.iter().any(|(q, _)| p.covers(*q)) || self.looks.iter().any(|(q, l)| p.covers(*q) && (l.size.is_some() || l.color.is_some() || l.bold.is_some()))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A piece of several lines
+
+impl B<'_> {
+    /// A text of piece `part` that can have several lines (a title, a note): its lines one under
+    /// another as far apart as its line spacing says, each moved along its line by the piece's
+    /// indents as its alignment `align` asks (the first one by its first line's indent too) and,
+    /// given the room `fit` (points), cut to what's left of it between the indents; the first
+    /// line's baseline at `at`. Returns how far the last line's baseline is below the first's.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lines_text(&mut self, part: Part, s: &str, at: Point, size: f64, color: Rgba, bold: bool, align: f64, angle: f64, fit: Option<f64>) -> f64 {
+        let lead = self.c.lead_of(Some(part), self.psize(part, size));
+        let (left, right, first) = self.c.indents_of(Some(part));
+        let lines: Vec<&str> = s.split('\n').map(|l| l.trim_end()).collect();
+        let turn = Affine::rotate(angle);
+        for (i, line) in lines.iter().enumerate() {
+            let lft = left + if i == 0 { first } else { 0.0 };
+            let dx = lft * (1.0 - align) - right * align;
+            let t = match fit {
+                Some(w) => self.fit_part(part, line, size, bold, (w - lft - right).max(size)),
+                None => line.to_string(),
+            };
+            let off = (turn * Point::new(dx, i as f64 * lead)).to_vec2();
+            self.ptext(part, &t, at + off, size, color, bold, align, angle);
+        }
+        lines.len().saturating_sub(1) as f64 * lead
     }
 }
 

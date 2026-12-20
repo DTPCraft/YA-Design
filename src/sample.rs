@@ -203,6 +203,8 @@ pub fn new_document(nd: &NewDoc) -> Document {
         p.layers.push(layer);
         doc.pages.push(p);
     }
+    // Muestras' process colours with their exact inks, shown as the document's profile prints them.
+    crate::inks::define_defaults(&mut doc);
     doc
 }
 

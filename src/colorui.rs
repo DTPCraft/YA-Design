@@ -77,22 +77,28 @@ pub fn lab_of(ctx: &egui::Context, c: Rgba) -> [f32; 3] {
     memo(ctx, c).map(|m| m.lab).unwrap_or_else(|| crate::colormgmt::rgb_to_lab(c))
 }
 
-fn remember(ctx: &egui::Context, rgba: Rgba, cmyk: Option<[f32; 4]>, hsb: Option<[f32; 3]>, lab: Option<[f32; 3]>) {
-    let m = ColorMemo {
-        rgba,
-        cmyk: cmyk.unwrap_or_else(|| crate::colormgmt::rgb_to_cmyk(rgba)),
-        hsb: hsb.unwrap_or_else(|| rgba.to_hsv()),
-        lab: lab.unwrap_or_else(|| crate::colormgmt::rgb_to_lab(rgba)),
-    };
-    ctx.data_mut(|d| d.insert_temp(memo_id(), m));
+/// Keeps the values just typed in `model` for the colour they made; returns the colour that
+/// stands for them (the same, or a float step away when that colour already means other inks).
+fn remember(ctx: &egui::Context, rgba: Rgba, model: ColorModel, cmyk: Option<[f32; 4]>, hsb: Option<[f32; 3]>, lab: Option<[f32; 3]>) -> Rgba {
+    let cmyk = cmyk.unwrap_or_else(|| crate::colormgmt::rgb_to_cmyk(rgba));
+    let hsb = hsb.unwrap_or_else(|| rgba.to_hsv());
+    let lab = lab.unwrap_or_else(|| crate::colormgmt::rgb_to_lab(rgba));
     // Kept for good: the colour shows these values whenever it is chosen again (and the
-    // document saves them).
-    crate::colormgmt::define(crate::model::ColorDef { rgba: m.rgba, cmyk: m.cmyk, hsb: m.hsb, lab: m.lab });
+    // document saves them); typed in CMYK it prints with exactly those inks.
+    let rgba = crate::colormgmt::define(crate::model::ColorDef { rgba, cmyk, hsb, lab, typed: Some(model), registration: false }).with_a(rgba.a);
+    ctx.data_mut(|d| d.insert_temp(memo_id(), ColorMemo { rgba, cmyk, hsb, lab }));
+    rgba
 }
 
 /// A colour as the document in front shows it (its tracks).
 fn c32(c: Rgba) -> Color32 {
     let [r, g, b, _] = crate::colormgmt::screen(c.with_a(1.0)).to_u8();
+    Color32::from_rgb(r, g, b)
+}
+
+/// Inks (percentages) as the document in front shows them: as its CMYK profile prints them.
+fn inks32(v: [f32; 4]) -> Color32 {
+    let [r, g, b, _] = crate::colormgmt::screen_inks(v.map(|x| x / 100.0)).to_u8();
     Color32::from_rgb(r, g, b)
 }
 
@@ -163,8 +169,7 @@ pub fn sliders(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: ColorModel) -> Opti
             ch |= channel(ui, pal, "Azul", &mut b, 0.0, 255.0, "", 0, |t| c32(mk(r0, g0, t)));
             if ch {
                 let n = mk(r, g, b).with_a(a);
-                remember(&ctx, n, None, None, None);
-                out = Some(n);
+                out = Some(remember(&ctx, n, ColorModel::Rgb, None, None, None));
             }
         }
         ColorModel::Cmyk => {
@@ -178,13 +183,14 @@ pub fn sliders(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: ColorModel) -> Opti
                 ch |= channel(ui, pal, names[i], &mut v[i], 0.0, 100.0, " %", 1, |t| {
                     let mut w = start;
                     w[i] = t;
-                    c32(mk(w))
+                    inks32(w)
                 });
             }
             if ch {
+                // Exactly the percentages typed (to a tenth, as the fields show them).
+                let v = v.map(|x| ((x * 10.0).round() / 10.0).clamp(0.0, 100.0));
                 let n = mk(v).with_a(a);
-                remember(&ctx, n, Some(v.map(|x| x / 100.0)), None, None);
-                out = Some(n);
+                out = Some(remember(&ctx, n, ColorModel::Cmyk, Some(v.map(|x| x / 100.0)), None, None));
             }
         }
         ColorModel::Hsb => {
@@ -195,8 +201,7 @@ pub fn sliders(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: ColorModel) -> Opti
             ch |= channel(ui, pal, "Brillo", &mut b, 0.0, 100.0, " %", 1, |t| c32(Rgba::from_hsv(h0, s0, t / 100.0)));
             if ch {
                 let n = Rgba::from_hsv(h, s / 100.0, b / 100.0).with_a(a);
-                remember(&ctx, n, None, Some([h, s / 100.0, b / 100.0]), None);
-                out = Some(n);
+                out = Some(remember(&ctx, n, ColorModel::Hsb, None, Some([h, s / 100.0, b / 100.0]), None));
             }
         }
         ColorModel::Lab => {
@@ -208,22 +213,26 @@ pub fn sliders(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: ColorModel) -> Opti
             ch |= channel(ui, pal, "Azul–amarillo b*", &mut v[2], -128.0, 127.0, "", 1, |t| c32(mk([l0[0], l0[1], t])));
             if ch {
                 let n = mk(v).with_a(a);
-                remember(&ctx, n, None, None, Some(v));
-                out = Some(n);
+                out = Some(remember(&ctx, n, ColorModel::Lab, None, None, Some(v)));
             }
         }
         ColorModel::Gray => {
             // The amount of black, as print apps give grey.
             let g0 = (1.0 - (0.299 * base.r + 0.587 * base.g + 0.114 * base.b)) * 100.0;
             let mut k = (g0 * 10.0).round() / 10.0;
+            // In a CMYK document grey is black ink alone.
+            let print = crate::colormgmt::active().print;
             if channel(ui, pal, "Negro", &mut k, 0.0, 100.0, " %", 1, |t| {
                 let l = 1.0 - t / 100.0;
-                c32(Rgba { r: l, g: l, b: l, a: 1.0 })
+                if print {
+                    inks32([0.0, 0.0, 0.0, t])
+                } else {
+                    c32(Rgba { r: l, g: l, b: l, a: 1.0 })
+                }
             }) {
                 let l = 1.0 - k / 100.0;
                 let n = Rgba { r: l, g: l, b: l, a };
-                remember(&ctx, n, Some([0.0, 0.0, 0.0, k / 100.0]), None, None);
-                out = Some(n);
+                out = Some(remember(&ctx, n, ColorModel::Gray, Some([0.0, 0.0, 0.0, k / 100.0]), None, None));
             }
         }
     }
@@ -254,8 +263,9 @@ pub fn sliders(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: ColorModel) -> Opti
         Color32::from_rgb(mix(shown.r), mix(shown.g), mix(shown.b))
     }) {
         let n = colour.with_a(op / 100.0);
+        // The opacity changes nothing else: the colour keeps its definition (its RGB is its key).
         if let Some(m) = ctx.data(|d| d.get_temp::<ColorMemo>(memo_id())).filter(|m| m.rgba.with_a(1.0) == colour.with_a(1.0)) {
-            remember(&ctx, n, Some(m.cmyk), Some(m.hsb), Some(m.lab));
+            ctx.data_mut(|d| d.insert_temp(memo_id(), ColorMemo { rgba: n, ..m }));
         }
         out = Some(n);
     }

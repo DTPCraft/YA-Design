@@ -657,8 +657,13 @@ fn block_of(cells: &[Cell]) -> Option<kurbo::Rect> {
     cells.iter().map(|c| c.trim).reduce(|a, b| a.union(b))
 }
 
-/// The sheets, each with the sheet of the plan it comes from.
+/// The sheets, each with the sheet of the plan it comes from (drawn with the document's own
+/// colour view and definitions, whichever document is in front).
 pub fn compose_sheets(app_fonts: &crate::text::FontDb, tab: &DocTab, st: &PrintState, dpi: f64, upto: Option<usize>) -> Vec<Sheet> {
+    crate::colormgmt::with_doc(&tab.doc, || sheets_of(app_fonts, tab, st, dpi, upto))
+}
+
+fn sheets_of(app_fonts: &crate::text::FontDb, tab: &DocTab, st: &PrintState, dpi: f64, upto: Option<usize>) -> Vec<Sheet> {
     let upto = if st.reverse { None } else { upto };
     let done = |n: usize| upto.is_some_and(|u| n > u);
     let plan = plan(tab, st);
@@ -708,6 +713,8 @@ pub fn compose_sheets(app_fonts: &crate::text::FontDb, tab: &DocTab, st: &PrintS
         // With spot plates, the process plates leave the spot inks out.
         let spot_colors: Vec<Rgba> = st.spots.iter().map(|s| s.color).collect();
         let process = if st.color == 3 && !spot_colors.is_empty() { Some(crate::spot::Plate::Process(spot_colors)) } else { None };
+        // Separations: the pages' plates with each colour's exact inks (inks.rs).
+        let exact = if st.color >= 2 { crate::inks::sheet_plates(&tab.doc, || render_sheet(process.clone()), &sp.cells.iter().filter(|c| c.page.is_some()).map(|c| c.show).collect::<Vec<_>>(), k) } else { None };
         let Some(mut sheet) = render_sheet(process) else { continue };
         let block = block_of(&sp.cells);
         // Colour bars and the densitometer scale, once for the whole sheet, are printed in ink,
@@ -768,6 +775,7 @@ pub fn compose_sheets(app_fonts: &crate::text::FontDb, tab: &DocTab, st: &PrintS
                 }
                 let mut sep = sheet.clone();
                 separate(&mut sep, plate);
+                crate::inks::exact_plate(&mut sep, plate, exact.as_ref());
                 if st.skip_empty && is_blank(&sep) {
                     continue;
                 }

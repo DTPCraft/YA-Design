@@ -25,6 +25,7 @@ mod onpath;
 mod brand;
 mod colormgmt;
 mod colorui;
+mod inks;
 mod compose;
 mod canvas;
 mod dialogs;
@@ -39,6 +40,8 @@ mod vecexport;
 mod fontfile;
 mod fontmode;
 mod keys;
+mod keyclip;
+mod pasteext;
 #[cfg(target_os = "macos")]
 mod macbundle;
 mod fillgizmo;
@@ -80,6 +83,7 @@ mod tablesplit;
 mod stitchui;
 mod graph;
 mod graphui;
+mod graphplus;
 mod forms;
 mod formpages;
 mod formdialogs;
@@ -90,6 +94,7 @@ mod figures;
 mod selopts;
 mod looks;
 mod menustate;
+mod memoria;
 mod cutting;
 mod cuttools;
 mod contour;
@@ -156,6 +161,10 @@ mod strokeui;
 mod studio;
 mod studio2;
 mod styles;
+mod symboledit;
+mod outlinemodes;
+mod exportcompat;
+mod symboltest;
 mod tables;
 mod tabruler;
 mod text;
@@ -310,6 +319,7 @@ pub fn run() -> eframe::Result<()> {
     }
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+    keyclip::window_keys(&mut options);
     #[cfg(target_os = "macos")]
     {
         let quiet = screenshot.is_some();
@@ -361,6 +371,7 @@ pub fn run() -> eframe::Result<()> {
             }
             let (viewport, screenshot, open) = again;
             let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+            keyclip::window_keys(&mut options);
             desktop_graphics(&mut options.wgpu_options, None);
             return eframe::run_native(brand::NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, open)))));
         }
@@ -410,6 +421,11 @@ fn native_graphics() -> Option<eframe::wgpu::Backends> {
 fn desktop_graphics(cfg: &mut eframe::WgpuConfiguration, native: Option<eframe::wgpu::Backends>) {
     use eframe::egui_wgpu::WgpuSetup;
     use eframe::wgpu;
+    // One picture queued ahead, not two: the window's own pictures (a screen's worth each, one
+    // more for every frame queued) are the biggest part of what a window takes of the graphics
+    // memory, and YA! Design draws its canvas by itself, so the graphics chip has no work to
+    // overlap.
+    cfg.surface = eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY;
     if let WgpuSetup::CreateNew(new) = &mut cfg.wgpu_setup {
         new.instance_descriptor.flags = graphics_flags();
         if let Some(backends) = native {

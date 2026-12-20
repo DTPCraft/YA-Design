@@ -915,6 +915,17 @@ pub fn draw_node(ctx: &crate::render::Ctx, n: &Node, target: &mut tiny_skia::Pix
 #[allow(clippy::type_complexity)]
 static SPRITES: Mutex<Option<HashMap<(u64, i32), Arc<(tiny_skia::Pixmap, Point, f64)>>>> = Mutex::new(None);
 
+/// Lets go of the stitches and pictures kept between frames (they are made again when asked for).
+pub fn forget_caches() {
+    if let Ok(mut c) = CACHE.lock() {
+        *c = None;
+    }
+    if let Ok(mut s) = SPRITES.lock() {
+        *s = None;
+    }
+    crate::stitchknock::forget();
+}
+
 /// The picture of these stitches at about `scale` device pixels per unit (made the first time).
 fn sprite(key: u64, blocks: &[Block], scale: f64) -> Option<Arc<(tiny_skia::Pixmap, Point, f64)>> {
     if !(scale.is_finite() && scale > 0.0) {
@@ -945,7 +956,7 @@ fn sprite(key: u64, blocks: &[Block], scale: f64) -> Option<Arc<(tiny_skia::Pixm
         let map = m.get_or_insert_with(HashMap::new);
         // Kept within reason: the oldest go when there are many.
         let bytes: usize = map.values().map(|v| v.0.data().len()).sum();
-        if map.len() > 48 || bytes > 600 << 20 {
+        if map.len() > 48 || bytes > crate::memoria::share(32, 48 << 20, 600 << 20) {
             map.clear();
         }
         map.insert((key, step), s.clone());
