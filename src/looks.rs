@@ -32,7 +32,14 @@ pub const LAYER_BLENDS: [Blend; 15] = [
 /// What's done to the stack.
 enum StackAct {
     Add,
+    /// A text: a fill on its letters, or another background of its frame.
+    AddText,
+    AddBack,
     Remove(usize),
+    /// A text frame's other background: taken away, or moved up or down among them.
+    RemoveBack(usize),
+    BackUp(usize),
+    BackDown(usize),
     /// Towards the top (drawn later) or the bottom.
     Up(usize),
     Down(usize),
@@ -91,10 +98,24 @@ impl App {
             }
         };
         let text = matches!(n.kind, Kind::Text(_));
+        // A text's fills (asked for on 2026-12-24): its letters' («Relleno texto 1», its colour,
+        // and those added over it) and its frame's backgrounds («Fondo marco 1», its own, and the
+        // others over it).
+        let text_fills = fill && text;
+        let backs: Vec<Paint> = match &n.kind {
+            Kind::Text(t) if fill => t.opts.backs.clone(),
+            _ => vec![],
+        };
+        let ink = match &n.kind {
+            Kind::Text(t) => self.tab().and_then(|tb| tb.doc.story(t.story)).and_then(|s| s.paras.first()).and_then(|p| p.runs.first()).map(|r| r.fmt.color).unwrap_or(Rgba::BLACK),
+            _ => Rgba::BLACK,
+        };
         let own = if fill { LookPick::Fill } else { LookPick::Stroke };
         // A text's letters' own stroke (the first chosen letter's): what Trazado works on first.
         let letters = (!fill && text).then(|| self.letters_stroke());
         let mut chosen = match self.look_sel {
+            Some((id, LookPick::TextInk)) if id == n.id && text_fills => LookPick::TextInk,
+            Some((id, LookPick::Back(k))) if id == n.id && text_fills && k < backs.len() => LookPick::Back(k),
             Some((id, LookPick::Extra(k))) if id == n.id && n.appearance.get(k).is_some_and(|a| a.is_fill() == fill) => LookPick::Extra(k),
             // A text's frame when it was chosen; its letters otherwise.
             Some((id, LookPick::Stroke)) if id == n.id && letters.is_some() => own,
@@ -156,8 +177,8 @@ impl App {
                 ui.painter().text(egui::pos2(cr.right() + 8.0, r.center().y), egui::Align2::LEFT_CENTER, &title, crate::theme::semibold(12.0), pal.ink);
                 ui.painter().text(egui::pos2(r.right() - if deletable { 30.0 } else { 8.0 }, r.center().y), egui::Align2::RIGHT_CENTER, about, egui::FontId::proportional(11.0), pal.muted);
             }
-            // The letters' row has no name of its own to change.
-            let named = pick != LookPick::Letters;
+            // The letters' rows and the frame's other backgrounds have no name of their own.
+            let named = !matches!(pick, LookPick::Letters | LookPick::TextInk | LookPick::Back(_));
             let resp = if named { resp.tip("Doble clic: cambiarle el nombre") } else { resp };
             if resp.clicked() {
                 chosen = pick;
@@ -171,8 +192,10 @@ impl App {
                 let dr = ui.interact(del, ui.scope_id().with(("stack-del", r.min.y as i32)), egui::Sense::click()).tip("Quitar");
                 crate::icons::paint(ui, "trash-2", del.shrink(3.0), if dr.hovered() { pal.ink } else { pal.muted });
                 if dr.clicked() {
-                    if let LookPick::Extra(k) = pick {
-                        act = Some(StackAct::Remove(k));
+                    match pick {
+                        LookPick::Extra(k) => act = Some(StackAct::Remove(k)),
+                        LookPick::Back(k) => act = Some(StackAct::RemoveBack(k)),
+                        _ => {}
                     }
                 }
             }
@@ -184,7 +207,7 @@ impl App {
             match &a {
                 Appearance::Fill(p) => {
                     let about = [crate::palettes::paint_name(p).to_string(), detail(mix)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-                    let title = n.look_name(*k).cloned().unwrap_or_else(|| format!("Relleno {number}"));
+                    let title = n.look_name(*k).cloned().unwrap_or_else(|| if text_fills { format!("Relleno texto {number}") } else { format!("Relleno {number}") });
                     row(ui, LookPick::Extra(*k), title, about, true, &|pt, r| crate::theme::paint_chip(pt, r, p, 4.0));
                 }
                 Appearance::Stroke(s) => {
@@ -194,11 +217,23 @@ impl App {
                 }
             }
         }
-        // Its own fill or stroke: the bottom of the stack («Relleno 1», «Trazado 1» unless named).
+        // A text: its letters' colour («Relleno texto 1»), then its frame's other backgrounds
+        // (the last added on top).
+        if text_fills {
+            let shown = if ink.a <= 0.0 { Paint::None } else { Paint::Solid(ink) };
+            let about = if ink.a <= 0.0 { "Ningún color".to_string() } else { crate::palettes::paint_name(&shown).to_string() };
+            row(ui, LookPick::TextInk, "Relleno texto 1".into(), about, false, &|pt, r| crate::theme::paint_chip(pt, r, &shown, 4.0));
+            for k in (0..backs.len()).rev() {
+                let p = backs[k].clone();
+                row(ui, LookPick::Back(k), format!("Fondo marco {}", k + 2), crate::palettes::paint_name(&p).to_string(), true, &|pt, r| crate::theme::paint_chip(pt, r, &p, 4.0));
+            }
+        }
+        // Its own fill or stroke: the bottom of the stack («Relleno 1», «Trazado 1», a text frame's
+        // «Fondo marco 1», unless named).
         if fill {
             let mix = Mix { opacity: n.fill_opacity, blend: n.fill_blend, blur: 0.0 };
             let about = [crate::palettes::paint_name(&own_fill).to_string(), detail(mix)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-            let title = n.fill_name.clone().unwrap_or_else(|| if text { "Fondo del marco".into() } else { "Relleno 1".into() });
+            let title = n.fill_name.clone().unwrap_or_else(|| if text { "Fondo marco 1".into() } else { "Relleno 1".into() });
             row(ui, own, title, about, false, &|pt, r| crate::theme::paint_chip(pt, r, &own_fill, 4.0));
         } else {
             // A text's letters' own stroke, above its frame's.
@@ -220,7 +255,24 @@ impl App {
         // Add on top; move the chosen one up or down (its own one too).
         ui.horizontal(|ui| {
             let w = ui.available_width();
-            if ui.add_sized(Vec2::new((w - 64.0).max(90.0), 22.0), egui::Button::new(if fill { "+ Añadir relleno" } else { "+ Añadir trazado" })).tip("Uno nuevo encima de los demás").clicked() {
+            let size = Vec2::new((w - 64.0).max(90.0), 22.0);
+            if text_fills {
+                // A text: a list to add a fill on its letters or another background of its frame.
+                let button = egui::Button::new("+ Añadir relleno").min_size(size);
+                let (resp, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                    ui.set_min_width(size.x);
+                    if ui.button("Relleno de texto").on_hover_text("Uno más sobre las letras").clicked() {
+                        act = Some(StackAct::AddText);
+                        ui.close();
+                    }
+                    if ui.button("Fondo de marco").on_hover_text("Uno más en el fondo de la caja").clicked() {
+                        act = Some(StackAct::AddBack);
+                        ui.close();
+                    }
+                });
+                let v = ui.style().interact(&resp);
+                crate::theme::chevron(ui.painter(), egui::pos2(resp.rect.right() - 12.0, resp.rect.center().y), 8.0, crate::theme::Dir::Down, v.fg_stroke.color);
+            } else if ui.add_sized(size, egui::Button::new(if fill { "+ Añadir relleno" } else { "+ Añadir trazado" })).tip("Uno nuevo encima de los demás").clicked() {
                 act = Some(StackAct::Add);
             }
             let top = extras.first().copied();
@@ -228,7 +280,18 @@ impl App {
             if crate::theme::icon_button(ui, &pal, "arrow-up", 26.0, false, "Subirlo en el apilado").clicked() {
                 match chosen {
                     LookPick::Extra(k) if Some(k) != top => act = Some(StackAct::Up(k)),
-                    LookPick::Extra(_) | LookPick::Letters => {}
+                    LookPick::Extra(_) | LookPick::Letters | LookPick::TextInk => {}
+                    // A frame's background goes up among the others (never over the letters).
+                    LookPick::Back(k) => {
+                        if k + 1 < backs.len() {
+                            act = Some(StackAct::BackUp(k));
+                        }
+                    }
+                    _ if text_fills => {
+                        if !backs.is_empty() {
+                            act = Some(StackAct::BackDown(0));
+                        }
+                    }
                     _ => {
                         if let Some(k) = lowest {
                             act = Some(StackAct::OwnUp(k));
@@ -238,8 +301,10 @@ impl App {
             }
             if crate::theme::icon_button(ui, &pal, "arrow-down", 26.0, false, "Bajarlo en el apilado").clicked() {
                 match chosen {
-                    LookPick::Extra(k) if Some(k) == lowest => act = Some(StackAct::OwnUp(k)),
+                    LookPick::Extra(k) if Some(k) == lowest && !text_fills => act = Some(StackAct::OwnUp(k)),
+                    LookPick::Extra(k) if Some(k) == lowest => {}
                     LookPick::Extra(k) => act = Some(StackAct::Down(k)),
+                    LookPick::Back(k) => act = Some(StackAct::BackDown(k)),
                     _ => {}
                 }
             }
@@ -252,21 +317,29 @@ impl App {
             _ => Mix { opacity: n.stroke_opacity, blend: n.stroke_blend, blur: n.stroke_blur },
         };
         let mut m = mix;
-        let mut op = m.opacity * 100.0;
-        if crate::theme::pslider(ui, "Opacidad", &mut op, 0.0..=100.0, " %", 0, false).changed() {
-            m.opacity = (op / 100.0).clamp(0.0, 1.0);
-        }
-        if !fill {
-            crate::theme::pslider(ui, "Desenfoque", &mut m.blur, 0.0..=50.0, " pt", 1, false).tip("Difumina este trazado");
-        }
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Fusión").size(12.0));
-            crate::theme::combo(("stack-blend", fill)).width((ui.available_width() - 4.0).max(120.0)).height(360.0).selected_text(m.blend.name()).show_ui(ui, |ui| {
-                for b in LAYER_BLENDS {
-                    ui.selectable_value(&mut m.blend, b, b.name());
-                }
+        // The letters' colour and a frame's other backgrounds have no opacity or blend of their
+        // own here (dimmed).
+        let mixable = !matches!(chosen, LookPick::TextInk | LookPick::Back(_));
+        ui.add_enabled_ui(mixable, |ui| {
+            let mut op = m.opacity * 100.0;
+            if crate::theme::pslider(ui, "Opacidad", &mut op, 0.0..=100.0, " %", 0, false).changed() {
+                m.opacity = (op / 100.0).clamp(0.0, 1.0);
+            }
+            if !fill {
+                crate::theme::pslider(ui, "Desenfoque", &mut m.blur, 0.0..=50.0, " pt", 1, false).tip("Difumina este trazado");
+            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Fusión").size(12.0));
+                crate::theme::combo(("stack-blend", fill)).width((ui.available_width() - 4.0).max(120.0)).height(360.0).selected_text(m.blend.name()).show_ui(ui, |ui| {
+                    for b in LAYER_BLENDS {
+                        ui.selectable_value(&mut m.blend, b, b.name());
+                    }
+                });
             });
         });
+        if !mixable {
+            m = mix;
+        }
         let id = n.id;
         // The letters' own stroke: its opacity, blur and blend mode go to the chosen letters.
         if let (true, LookPick::Letters, Some(ls)) = (m != mix, chosen, &letters) {
@@ -343,6 +416,68 @@ impl App {
                     });
                     chosen = LookPick::Extra(j);
                 }
+            }
+            // A text: one more fill on its letters, over the others.
+            Some(StackAct::AddText) => {
+                let new_one = Appearance::Fill(Paint::Solid(Rgba::hex(0x7B5CFF).with_a(0.6)));
+                let k = n.appearance.len();
+                self.edit("Añadir relleno de texto", |t| {
+                    if let Some(nd) = t.doc.get_mut(id) {
+                        nd.push_look(new_one);
+                    }
+                });
+                chosen = LookPick::Extra(k);
+            }
+            // A text: one more background of its frame, over the others.
+            Some(StackAct::AddBack) => {
+                let k = backs.len();
+                self.edit("Añadir fondo de marco", |t| {
+                    if let Some(Kind::Text(td)) = t.doc.get_mut(id).map(|nd| &mut nd.kind) {
+                        td.opts.backs.push(Paint::Solid(Rgba::hex(0xFFD60A).with_a(0.5)));
+                    }
+                });
+                chosen = LookPick::Back(k);
+            }
+            Some(StackAct::RemoveBack(k)) => {
+                self.edit("Quitar fondo de marco", |t| {
+                    if let Some(Kind::Text(td)) = t.doc.get_mut(id).map(|nd| &mut nd.kind) {
+                        if k < td.opts.backs.len() {
+                            td.opts.backs.remove(k);
+                        }
+                    }
+                });
+                chosen = own;
+            }
+            // A frame's background up among the others.
+            Some(StackAct::BackUp(k)) => {
+                self.edit("Cambiar el apilado", |t| {
+                    if let Some(Kind::Text(td)) = t.doc.get_mut(id).map(|nd| &mut nd.kind) {
+                        if k + 1 < td.opts.backs.len() {
+                            td.opts.backs.swap(k, k + 1);
+                        }
+                    }
+                });
+                chosen = LookPick::Back(k + 1);
+            }
+            // Down among the others; the lowest one and the frame's own («Fondo marco 1») change
+            // places (what's chosen goes with what moved).
+            Some(StackAct::BackDown(k)) => {
+                self.edit("Cambiar el apilado", |t| {
+                    if let Some(Kind::Text(td)) = t.doc.get_mut(id).map(|nd| &mut nd.kind) {
+                        if k == 0 {
+                            if let Some(b) = td.opts.backs.first_mut() {
+                                std::mem::swap(b, &mut td.fill);
+                            }
+                        } else if k < td.opts.backs.len() {
+                            td.opts.backs.swap(k, k - 1);
+                        }
+                    }
+                });
+                chosen = match (k, chosen) {
+                    (0, LookPick::Back(_)) => own,
+                    (0, _) => LookPick::Back(0),
+                    _ => LookPick::Back(k - 1),
+                };
             }
             None => {}
         }

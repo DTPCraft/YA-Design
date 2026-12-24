@@ -27,6 +27,12 @@ pub fn selftest_checks(_fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
     let draw_order: Vec<&str> = groups_for(Persona::Vector).into_iter().flatten().map(|g| g.name).filter(|n| shared.contains(n)).collect();
     for p in Persona::ALL {
         let tools = tools_for(p);
+        // Deck has four tools only (asked for on 2026-12-24): Selección, Vistas, Mano and Zoom.
+        if p == Persona::Deck {
+            let ok = tools == [Tool::Move, Tool::Deck, Tool::Hand, Tool::Zoom];
+            out.push((format!("Deck: solo Selección, Vistas, Mano y Zoom ({:?})", tools.iter().map(|t| info(*t).name).collect::<Vec<_>>()), ok));
+            continue;
+        }
         let missing: Vec<&str> = needed.iter().chain(FORMS.tools.iter()).filter(|t| !tools.contains(t)).map(|t| info(*t).name).collect();
         let names: Vec<&str> = groups_for(p).into_iter().flatten().map(|g| g.name).collect();
         let mine: Vec<&str> = names.iter().copied().filter(|n| shared.contains(n)).collect();

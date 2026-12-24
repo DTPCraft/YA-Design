@@ -630,7 +630,8 @@ pub struct Laid {
 pub fn features(f: &CharFmt, font: &FontData, small: bool) -> Vec<([u8; 4], u32)> {
     let o = &f.ot;
     let mut v: Vec<([u8; 4], u32)> = vec![];
-    if f.kerning == Kerning::None {
+    // Optical kerning leaves the font's pairs out and works out its own (src/optkern.rs).
+    if f.kerning != Kerning::Metrics {
         v.push((*b"kern", 0));
     }
     if !o.liga {
@@ -724,16 +725,28 @@ pub fn lay(fonts: &FontDb, f: &CharFmt, text: &str) -> Laid {
         let lacks = shaped.iter().any(|g| g.gid == 0) && piece.iter().any(|c| !c.is_whitespace() && !font.has_char(*c));
         if !lacks {
             let mut last_cluster = usize::MAX;
+            // The letter before (its glyph and advance, em), for optical kerning.
+            let mut before: Option<(u16, f64)> = None;
             for g in shaped.iter() {
                 if g.cluster != last_cluster {
                     if !first {
                         pen += track;
+                    }
+                    // Optical kerning: the pair moved for the room their shapes leave
+                    // (src/optkern.rs).
+                    let white = piece.get(g.cluster).is_none_or(|c| c.is_whitespace());
+                    if let (Kerning::Optical, Some((pg, padv)), false) = (f.kerning, before, white) {
+                        if let Some(k) = crate::optkern::pair(&font, pg, padv as f32, g.gid) {
+                            pen += k as f64 * sz * sx;
+                        }
                     }
                     first = false;
                     last_cluster = g.cluster;
                 }
                 out.glyphs.push(Glyph { face: font.clone(), gid: g.gid, x: pen + g.dx * sz * sx, y: -g.dy * sz - shift, size: sz, sx, sy, skew });
                 pen += g.adv * sz * sx;
+                let white = piece.get(g.cluster).is_none_or(|c| c.is_whitespace());
+                before = (!white && g.gid != 0).then_some((g.gid, g.adv));
             }
         } else {
             // Letter by letter, each from a font that has it.

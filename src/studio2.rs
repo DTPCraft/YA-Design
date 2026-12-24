@@ -686,7 +686,7 @@ impl App {
         // The two pickers share the row's width; the family list is as tall as the window allows.
         let row = ui.available_width() - ui.spacing().item_spacing.x - 8.0;
         let (fw, sw) = ((row * 0.6).max(100.0), (row * 0.4).max(70.0));
-        // The family's chevron, at the field's right, takes its room from the field's.
+        // The family's chevron, inside the field's box at its right, takes its room from the field.
         let fw = fw - crate::presetfield::CHEVRON_W - crate::presetfield::TIGHT;
         let tall = (ui.ctx().content_rect().height() - 220.0).clamp(200.0, 560.0);
         let id = ui.scope_id().with("font-field");
@@ -707,7 +707,15 @@ impl App {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let mut just_opened = false;
-        if resp.gained_focus() {
+        // The chevron opens the list itself (asking the field for the keyboard alone didn't: the
+        // field had it by the next frame without ever «gaining» it, so after the first font chosen
+        // the list never opened again), and closes it when it's open.
+        let chev_opens = chev.clicked() && !open;
+        let chev_closes = chev.clicked() && open;
+        if chev_opens {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        if resp.gained_focus() || chev_opens {
             // The whole name chosen: typing replaces it.
             open = true;
             just_opened = true;
@@ -757,14 +765,9 @@ impl App {
         if open && esc {
             close = true;
         }
-        // The chevron: a closed list opens (the field takes the keyboard, which opens it at the
-        // family in use), an open one closes.
-        if chev.clicked() {
-            if open {
-                close = true;
-            } else {
-                ui.memory_mut(|m| m.request_focus(id));
-            }
+        // The chevron on an open list closes it (on a closed one it opened it, above).
+        if chev_closes {
+            close = true;
         }
         let mut hovered: Option<String> = None;
         if open && !found.is_empty() {

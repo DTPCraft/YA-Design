@@ -762,7 +762,14 @@ impl App {
             crate::theme::segmented(ui, &pal, v, &[(0i8, "Normal"), (1i8, "Superíndice"), (-1i8, "Subíndice")], 300.0);
         });
         opt_row(ui, "Interletraje", &mut st.kerning, Kerning::Metrics, |ui, v| {
-            crate::theme::segmented(ui, &pal, v, &[(Kerning::Metrics, "Métrico"), (Kerning::None, "Ninguno")], 200.0);
+            // A list, as Carácter's.
+            let kinds = [(Kerning::Metrics, "Métrico"), (Kerning::Optical, "Óptico"), (Kerning::None, "Ninguno")];
+            let name = kinds.iter().find(|(k, _)| k == v).map(|(_, n)| *n).unwrap_or("Métrico");
+            crate::theme::combo("cs-kerning").width(140.0).selected_text(name).show_ui(ui, |ui| {
+                for (k, n) in kinds {
+                    ui.selectable_value(v, k, n);
+                }
+            });
         });
         opt_row(ui, "Idioma", &mut st.lang, "es".to_string(), |ui, v| {
             let name = crate::textpanels::LANGS.iter().find(|(c, _)| *c == v.as_str()).map(|(_, n)| *n).unwrap_or("Español");

@@ -664,12 +664,39 @@ impl App {
             changed |= ui.add(egui::TextEdit::multiline(&mut v.subtitle).desired_rows(1).desired_width(f32::INFINITY).hint_text("Subtítulo")).changed();
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Leyenda").size(12.0));
-                crate::theme::combo("chart-legend").width((ui.available_width() - 4.0).max(120.0)).selected_text(v.legend.name()).show_ui(ui, |ui| {
-                    for p in LegendPos::ALL {
+                crate::theme::combo("chart-legend").width((ui.available_width() - 4.0).max(120.0)).height(420.0).selected_text(v.legend.name()).show_ui(ui, |ui| {
+                    // None; around the data (its sides, then the ends of the top and the bottom);
+                    // over the data, in a corner.
+                    for (k, p) in LegendPos::ALL.iter().enumerate() {
+                        if k == 1 || k == 9 {
+                            ui.separator();
+                        }
                         changed |= ui.selectable_value(&mut v.legend, *p, p.name()).changed();
                     }
                 });
             });
+            // Where it is, moved by hand (as dragging it on the Lienzo does), back to its place.
+            let lk = c.look(chart::Part::Legend);
+            let (mut dx, mut dy) = (lk.dx, lk.dy);
+            let mut moved = false;
+            let mut back = false;
+            ui.add_enabled_ui(v.legend != LegendPos::None, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Desplazar").size(12.0)).tip("Mueve la leyenda desde su sitio (también se arrastra en el Lienzo)");
+                    moved |= crate::theme::num_field!(ui, &mut dx, -2000.0..=2000.0, ui.add(crate::units::Num::new(&mut dx).range(-2000.0..=2000.0).prefix("X ").suffix(" pt"))).changed();
+                    moved |= crate::theme::num_field!(ui, &mut dy, -2000.0..=2000.0, ui.add(crate::units::Num::new(&mut dy).range(-2000.0..=2000.0).prefix("Y ").suffix(" pt"))).changed();
+                    back = crate::theme::icon_button(ui, &pal, "undo-2", 22.0, false, "A su sitio").clicked() && (lk.dx != 0.0 || lk.dy != 0.0);
+                });
+            });
+            if moved || back {
+                let (dx, dy) = if back { (0.0, 0.0) } else { (dx, dy) };
+                self.chart_live(id, "Mover la leyenda", move |c| {
+                    let mut l = c.look(chart::Part::Legend);
+                    l.dx = dx;
+                    l.dy = dy;
+                    c.set_look(chart::Part::Legend, l);
+                });
+            }
             // A note: a text of its own on the chart, chosen to type in and drag (src/chartmore.rs).
             if ui.button("Añadir nota").tip("Un texto libre sobre el gráfico: arrástralo donde quieras").clicked() {
                 let mut k = 0;

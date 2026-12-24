@@ -1085,9 +1085,11 @@ pub struct App {
     /// Where each object's pattern-like fill shows its tile on the Lienzo (its own units), once
     /// the tile has been moved: (object, which fill) → point.
     pub fill_anchor: HashMap<(u64, Option<usize>), [f64; 2]>,
-    /// The gradient colour chosen on the Lienzo (object, which fill, which colour): its colour
-    /// editor shows beside it.
+    /// The gradient colour chosen on the Lienzo (object, which fill, which colour): the Color
+    /// palette edits it.
     pub grad_stop: Option<(u64, Option<usize>, usize)>,
+    /// A gradient colour was just chosen: the Color palette opens with it (`grad_stop_sync`).
+    pub grad_bind: bool,
     /// A gradient handle being pressed has moved (a drag, not a click), and its undo step taken.
     pub grad_moved: bool,
     pub rail_hover: Option<(u8, f64)>,
@@ -1135,7 +1137,7 @@ impl App {
             } else {
                 settings.visible_modes()[0]
             },
-            tools: [Tool::Move, Tool::Move, Tool::Brush, Tool::Trace, Tool::Diagram, Tool::Chart, Tool::Cell, Tool::Pack, Tool::Move, Tool::Code, Tool::Formula, Tool::Move, Tool::Pen, Tool::Deck],
+            tools: [Tool::Move, Tool::Move, Tool::Brush, Tool::Trace, Tool::Diagram, Tool::Chart, Tool::Cell, Tool::Pack, Tool::Move, Tool::Code, Tool::Formula, Tool::Move, Tool::Pen, Tool::Move],
             trace: crate::traceui::TraceState::default(),
             graph: crate::graphui::GraphState::default(),
             chart: crate::chartui::ChartState::default(),
@@ -1265,6 +1267,7 @@ impl App {
             sym_thumbs: HashMap::new(),
             fill_anchor: HashMap::new(),
             grad_stop: None,
+            grad_bind: false,
             grad_moved: false,
             rail_hover: None,
             rail_rect: Rect::NOTHING,
@@ -1344,7 +1347,7 @@ impl App {
                 let (w, h) = doc.pages.first().map(|p| (p.w, p.h)).unwrap_or((595.0, 842.0));
                 let view = |name: &str, cx: f64, cy: f64, vw: f64, angle: f64| crate::deck::DeckFrame { name: name.into(), cx, cy, w: vw, angle, ..Default::default() };
                 doc.deck = Some(Box::new(crate::deck::Deck {
-                    frames: vec![view("Todo", w / 2.0, h / 2.0, w * 1.2, 0.0), view("Arriba", w / 2.0, h * 0.25, w * 0.7, -6.0), view("Abajo", w / 2.0, h * 0.72, w * 0.6, 4.0)],
+                    frames: vec![view("Todo", w / 2.0, h / 2.0, w * 1.2, 0.0), view("Arriba", w / 2.0, h * 0.25, w * 0.7, 0.0), view("Abajo", w / 2.0, h * 0.72, w * 0.6, 0.0)],
                     ..Default::default()
                 }));
                 self.docs.push(DocTab::new(doc, None));
@@ -1467,6 +1470,12 @@ impl App {
             self.group_pick.insert(g.name, t);
         }
         self.flyout = None;
+        // Deck: the Selección tool shows the whole Lienzo fitted in the window (2026-12-24).
+        if self.persona == Persona::Deck && t == Tool::Move {
+            if let Some(tab) = self.tab_mut() {
+                tab.need_fit = true;
+            }
+        }
     }
     pub fn set_persona(&mut self, p: Persona) {
         if self.persona == p {
@@ -1939,21 +1948,99 @@ impl eframe::App for App {
                 }
             }
         }
-        // YADESIGN_TEST=seltext: the page's first text frame selected with Mover (its options).
+        // YADESIGN_TEST=seltext: the page's first text frame selected with Mover (its options);
+        // YADESIGN_SELTEXT=artistico: the first artistic text instead, and =texto: with the Texto
+        // tool.
         if self.frame_no == 20 && (matches!(std::env::var("YADESIGN_TEST").as_deref(), Ok("seltext" | "textframe")) || std::env::var_os("YADESIGN_SELTEXT").is_some()) {
-            self.set_tool(Tool::Move);
+            let how = std::env::var("YADESIGN_SELTEXT").unwrap_or_default();
+            self.set_tool(if how.contains("texto") { Tool::ArtText } else { Tool::Move });
+            let want = if how.contains("artistico") { crate::model::TextKind::Artistic } else { crate::model::TextKind::Frame };
             if let Some(t) = self.tab_mut() {
                 let mut first = None;
-                if let Some(p) = t.pages().get(t.page) {
-                    for l in &p.layers {
-                        l.walk(&mut |n| {
-                            if first.is_none() && matches!(&n.kind, crate::model::Kind::Text(x) if x.kind == crate::model::TextKind::Frame) {
-                                first = Some(n.id);
-                            }
-                        });
+                // On the Lienzo in view, else the first that has one.
+                let order: Vec<usize> = std::iter::once(t.page).chain(0..t.pages().len()).collect();
+                for pi in order {
+                    if let Some(p) = t.pages().get(pi) {
+                        for l in &p.layers {
+                            l.walk(&mut |n| {
+                                if first.is_none() && matches!(&n.kind, crate::model::Kind::Text(x) if x.kind == want) {
+                                    first = Some(n.id);
+                                }
+                            });
+                        }
+                    }
+                    if first.is_some() {
+                        t.page = pi;
+                        break;
                     }
                 }
+                // None there: an artistic text made for it.
+                if first.is_none() && want == crate::model::TextKind::Artistic {
+                    let cf = crate::model::CharFmt { size: 48.0, ..Default::default() };
+                    let (mut n, _) = crate::sample::text_node(&mut t.doc, "Texto artístico", 60.0, 120.0, 400.0, 70.0, vec![crate::model::Para::new("Texto artístico", "[Párrafo básico]", cf, crate::model::ParaFmt::default())], 1);
+                    if let Kind::Text(x) = &mut n.kind {
+                        x.kind = crate::model::TextKind::Artistic;
+                    }
+                    first = Some(n.id);
+                    let page = t.page;
+                    t.insert(page, n);
+                }
+                // =…,rellenos: a fill over its letters and a second background in its frame.
+                if how.contains("rellenos") {
+                    if let Some(n) = first.and_then(|id| t.doc.get_mut(id)) {
+                        n.appearance.push(crate::model::Appearance::Fill(crate::model::Paint::Solid(crate::model::Rgba::hex(0x7B5CFF).with_a(0.6))));
+                        if let Kind::Text(x) = &mut n.kind {
+                            x.fill = crate::model::Paint::Solid(crate::model::Rgba::hex(0xE8F0FF));
+                            x.opts.backs.push(crate::model::Paint::Solid(crate::model::Rgba::hex(0xFFD60A).with_a(0.5)));
+                        }
+                    }
+                    t.touch();
+                }
                 t.sel = first.into_iter().collect();
+                t.need_fit = true;
+            }
+            // =…,relleno: with the Relleno tool.
+            if how.contains("relleno") {
+                self.set_tool(Tool::Fill);
+            }
+        }
+        // YADESIGN_LEYENDA=<place> (its name, «Dentro, arriba a la derecha»…): every chart of the
+        // document with its legend there, the first chosen with Chart.
+        if self.frame_no == 30 {
+            if let Ok(want) = std::env::var("YADESIGN_LEYENDA") {
+                let pos = crate::chart::LegendPos::ALL.iter().copied().find(|p| p.name().to_lowercase() == want.to_lowercase());
+                if let (Some(pos), Some(t)) = (pos, self.tab_mut()) {
+                    let mut first = None;
+                    for pg in t.doc.pages.iter_mut() {
+                        for l in &mut pg.layers {
+                            l.walk_mut(&mut |n| {
+                                if let Kind::Shape(s) = &mut n.kind {
+                                    if let crate::model::Geom::Chart(c) = &mut s.geom {
+                                        c.legend = pos;
+                                        c.built = None;
+                                        first.get_or_insert(n.id);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    t.sel = first.into_iter().collect();
+                    t.touch();
+                    self.set_tool(Tool::Chart);
+                }
+            }
+        }
+        // With YADESIGN_SELTEXT or YADESIGN_LEYENDA, YADESIGN_SCROLL=<points> scrolls the tool
+        // options that far down (the pointer then goes away, so no pop-up help covers them).
+        if std::env::var_os("YADESIGN_SELTEXT").is_some() || std::env::var_os("YADESIGN_LEYENDA").is_some() {
+            if let Some(down) = std::env::var("YADESIGN_SCROLL").ok().and_then(|s| s.trim().parse::<f32>().ok()) {
+                if self.frame_no == 80 {
+                    self.pending_events.push(egui::Event::PointerMoved(egui::pos2(200.0, 420.0)));
+                    self.pending_events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -down), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: egui::Modifiers::NONE });
+                }
+                if self.frame_no == 100 {
+                    self.pending_events.push(egui::Event::PointerMoved(egui::pos2(1300.0, 700.0)));
+                }
             }
         }
         // YADESIGN_TEST=guides: the grid shown, two guides and the zero point moved on the page.

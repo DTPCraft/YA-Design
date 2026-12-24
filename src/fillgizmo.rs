@@ -174,9 +174,10 @@ impl App {
         tab.insert(page, Node::new(ell, "Degradado", Kind::Shape(ShapeData { geom: Geom::Ellipse { w: 260.0, h: 200.0 }, fill: Paint::Linear(g), stroke: StrokeStyle::default(), xf: Xf::translate(250.0, 360.0), frame: false })));
         tab.sel = vec![if gradient { ell } else { rect }];
         tab.touch();
-        // The middle colour of the gradient chosen, its card open.
+        // The middle colour of the gradient chosen: the Color palette opens with it.
         if gradient {
             self.grad_stop = Some((ell, None, 1));
+            self.grad_bind = true;
         }
     }
 

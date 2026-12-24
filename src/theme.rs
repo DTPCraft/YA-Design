@@ -367,19 +367,14 @@ pub fn chevron(p: &egui::Painter, c: Pos2, size: f32, dir: Dir, color: Color32) 
 /// The indicator of a pop-up menu, as the system draws it in its own pop-up buttons: the stacked
 /// up and down chevrons of macOS, a single down chevron elsewhere. Used by every drop-down list.
 pub fn combo_icon(ui: &Ui, rect: Rect, v: &egui::style::WidgetVisuals, _open: bool) {
-    let c = rect.center();
-    let color = v.fg_stroke.color;
-    if cfg!(any(target_os = "macos", target_os = "ios")) {
-        chevron(ui.painter(), c - Vec2::new(0.0, 2.6), 6.0, Dir::Up, color);
-        chevron(ui.painter(), c + Vec2::new(0.0, 2.6), 6.0, Dir::Down, color);
-    } else {
-        chevron(ui.painter(), c, 8.0, Dir::Down, color);
-    }
+    // One chevron down inside the box, as the font's style list has (asked for on 2026-12-23):
+    // every list of the app the same.
+    chevron(ui.painter(), rect.center(), 8.0, Dir::Down, v.fg_stroke.color);
 }
 
-/// A drop-down list with the system's pop-up indicator ([`combo_icon`]). A chosen item's name too
-/// long for the room left is cut short («…»), as the system's own pop-up buttons do, instead of
-/// running past the card.
+/// A drop-down list with a single chevron inside its box ([`combo_icon`]). A chosen item's name
+/// too long for the room left is cut short («…»), as the system's own pop-up buttons do, instead
+/// of running past the card.
 pub fn combo(id: impl std::hash::Hash + std::fmt::Debug) -> egui::ComboBox<'static> {
     egui::ComboBox::from_id_salt(id).icon(combo_icon).truncate()
 }

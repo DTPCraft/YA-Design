@@ -1,15 +1,41 @@
-//! The Deck mode: zooming presentations. The content is laid out freely on a Lienzo
-//! (as large as wanted); the presentation is a list of views of it (frames: a centre, a width, an
-//! angle) that a camera flies between, zooming, panning and turning, each transition with its
-//! duration and easing, and optionally moving on by itself. It is projected from YA! Design
-//! (full screen, the keys and clicks move on) and exported as one web page (the Lienzo as SVG
-//! and a small player) that any browser shows the same way.
+//! The Deck mode: presentations of views of a Lienzo. The content is laid out freely on the
+//! Lienzo; the presentation is a list of views, each a viewer of it (src/deckview.rs): its camera
+//! (where it looks and how close) and the layers it shows, each with its own zoom and place, so
+//! each view shows only the parts of the Lienzo wanted there. The presentation goes from view to
+//! view by flying the camera or by one of many transitions, each with its duration and rhythm,
+//! and optionally moves on by itself. It is projected from YA! Design (full screen, the keys and
+//! clicks move on, with a presenter's console), exported as a PDF with the PDF's own transitions,
+//! and as a web page with a Control page for the presenter (src/deckweb.rs).
+//!
+//! The tools (asked for on 2026-12-24): Selección (the Lienzo fitted in the window), Vistas (the
+//! chosen view as its viewer), Mano and Zoom.
 
 use crate::app::App;
+use crate::deckview::{Look, Texes};
 use crate::model::*;
 use crate::theme::Tip;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Vec2};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// A layer of the Lienzo as one view shows it: shown or not, its own zoom (percent, round the
+/// middle of what it holds) and how far it's moved (Lienzo units).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewLayer {
+    pub id: u64,
+    pub visible: bool,
+    pub zoom: f64,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+impl Default for ViewLayer {
+    fn default() -> Self {
+        ViewLayer { id: 0, visible: true, zoom: 100.0, dx: 0.0, dy: 0.0 }
+    }
+}
 
 /// One view of the presentation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -18,13 +44,14 @@ pub struct DeckFrame {
     pub name: String,
     /// The Lienzo it shows.
     pub page: usize,
-    /// Its centre and width (its height follows the presentation's proportions), on the Lienzo.
+    /// Its camera: its centre and width (its height follows the presentation's proportions), on
+    /// the Lienzo.
     pub cx: f64,
     pub cy: f64,
     pub w: f64,
-    /// Its turn, degrees.
+    /// Its turn, degrees (older presentations; new views are upright).
     pub angle: f64,
-    /// The flight to it: seconds and easing (0 even, 1 smooth, 2 bouncing in).
+    /// The way to it: seconds and rhythm (see `EASES`).
     pub duration: f64,
     pub ease: u8,
     /// Seconds before moving on by itself (0: waits for a key or a click).
@@ -37,11 +64,31 @@ pub struct DeckFrame {
     pub zoom: f64,
     /// Listed in the player's list of views.
     pub in_list: bool,
+    /// The layers it shows its own way (a layer not listed shows as on the Lienzo).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<ViewLayer>,
 }
 
 impl Default for DeckFrame {
     fn default() -> Self {
-        DeckFrame { name: String::new(), page: 0, cx: 0.0, cy: 0.0, w: 400.0, angle: 0.0, duration: 1.0, ease: 1, auto: 0.0, notes: String::new(), transition: Transition::Flight, zoom: 50.0, in_list: true }
+        DeckFrame { name: String::new(), page: 0, cx: 0.0, cy: 0.0, w: 400.0, angle: 0.0, duration: 1.0, ease: 1, auto: 0.0, notes: String::new(), transition: Transition::Flight, zoom: 50.0, in_list: true, layers: vec![] }
+    }
+}
+
+impl DeckFrame {
+    /// How this view shows layer `id` (`shown`: whether the Lienzo shows it, for a layer it
+    /// doesn't list).
+    pub fn layer(&self, id: u64, shown: bool) -> ViewLayer {
+        self.layers.iter().find(|l| l.id == id).cloned().unwrap_or(ViewLayer { id, visible: shown, ..ViewLayer::default() })
+    }
+    /// The same, to change.
+    pub fn layer_mut(&mut self, id: u64, shown: bool) -> &mut ViewLayer {
+        if let Some(i) = self.layers.iter().position(|l| l.id == id) {
+            return &mut self.layers[i];
+        }
+        self.layers.push(ViewLayer { id, visible: shown, ..ViewLayer::default() });
+        let last = self.layers.len() - 1;
+        &mut self.layers[last]
     }
 }
 
@@ -59,10 +106,52 @@ pub enum Transition {
     FadeBlack,
     /// At once.
     Cut,
+    /// It comes from the middle, a whole turn as it grows.
+    Spin,
+    /// It falls from above and bounces to rest.
+    Bounce,
+    /// It shows and the picture trembles.
+    Shake,
+    /// Ink blots spreading.
+    Ink,
+    /// A screen of dots growing till they join.
+    Halftone,
+    /// Swept in from the left.
+    Wipe,
+    /// A circle opening from the middle.
+    Iris,
+    /// Strips opening.
+    Blinds,
+    /// The new view pushes the last one out.
+    Push,
+    /// The new view slides over the last one.
+    Cover,
+    /// It grows from the middle.
+    Zoom,
+    /// Squares appearing here and there.
+    Dissolve,
 }
 
 impl Transition {
-    pub const ALL: [Transition; 5] = [Transition::Flight, Transition::Direct, Transition::Fade, Transition::FadeBlack, Transition::Cut];
+    pub const ALL: [Transition; 17] = [
+        Transition::Flight,
+        Transition::Direct,
+        Transition::Fade,
+        Transition::FadeBlack,
+        Transition::Cut,
+        Transition::Spin,
+        Transition::Bounce,
+        Transition::Shake,
+        Transition::Ink,
+        Transition::Halftone,
+        Transition::Wipe,
+        Transition::Iris,
+        Transition::Blinds,
+        Transition::Push,
+        Transition::Cover,
+        Transition::Zoom,
+        Transition::Dissolve,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Transition::Flight => "Vuelo",
@@ -70,15 +159,48 @@ impl Transition {
             Transition::Fade => "Fundido",
             Transition::FadeBlack => "Fundido a negro",
             Transition::Cut => "Corte",
+            Transition::Spin => "Giro 360°",
+            Transition::Bounce => "Rebote",
+            Transition::Shake => "Temblor",
+            Transition::Ink => "Desleído de tinta",
+            Transition::Halftone => "Trama de semitonos",
+            Transition::Wipe => "Barrido",
+            Transition::Iris => "Círculo",
+            Transition::Blinds => "Persianas",
+            Transition::Push => "Empujar",
+            Transition::Cover => "Cubrir",
+            Transition::Zoom => "Acercar",
+            Transition::Dissolve => "Píxeles",
         }
     }
-    fn code(self) -> u8 {
+    /// Its number in the web page's player.
+    pub fn code(self) -> u8 {
+        Transition::ALL.iter().position(|t| *t == self).unwrap_or(0) as u8
+    }
+    /// Whether the camera makes it (it flies over the Lienzo; the others work on the pictures
+    /// of the two views).
+    pub fn camera(self) -> bool {
+        matches!(self, Transition::Flight | Transition::Direct)
+    }
+    /// The PDF's own transition nearest to it (PDF 1.5 /Trans), as every reader shows them.
+    pub fn pdf(self) -> &'static str {
         match self {
-            Transition::Flight => 0,
-            Transition::Direct => 1,
-            Transition::Fade => 2,
-            Transition::FadeBlack => 3,
-            Transition::Cut => 4,
+            Transition::Flight => "/S /Fly /Di /None /SS 0.25",
+            Transition::Direct => "/S /Push /Di 180",
+            Transition::Fade | Transition::FadeBlack => "/S /Fade",
+            Transition::Cut => "/S /R",
+            Transition::Spin => "/S /Fly /Di /None /SS 0.01",
+            Transition::Bounce => "/S /Cover /Di 270",
+            Transition::Shake => "/S /Glitter /Di 0",
+            Transition::Ink => "/S /Dissolve",
+            Transition::Halftone => "/S /Glitter /Di 315",
+            Transition::Wipe => "/S /Wipe /Di 0",
+            Transition::Iris => "/S /Box /M /O",
+            Transition::Blinds => "/S /Blinds /Dm /H",
+            Transition::Push => "/S /Push /Di 180",
+            Transition::Cover => "/S /Cover /Di 180",
+            Transition::Zoom => "/S /Fly /Di /None /SS 0.35",
+            Transition::Dissolve => "/S /Dissolve",
         }
     }
 }
@@ -92,7 +214,7 @@ pub struct Deck {
     pub aspect: f64,
     /// After the last view, back to the first.
     pub loops: bool,
-    /// What new views take: transition, seconds and easing.
+    /// What new views took in older presentations (no longer offered).
     pub default_transition: Transition,
     pub default_duration: f64,
     pub default_ease: u8,
@@ -108,7 +230,8 @@ pub struct Deck {
     pub auto_default: f64,
     /// A thin progress line along the bottom, shown and in the web page.
     pub progress: bool,
-    /// The web page carries the views' notes (N shows them).
+    /// The web page's presentation window shows the views' notes too (N). The Control page
+    /// always has them.
     pub html_notes: bool,
     /// The time planned for the whole presentation, in minutes (0: none): the presenter's clock
     /// shows it and turns amber and red as it runs out.
@@ -129,7 +252,7 @@ pub const ASPECTS: [(f64, f64); 7] = [(16.0, 9.0), (16.0, 10.0), (4.0, 3.0), (3.
 /// The transitions' timing functions.
 pub const EASES: [&str; 6] = ["Lineal", "Suave", "Con rebote", "Acelerar", "Frenar", "Acelerar y frenar"];
 
-fn ease(kind: u8, t: f64) -> f64 {
+pub fn ease(kind: u8, t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     match kind {
         0 => t,
@@ -166,7 +289,7 @@ impl Cam {
     }
     /// Between two cameras: the zoom by its logarithm, so the flight feels even (and goes out
     /// a little when the two are far apart: `zoom` percent, 0 straight).
-    fn lerp(a: Cam, b: Cam, t: f64, zoom: f64) -> Cam {
+    pub(crate) fn lerp(a: Cam, b: Cam, t: f64, zoom: f64) -> Cam {
         let dist = ((b.cx - a.cx).powi(2) + (b.cy - a.cy).powi(2)).sqrt();
         let k = (zoom / 100.0).clamp(-0.9, 2.0);
         let lift = (1.0 + (dist / a.w.max(b.w)).min(2.0) * k * (std::f64::consts::PI * t).sin()).max(0.1);
@@ -190,124 +313,29 @@ impl Cam {
 /// The presentation being shown.
 pub struct Show {
     pub at: usize,
+    /// Where it's coming from: the camera, what it showed then and its view.
     from: Cam,
+    from_look: Option<Look>,
+    from_at: usize,
     started: f64,
-    /// The Lienzos drawn once (the flights), and the view at rest drawn sharp.
-    pages: Vec<Option<(egui::TextureHandle, f64)>>,
-    sharp: Option<(usize, egui::TextureHandle)>,
+    /// Each Lienzo drawn for the flights and the console (its paper and each layer apart).
+    texes: HashMap<usize, Arc<Texes>>,
+    /// The last views drawn whole at the screen's size.
+    sharp: Vec<(usize, egui::TextureHandle)>,
+    /// Each view's look, made when it started.
+    looks: Vec<Look>,
     /// The presenter's console, the black screen, the overview and the clock (src/deckmore.rs).
     pub more: crate::deckmore::ShowMore,
 }
 
-/// The four corners of a frame on its Lienzo.
-pub fn corners(f: &DeckFrame, aspect: f64) -> [kurbo::Point; 4] {
-    let (hw, hh) = (f.w / 2.0, f.w / aspect.max(0.1) / 2.0);
-    let a = kurbo::Affine::translate((f.cx, f.cy)) * kurbo::Affine::rotate(f.angle.to_radians());
-    [a * kurbo::Point::new(-hw, -hh), a * kurbo::Point::new(hw, -hh), a * kurbo::Point::new(hw, hh), a * kurbo::Point::new(-hw, hh)]
-}
-
-/// The presentation as one web page: the Lienzo as SVG, flown through by a small player.
+/// The presentation as a web page (src/deckweb.rs).
 pub fn html(tab: &crate::app::DocTab, deck: &Deck) -> String {
-    let page = deck.frames.first().map(|f| f.page).unwrap_or(0).min(tab.doc.pages.len().saturating_sub(1));
-    let svg = crate::export::svg_page(tab, page);
-    // The SVG's inside (its defs and drawing), placed in the player's own SVG.
-    let inner = svg.find("<defs>").and_then(|a| svg.rfind("</svg>").map(|b| svg[a..b].to_string())).unwrap_or_default();
-    let frames: Vec<String> = deck
-        .frames
-        .iter()
-        .filter(|f| f.page == page)
-        .map(|f| {
-            // The notes only go in when the person asks (the audience could read them with N).
-            let js = |s: &str| serde_json::to_string(s).unwrap_or_default().replace('<', "\\u003c");
-            let notes = if deck.html_notes { js(&f.notes) } else { "\"\"".to_string() };
-            format!("{{cx:{:.3},cy:{:.3},w:{:.3},a:{:.3},d:{:.3},e:{},auto:{:.3},n:{},t:{},z:{:.1},l:{},o:{}}}", f.cx, f.cy, f.w.max(1.0), f.angle, f.duration.max(0.0), f.ease, f.auto.max(0.0), js(&f.name), f.transition.code(), f.zoom, f.in_list, notes)
-        })
-        .collect();
-    let bg = format!("#{:02x}{:02x}{:02x}", (deck.background.r * 255.0).round() as u8, (deck.background.g * 255.0).round() as u8, (deck.background.b * 255.0).round() as u8);
-    let (vw, vh) = (1600.0, 1600.0 / deck.aspect.max(0.1));
-    let title = tab.doc.title.replace('<', "&lt;");
-    format!(
-        r#"<!doctype html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title}</title>
-<style>
-html,body{{margin:0;height:100%;background:{bg};overflow:hidden;font-family:-apple-system,system-ui,sans-serif}}
-svg{{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}}
-#veil{{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none}}
-#list{{position:fixed;left:14px;top:14px;max-height:70%;overflow:auto;padding:6px;border-radius:12px;background:rgba(30,30,32,.82);color:#eee;font-size:13px;display:none}}
-#list div{{padding:4px 10px;border-radius:7px;cursor:pointer}}#list div:hover{{background:rgba(255,255,255,.14)}}
-#bar{{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:6px;align-items:center;padding:6px 10px;border-radius:14px;background:rgba(30,30,32,.72);color:#eee;font-size:13px;opacity:0;transition:opacity .3s}}
-body:hover #bar{{opacity:1}}
-#bar button{{background:none;border:0;color:#eee;font-size:16px;cursor:pointer;padding:2px 8px}}
-#prog{{position:fixed;left:0;bottom:0;height:3px;width:0;background:#0a84ff;transition:width .3s;pointer-events:none}}
-#notes{{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);max-width:72%;padding:10px 16px;border-radius:12px;background:rgba(30,30,32,.9);color:#eee;font-size:15px;line-height:1.4;white-space:pre-wrap;display:none}}
-</style></head>
-<body>
-<svg id="s" viewBox="0 0 {vw:.0} {vh:.0}" preserveAspectRatio="xMidYMid meet"><g id="cam">{inner}</g></svg>
-<div id="veil"></div><div id="list"></div><div id="prog"></div><div id="notes"></div>
-<div id="bar"><button id="m" title="Vistas">☰</button><button id="p" title="Anterior">‹</button><span id="n"></span><button id="x" title="Siguiente">›</button><button id="o" title="Notas (N)">✎</button><button id="f" title="Pantalla completa">⤢</button></div>
-<script>
-const F=[{frames}], W={vw:.3}, H={vh:.3}, LOOP={loops}, BAR={bar}, LIST={list}, MOUSE={mouse}, AUTO={auto:.3}, PROG={prog}, NOTES={notes};
-const cam=document.getElementById('cam'), n=document.getElementById('n'), veil=document.getElementById('veil'), svg=document.getElementById('s'), prog=document.getElementById('prog'), notes=document.getElementById('notes');
-let at=0, cur=F.length?Object.assign({{}},F[0]):{{cx:W/2,cy:H/2,w:W,a:0}}, timer=null, anim=0, wantNotes=false, swiped=false, drag=null;
-if(!BAR)document.getElementById('bar').style.display='none';
-if(!LIST)document.getElementById('m').style.display='none';
-if(!NOTES)document.getElementById('o').style.display='none';
-function show(i){{const b=F[i];n.textContent=(i+1)+' / '+F.length+(b.n?' · '+b.n:'');if(PROG)prog.style.width=((i+1)/F.length*100)+'%';notes.textContent=b.o||'';notes.style.display=(wantNotes&&b.o)?'block':'none';try{{history.replaceState(null,'','#'+(i+1));}}catch(e){{}}}}
-function toggleNotes(){{if(!NOTES)return;wantNotes=!wantNotes;notes.style.display=(wantNotes&&F[at]&&F[at].o)?'block':'none';}}
-function later(b){{const a=b.auto>0?b.auto:AUTO;if(a>0&&(at+1<F.length||LOOP))timer=setTimeout(()=>go(at+1),a*1000);}}
-function ease(k,t){{t=Math.max(0,Math.min(1,t));if(k==0)return t;if(k==2){{const c=1.6;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2);}}if(k==3)return t*t*t;if(k==4)return 1-Math.pow(1-t,3);if(k==5)return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;return t*t*(3-2*t);}}
-function put(c){{const s=Math.min(W/c.w,H/(c.w*H/W));cam.setAttribute('transform','translate('+W/2+' '+H/2+') scale('+s+') rotate('+(-c.a)+') translate('+(-c.cx)+' '+(-c.cy)+')');}}
-function go(i){{if(!F.length)return;if(i<0)i=0;if(i>=F.length)i=LOOP?0:F.length-1;const a=Object.assign({{}},cur),b=F[i],d=Math.max(.01,b.d)*1000,t0=performance.now(),run=++anim;
-let da=b.a-a.a;while(da>180)da-=360;while(da<-180)da+=360;const dist=Math.hypot(b.cx-a.cx,b.cy-a.cy),far=b.t==0?Math.min(dist/Math.max(a.w,b.w),2)*Math.max(-.9,Math.min(2,b.z/100)):0;
-at=i;show(i);clearTimeout(timer);svg.style.opacity=1;veil.style.opacity=0;
-function done(){{cur=Object.assign({{}},b);put(cur);svg.style.opacity=1;veil.style.opacity=0;later(b);}}
-if(b.t==4||b.d<=0){{done();return;}}
-function step(now){{if(run!=anim)return;const k=Math.min(1,(now-t0)/d),t=ease(b.e,k);
-if(b.t==2){{if(k<.5){{svg.style.opacity=1-2*k;}}else{{put(b);svg.style.opacity=2*k-1;}}}}
-else if(b.t==3){{if(k<.5){{veil.style.opacity=2*k;}}else{{put(b);veil.style.opacity=2-2*k;}}}}
-else{{const lift=Math.max(.1,1+far*Math.sin(Math.PI*t));cur={{cx:a.cx+(b.cx-a.cx)*t,cy:a.cy+(b.cy-a.cy)*t,w:Math.exp(Math.log(a.w)+(Math.log(b.w)-Math.log(a.w))*t)*lift,a:a.a+da*t}};put(cur);}}
-if(k<1)requestAnimationFrame(step);else done();}}
-requestAnimationFrame(step);}}
-const list=document.getElementById('list');
-F.forEach((f,i)=>{{if(!f.l)return;const d=document.createElement('div');d.textContent=(i+1)+'. '+(f.n||'Vista '+(i+1));d.onclick=e=>{{e.stopPropagation();list.style.display='none';go(i);}};list.appendChild(d);}});
-document.getElementById('m').onclick=e=>{{e.stopPropagation();list.style.display=list.style.display=='block'?'none':'block';}};
-if(MOUSE){{svg.addEventListener('wheel',e=>{{e.preventDefault();anim++;cur.w*=Math.exp(e.deltaY*.0015);put(cur);}},{{passive:false}});
-svg.addEventListener('mousedown',e=>{{drag={{x:e.clientX,y:e.clientY,c:Object.assign({{}},cur),moved:false}};}});
-window.addEventListener('mousemove',e=>{{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>4)drag.moved=true;if(!drag.moved)return;anim++;const r=svg.getBoundingClientRect(),s=Math.min(r.width/W,r.height/H)*Math.min(W/drag.c.w,H/(drag.c.w*H/W)),ang=drag.c.a*Math.PI/180;
-cur.cx=drag.c.cx-(dx*Math.cos(ang)-dy*Math.sin(ang))/s;cur.cy=drag.c.cy-(dx*Math.sin(ang)+dy*Math.cos(ang))/s;put(cur);}});
-window.addEventListener('mouseup',e=>{{setTimeout(()=>{{drag=null;}},0);}});}}
-document.addEventListener('keydown',e=>{{if(['ArrowRight','ArrowDown','PageDown',' ','Enter'].includes(e.key)){{go(at+1);e.preventDefault();}}else if(['ArrowLeft','ArrowUp','PageUp','Backspace'].includes(e.key)){{go(at-1);e.preventDefault();}}else if(e.key=='Home')go(0);else if(e.key=='End')go(F.length-1);else if(e.key=='f')full();else if(e.key=='n'||e.key=='N')toggleNotes();}});
-document.getElementById('s').addEventListener('click',e=>{{if(swiped||(drag&&drag.moved))return;go(e.shiftKey?at-1:at+1);}});
-// A swipe moves on (to the left) or back (to the right), on a touch screen.
-let tx=null,ty=null;
-svg.addEventListener('touchstart',e=>{{if(e.touches.length!=1){{tx=null;return;}}tx=e.touches[0].clientX;ty=e.touches[0].clientY;}},{{passive:true}});
-svg.addEventListener('touchend',e=>{{if(tx===null)return;const t=e.changedTouches[0],dx=t.clientX-tx,dy=t.clientY-ty;tx=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.4){{swiped=true;setTimeout(()=>{{swiped=false;}},400);go(dx<0?at+1:at-1);}}}},{{passive:true}});
-document.getElementById('p').onclick=e=>{{e.stopPropagation();go(at-1);}};
-document.getElementById('x').onclick=e=>{{e.stopPropagation();go(at+1);}};
-document.getElementById('o').onclick=e=>{{e.stopPropagation();toggleNotes();}};
-function full(){{if(!document.fullscreenElement)document.documentElement.requestFullscreen();else document.exitFullscreen();}}
-document.getElementById('f').onclick=e=>{{e.stopPropagation();full();}};
-// A link ending in #3 opens at the third view.
-let s0=(parseInt(location.hash.slice(1))||1)-1;if(s0<0||s0>=F.length)s0=0;
-if(F.length){{at=s0;cur=Object.assign({{}},F[s0]);}}
-put(cur);if(F.length){{show(at);later(F[at]);}}else n.textContent='';
-</script></body></html>
-"#,
-        loops = deck.loops,
-        frames = frames.join(","),
-        bar = deck.nav_bar,
-        list = deck.frame_list,
-        mouse = deck.mouse_nav,
-        auto = deck.auto_default.max(0.0),
-        prog = deck.progress,
-        notes = deck.html_notes,
-    )
+    crate::deckweb::html(tab, deck)
 }
 
 impl App {
     /// The deck of the document in view (made when first wanted).
-    fn deck(&self) -> Option<Deck> {
+    pub(crate) fn deck(&self) -> Option<Deck> {
         self.tab().map(|t| t.doc.deck.as_deref().cloned().unwrap_or_default())
     }
 
@@ -315,110 +343,35 @@ impl App {
         self.live_edit(label, |t| t.doc.deck = Some(Box::new(d.clone())));
     }
 
-    /// A new view: the part of the Lienzo in view now (or the rectangle `r`, on page `page`).
-    pub(crate) fn deck_add(&mut self, page: usize, r: Option<kurbo::Rect>) {
+    /// A new view of the whole Lienzo `page` (each layer as the Lienzo shows it), chosen.
+    pub(crate) fn deck_add(&mut self, page: usize) {
         let Some(mut d) = self.deck() else { return };
-        let Some(tab) = self.tab() else { return };
-        let rect = r.unwrap_or_else(|| {
-            let a = self.page_point(tab, self.canvas_rect.min).1;
-            let b = self.page_point(tab, self.canvas_rect.max).1;
-            kurbo::Rect::from_points(a, b)
-        });
-        let w = rect.width().max(rect.height() * d.aspect).max(20.0);
+        let Some(pg) = self.tab().and_then(|t| t.doc.pages.get(page)) else { return };
+        let w = crate::deckview::fit_width(pg, d.aspect);
         let n = d.frames.len() + 1;
-        d.frames.push(DeckFrame { name: format!("Vista {n}"), page, cx: rect.center().x, cy: rect.center().y, w, transition: d.default_transition, duration: d.default_duration, ease: d.default_ease, ..Default::default() });
+        d.frames.push(DeckFrame { name: format!("Vista {n}"), page, cx: pg.w / 2.0, cy: pg.h / 2.0, w, ..Default::default() });
         self.deck_sel = Some(d.frames.len() - 1);
+        crate::deckview::choose_layer(None);
         self.deck_set("Nueva vista", d);
     }
 
-    /// The Deck tool on the Lienzo: a drag draws a new view (in the presentation's proportions);
-    /// a click picks the view under it.
+    /// The Vistas tool on the Lienzo's place: its viewer (src/deckview.rs).
     pub(crate) fn deck_press(&mut self, page: usize, p: kurbo::Point) -> bool {
-        let Some(d) = self.deck() else { return false };
-        // The chosen view's handles first: a corner resizes it (the opposite corner stays, the
-        // presentation's proportions kept), the round one over it turns it.
-        if let (Some(i), Some(tab)) = (self.deck_sel.filter(|i| *i < d.frames.len()), self.tab()) {
-            let f = &d.frames[i];
-            if f.page == page {
-                let sp = crate::canvas::page_to_screen(tab, self.canvas_rect, page, p);
-                let a = crate::canvas::xf_to_screen(tab, self.canvas_rect, page);
-                let cs = corners(f, d.aspect);
-                let to_s = |q: kurbo::Point| {
-                    let s = a * q;
-                    Pos2::new(s.x as f32, s.y as f32)
-                };
-                if let Some(k) = (0..4).find(|k| to_s(cs[*k]).distance(sp) <= 8.0) {
-                    self.drag = crate::tools::Drag::DeckResize { page, index: i, anchor: cs[(k + 2) % 4], corner: k };
-                    return true;
-                }
-                if deck_turn_handle(f, d.aspect, a).distance(sp) <= 8.0 {
-                    let start = (p - kurbo::Point::new(f.cx, f.cy)).atan2().to_degrees();
-                    self.drag = crate::tools::Drag::DeckTurn { page, index: i, from: f.angle, start };
-                    return true;
-                }
-            }
-        }
-        // The topmost view under the point.
-        let hit = d.frames.iter().enumerate().rev().find(|(_, f)| {
-            if f.page != page {
-                return false;
-            }
-            let inv = (kurbo::Affine::translate((f.cx, f.cy)) * kurbo::Affine::rotate(f.angle.to_radians())).inverse() * p;
-            inv.x.abs() <= f.w / 2.0 && inv.y.abs() <= f.w / d.aspect / 2.0
-        });
-        if let Some((i, _)) = hit {
-            self.deck_sel = Some(i);
-            self.drag = crate::tools::Drag::DeckMove { page, index: i, start: p };
-            return true;
-        }
-        self.drag = crate::tools::Drag::DeckNew { page, start: p, cur: p };
-        true
+        let Some(tab) = self.tab() else { return false };
+        let pos = crate::canvas::page_to_screen(tab, self.canvas_rect, page, p);
+        self.deck_viewer_press(pos)
     }
 
-    /// The views over the Lienzo: each one's outline and number (the chosen one marked).
+    /// The Vistas tool's viewer over the Lienzo's place.
     pub(crate) fn deck_overlay(&self, painter: &egui::Painter, view: Rect) {
-        if self.persona != crate::app::Persona::Deck {
-            return;
-        }
-        let Some(tab) = self.tab() else { return };
-        let Some(d) = tab.doc.deck.as_deref() else { return };
-        for (i, f) in d.frames.iter().enumerate() {
-            let a = crate::canvas::xf_to_screen(tab, view, f.page);
-            let pts: Vec<Pos2> = corners(f, d.aspect).iter().map(|q| {
-                let s = a * *q;
-                Pos2::new(s.x as f32, s.y as f32)
-            }).collect();
-            let on = self.deck_sel == Some(i);
-            let col = if on { self.pal.accent } else { Color32::from_rgb(0xFF, 0x9F, 0x0A) };
-            for k in 0..4 {
-                painter.extend(egui::Shape::dashed_line(&[pts[k], pts[(k + 1) % 4]], egui::Stroke::new(if on { 2.0 } else { 1.4 }, col), 6.0, 4.0));
-            }
-            let badge = Rect::from_center_size(pts[0] + Vec2::new(12.0, 12.0), Vec2::new(22.0, 18.0));
-            painter.rect_filled(badge, 6.0, col);
-            painter.text(badge.center(), egui::Align2::CENTER_CENTER, format!("{}", i + 1), egui::FontId::proportional(11.5), Color32::WHITE);
-            // The chosen view's handles: its corners and, over it, the one that turns it.
-            if on {
-                for q in &pts {
-                    let r = Rect::from_center_size(*q, Vec2::splat(9.0));
-                    painter.rect_filled(r, 2.0, Color32::WHITE);
-                    painter.rect_stroke(r, 2.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Inside);
-                }
-                let top = Pos2::new((pts[0].x + pts[1].x) / 2.0, (pts[0].y + pts[1].y) / 2.0);
-                let h = deck_turn_handle(f, d.aspect, a);
-                painter.line_segment([top, h], egui::Stroke::new(1.2, col));
-                painter.circle_filled(h, 5.5, col);
-                painter.circle_stroke(h, 5.5, egui::Stroke::new(1.5, Color32::WHITE));
-            }
-        }
-        if let crate::tools::Drag::DeckNew { page, start, cur } = &self.drag {
-            let a = crate::canvas::xf_to_screen(tab, view, *page);
-            let (s, c) = (a * *start, a * *cur);
-            painter.rect_stroke(Rect::from_two_pos(Pos2::new(s.x as f32, s.y as f32), Pos2::new(c.x as f32, c.y as f32)), 2.0, egui::Stroke::new(1.5, self.pal.accent), egui::StrokeKind::Middle);
+        if self.deck_viewer_on() {
+            self.deck_viewer_paint(painter, view);
         }
     }
 
-    /// Deck's options: the views (their order, place, size, turn and flight), the
-    /// presentation's proportions, projecting it and exporting it as a web page.
+    /// Deck's options: the presentation (projecting it, exporting it, its proportions), the
+    /// views (their order, a new one, the chosen one deleted), with the Vistas tool the chosen
+    /// view's layers, and the chosen view's name, transition and notes.
     pub(crate) fn deck_options(&mut self, ui: &mut egui::Ui) {
         use crate::theme::{pslider, section};
         let pal = self.pal;
@@ -434,7 +387,6 @@ impl App {
         let mut remove_sel = false;
         let mut add_view = false;
         section(ui, &pal, "Presentación", None, |ui| {
-            crate::theme::note(ui, "Pon el contenido en el Lienzo y marca vistas: la cámara vuela de una a otra acercándose, girando y desplazándose. Con la herramienta Vistas, arrastra en el Lienzo para marcar una.");
             ui.horizontal_wrapped(|ui| {
                 if crate::dialogs_ui::primary(ui, &pal, "Presentar") {
                     present = true;
@@ -444,10 +396,10 @@ impl App {
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Página web…").tip("Un archivo HTML que cualquier navegador muestra igual: teclas, deslizar con el dedo, clic o la barra para avanzar").clicked() {
+                if ui.button("Página web…").tip("Dos páginas enlazadas: Control, para el presentador,\ny la presentación, en otra ventana").clicked() {
                     export = true;
                 }
-                if ui.button("PDF…").tip("Un PDF con una diapositiva por vista, en la proporción de la presentación").clicked() {
+                if ui.button("PDF…").tip("Una diapositiva por vista, con transiciones de PDF").clicked() {
                     export_pdf = true;
                 }
             });
@@ -470,44 +422,17 @@ impl App {
                 d.aspect = ratio as f64;
             }
             crate::theme::checkbox(ui, &mut d.loops, "Al terminar, volver al principio");
-            pslider(ui, "Avanzar sola cada", &mut d.auto_default, 0.0..=60.0, " s", 0, false).tip("Las vistas pasan solas a la siguiente tras este tiempo (cada vista puede tener el suyo). 0: esperan una tecla o un clic. La tecla A lo pausa al presentar");
+            pslider(ui, "Avanzar sola cada", &mut d.auto_default, 0.0..=60.0, " s", 0, false).tip("Las vistas pasan solas tras este tiempo (cada una puede tener el suyo).\n0: esperan una tecla o un clic");
             pslider(ui, "Tiempo previsto", &mut d.plan_minutes, 0.0..=180.0, " min", 0, false).tip("El reloj del presentador se pone ámbar y rojo al acercarse y pasar este tiempo. 0: sin plan");
             ui.label(RichText::new(crate::deckmore::total_text(&d)).size(11.0).color(pal.muted));
-        });
-        // The defaults for new views and the player's options.
-        crate::theme::fold_section(ui, &pal, "deck-defaults", "Transición por omisión", false, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Transición");
-                crate::theme::combo("deck-def-trans").selected_text(d.default_transition.name()).show_ui(ui, |ui| {
-                    for t in Transition::ALL {
-                        ui.selectable_value(&mut d.default_transition, t, t.name());
-                    }
-                });
-            });
-            pslider(ui, "Duración", &mut d.default_duration, 0.0..=6.0, " s", 1, false);
-            ui.horizontal(|ui| {
-                ui.label("Ritmo");
-                crate::theme::combo("deck-def-ease").selected_text(EASES[(d.default_ease as usize).min(EASES.len() - 1)]).show_ui(ui, |ui| {
-                    for (k, e) in EASES.iter().enumerate() {
-                        ui.selectable_value(&mut d.default_ease, k as u8, *e);
-                    }
-                });
-            });
-            if ui.button("Aplicar a todas las vistas").clicked() {
-                for f in &mut d.frames {
-                    f.transition = d.default_transition;
-                    f.duration = d.default_duration;
-                    f.ease = d.default_ease;
-                }
-            }
         });
         crate::theme::fold_section(ui, &pal, "deck-player", "Reproductor", false, |ui| {
             for (label, v, tip) in [
                 ("Barra de navegación", &mut d.nav_bar, "Anterior, siguiente y pantalla completa al pasar el puntero"),
                 ("Lista de vistas", &mut d.frame_list, "Un menú con las vistas para saltar a cualquiera"),
                 ("Zoom y desplazamiento con el ratón", &mut d.mouse_nav, "La rueda acerca y aleja; arrastrar mueve la vista"),
-                ("Barra de progreso", &mut d.progress, "Una línea fina abajo que avanza con las vistas, al presentar y en la página web"),
-                ("Notas en la página web", &mut d.html_notes, "La página lleva las notas de cada vista y la tecla N (o su botón) las muestra. Quien reciba el archivo podrá leerlas"),
+                ("Barra de progreso", &mut d.progress, "Una línea fina abajo que avanza con las vistas"),
+                ("Notas en la presentación web", &mut d.html_notes, "La ventana de la presentación muestra las notas con la tecla N (la página Control siempre las tiene)"),
             ] {
                 crate::theme::checkbox(ui, v, label).on_hover_text(tip);
             }
@@ -517,16 +442,25 @@ impl App {
             });
         });
         section(ui, &pal, "Vistas", None, |ui| {
-            crate::theme::note(ui, "Cada miniatura es una vista, en el orden en que se presentan. Un clic la elige, arrástrala para cambiarla de lugar y el botón derecho la duplica, la sube, la baja o la quita.");
             if d.frames.is_empty() {
-                crate::theme::empty_state(ui, &pal, "Ninguna vista todavía", "Arrastra con la herramienta Vistas en el Lienzo, o añade la parte que se ve ahora.");
+                crate::theme::empty_state(ui, &pal, "Ninguna vista todavía", "Crea una con «Nueva vista».");
             } else {
                 present_from = self.deck_strip_card(ui, &mut d);
             }
-            if ui.button("+ Vista de lo que se ve").tip("Una vista con la parte del Lienzo que se ve ahora").clicked() {
-                add_view = true;
-            }
+            ui.horizontal(|ui| {
+                if ui.button("Nueva vista").tip("Una vista de todo el Lienzo").clicked() {
+                    add_view = true;
+                }
+                let can = self.deck_sel.is_some_and(|i| i < d.frames.len());
+                if ui.add_enabled(can, egui::Button::new("Borrar vista")).tip("Borra la vista elegida").clicked() {
+                    remove_sel = true;
+                }
+            });
         });
+        // The chosen view's layers: with the Vistas tool, which show and how large.
+        if self.tool() == crate::tools::Tool::Deck {
+            section(ui, &pal, "Capas", None, |ui| self.deck_layers_card(ui, &mut d));
+        }
         if let Some(i) = self.deck_sel.filter(|i| *i < d.frames.len()) {
             section(ui, &pal, "Vista elegida", None, |ui| {
                 let f = &mut d.frames[i];
@@ -534,17 +468,9 @@ impl App {
                     crate::theme::fit_label(ui, 48.0, "Nombre");
                     ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(ui.available_width()).hint_text(format!("Vista {}", i + 1)));
                 });
-                egui::Grid::new("deck-frame").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                    for (label, v) in [("X", &mut f.cx), ("Y", &mut f.cy), ("Ancho", &mut f.w)] {
-                        ui.label(label);
-                        crate::theme::num_field!(ui, v, ui.add(crate::units::Num::new(v).speed(1.0).max_decimals(1).suffix(" pt")));
-                        ui.end_row();
-                    }
-                });
-                pslider(ui, "Giro", &mut f.angle, -180.0..=180.0, "°", 0, false).tip("La cámara gira para mostrarla derecha");
                 ui.horizontal(|ui| {
                     ui.label("Transición");
-                    crate::theme::combo("deck-trans").selected_text(f.transition.name()).show_ui(ui, |ui| {
+                    crate::theme::combo("deck-trans").width((ui.available_width() - 4.0).max(90.0)).selected_text(f.transition.name()).show_ui(ui, |ui| {
                         for t in Transition::ALL {
                             ui.selectable_value(&mut f.transition, t, t.name());
                         }
@@ -556,7 +482,7 @@ impl App {
                 ui.add_enabled_ui(f.transition == Transition::Flight, |ui| {
                     pslider(ui, "Alejamiento", &mut f.zoom, -90.0..=200.0, " %", 0, false).tip("Cuánto se aleja (o se acerca, en negativo) la cámara a mitad del vuelo");
                 });
-                ui.add_enabled_ui(matches!(f.transition, Transition::Flight | Transition::Direct), |ui| {
+                ui.add_enabled_ui(!matches!(f.transition, Transition::Cut | Transition::Bounce), |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Ritmo");
                         crate::theme::combo("deck-ease").selected_text(EASES[(f.ease as usize).min(EASES.len() - 1)]).show_ui(ui, |ui| {
@@ -570,23 +496,9 @@ impl App {
                 pslider(ui, "Avanzar sola a los", &mut f.auto, 0.0..=60.0, " s", 0, false).tip("0: espera a una tecla o un clic");
                 ui.label(RichText::new("Notas").size(11.0).color(pal.muted));
                 ui.add(egui::TextEdit::multiline(&mut f.notes).desired_rows(2).desired_width(f32::INFINITY));
-                if ui.button("Tomar la parte que se ve").tip("La vista pasa a ser la parte del Lienzo que se ve ahora").clicked() {
-                    if let Some(tab) = self.tab() {
-                        let a = self.page_point(tab, self.canvas_rect.min).1;
-                        let b = self.page_point(tab, self.canvas_rect.max).1;
-                        let r = kurbo::Rect::from_points(a, b);
-                        f.cx = r.center().x;
-                        f.cy = r.center().y;
-                        f.w = r.width().max(r.height() * d.aspect);
-                        f.page = page;
-                    }
-                }
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Duplicar").tip("Una copia de esta vista justo después").clicked() {
                         dup_sel = true;
-                    }
-                    if ui.button("Quitar").tip("Quita esta vista de la presentación").clicked() {
-                        remove_sel = true;
                     }
                     if ui.button("Presentar desde aquí").tip("Empieza la presentación en esta vista").clicked() {
                         present_from = Some(i);
@@ -602,14 +514,15 @@ impl App {
         if remove_sel {
             if let Some(i) = self.deck_sel.filter(|i| *i < d.frames.len()) {
                 d.frames.remove(i);
-                self.deck_sel = None;
+                self.deck_sel = if d.frames.is_empty() { None } else { Some(i.min(d.frames.len() - 1)) };
+                crate::deckview::choose_layer(None);
             }
         }
         if d != before {
-            self.deck_set("Vistas", d.clone());
+            self.deck_set(if remove_sel { "Borrar vista" } else { "Vistas" }, d.clone());
         }
         if add_view {
-            self.deck_add(page, None);
+            self.deck_add(page);
         }
         if present {
             self.deck_start(0);
@@ -636,28 +549,41 @@ impl App {
         let Some(d) = self.deck() else { return };
         let now = self.graph.now;
         if d.frames.is_empty() {
-            self.notify("Marca al menos una vista para presentar.", now);
+            self.notify("Crea al menos una vista para presentar.", now);
             return;
         }
-        let f = &d.frames[at.min(d.frames.len() - 1)];
-        self.deck_show = Some(Show { at: at.min(d.frames.len() - 1), from: Cam::of(f), started: now - 10.0, pages: vec![], sharp: None, more: crate::deckmore::ShowMore::default() });
+        let at = at.min(d.frames.len() - 1);
+        let looks = self.deck_looks(&d);
+        let f = &d.frames[at];
+        self.deck_show = Some(Show { at, from: Cam::of(f), from_look: None, from_at: at, started: now - 10.0, texes: HashMap::new(), sharp: vec![], looks, more: crate::deckmore::ShowMore::default() });
+    }
+
+    /// Each view's look on its Lienzo.
+    pub(crate) fn deck_looks(&self, d: &Deck) -> Vec<Look> {
+        let Some(tab) = self.tab() else { return vec![] };
+        let last = tab.doc.pages.len().saturating_sub(1);
+        d.frames.iter().map(|f| tab.doc.pages.get(f.page.min(last)).map(|pg| crate::deckview::look_of(f, pg)).unwrap_or(Look { cam: Cam::of(f), layers: vec![] })).collect()
     }
 
     fn deck_export(&mut self) {
         let now = self.graph.now;
         let Some(tab) = self.tab() else { return };
         let d = tab.doc.deck.as_deref().cloned().unwrap_or_default();
+        if d.frames.is_empty() {
+            self.notify("Crea al menos una vista para exportar.", now);
+            return;
+        }
         let page = tab.doc.html_safe_title();
         let text = html(tab, &d);
         let Some(path) = crate::fileio::pick_save(&page, "html") else { return };
         match std::fs::write(&path, text) {
-            Ok(()) => self.notify("Presentación guardada como página web.", now),
+            Ok(()) => self.notify("Presentación guardada como página web: se abre en Control y abre la presentación en otra ventana.", now),
             Err(e) => self.notify(format!("No se pudo guardar: {e}"), now),
         }
     }
 
-    /// The presentation over everything, while it's shown: the camera flying between the views;
-    /// the arrows, space, a click and the wheel move on, Esc ends it.
+    /// The presentation over everything, while it's shown: the camera flying between the views
+    /// or the transitions; the arrows, space, a click and the wheel move on, Esc ends it.
     pub(crate) fn deck_show_ui(&mut self, ctx: &egui::Context) {
         let Some(mut show) = self.deck_show.take() else { return };
         let Some(d) = self.deck() else { return };
@@ -666,28 +592,29 @@ impl App {
         }
         let now = ctx.input(|i| i.time);
         let screen = ctx.content_rect();
-        let target = &d.frames[show.at.min(d.frames.len() - 1)];
+        let n_frames = d.frames.len();
+        show.at = show.at.min(n_frames - 1);
+        if show.looks.len() != n_frames {
+            show.looks = self.deck_looks(&d);
+        }
+        let last_page = self.tab().map(|t| t.doc.pages.len().saturating_sub(1)).unwrap_or(0);
+        let target = &d.frames[show.at];
+        let page = target.page.min(last_page);
+        let from_page = d.frames.get(show.from_at).map(|f| f.page.min(last_page)).unwrap_or(page);
         let instant = target.duration <= 0.0 || target.transition == Transition::Cut;
         let k = if instant { 1.0 } else { ((now - show.started) / target.duration).clamp(0.0, 1.0) };
-        // Fades keep the camera still and change the view halfway; flights fly, straight ones
-        // without going out.
-        let cam = match target.transition {
-            Transition::Fade | Transition::FadeBlack | Transition::Cut => {
-                if k < 0.5 && !instant {
-                    show.from
-                } else {
-                    Cam::of(target)
-                }
-            }
-            Transition::Direct => Cam::lerp(show.from, Cam::of(target), ease(target.ease, k), 0.0),
-            Transition::Flight => Cam::lerp(show.from, Cam::of(target), ease(target.ease, k), target.zoom),
-        };
-        let fade = match target.transition {
-            Transition::Fade | Transition::FadeBlack if !instant => (1.0 - (2.0 * k - 1.0).abs()) as f32,
-            _ => 0.0,
-        };
+        let e = ease(target.ease, k);
         let resting = k >= 1.0;
-        let n_frames = d.frames.len();
+        // Flights fly (straight ones without going out) over one Lienzo; the rest work on the
+        // pictures of the two views.
+        let camera_way = target.transition.camera() && from_page == page;
+        let cam = if camera_way && !resting {
+            Cam::lerp(show.from, Cam::of(target), e, if target.transition == Transition::Flight { target.zoom } else { 0.0 })
+        } else {
+            Cam::of(target)
+        };
+        let to_look = show.looks.get(show.at).cloned().unwrap_or(Look { cam: Cam::of(target), layers: vec![] });
+        let look_now = if camera_way && !resting { crate::deckview::lerp_look(show.from_look.as_ref().unwrap_or(&to_look), &to_look, cam, e) } else { to_look.clone() };
         // The clock starts with the first view shown.
         if show.more.t0 < 0.0 {
             show.more.t0 = now;
@@ -760,81 +687,56 @@ impl App {
                 next = None;
             }
         }
-        let page = target.page.min(self.tab().map(|t| t.doc.pages.len().saturating_sub(1)).unwrap_or(0));
-        // The Lienzo drawn once, for the flights (as sharp as a large texture allows); with the
-        // console or the overview, every Lienzo the views are on.
+        // The Lienzos drawn for the flights; with the console or the overview, every Lienzo the
+        // views are on.
         let mut needed = vec![page];
         if show.more.presenter || show.more.overview {
-            let last = self.tab().map(|t| t.doc.pages.len().saturating_sub(1)).unwrap_or(0);
-            needed.extend(d.frames.iter().map(|f| f.page.min(last)));
+            needed.extend(d.frames.iter().map(|f| f.page.min(last_page)));
         }
-        for page in needed {
-            if show.pages.len() <= page {
-                show.pages.resize_with(page + 1, || None);
-            }
-            if show.pages[page].is_none() {
-                if let Some(tab) = self.tab() {
-                    let pg = &tab.doc.pages[page];
-                    let scale = (crate::memoria::sharp_side() / pg.w.max(pg.h).max(1.0)).min(4.0);
-                    let ctxr = crate::render::Ctx { doc: &tab.doc, fonts: &self.fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(page as u32 + 1)), grid: None, stitches: false };
-                    if let Some(pm) = crate::render::render_page_image(&ctxr, pg, scale, false) {
-                        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
-                        show.pages[page] = Some((ctx.load_texture(format!("deck-page-{page}"), img, egui::TextureOptions::LINEAR), scale));
-                    }
+        let side = crate::memoria::sharp_side().min(4096.0);
+        for p in needed {
+            if let std::collections::hash_map::Entry::Vacant(v) = show.texes.entry(p) {
+                if let Some(t) = self.deck_texes(ctx, p, side) {
+                    v.insert(t);
                 }
             }
         }
-        // At rest, the view drawn sharp at the screen's size (unless the console or a black
-        // screen cover it).
+        // A view drawn whole at the screen's size (the last few are kept).
+        let ppp = ctx.pixels_per_point();
+        let (pw, ph) = ((screen.width() * ppp).max(2.0) as u32, (screen.height() * ppp).max(2.0) as u32);
+        let sharp_of = |i: usize, show: &mut Show| -> Option<egui::TextureHandle> {
+            if let Some((_, t)) = show.sharp.iter().find(|(j, _)| *j == i) {
+                return Some(t.clone());
+            }
+            let pm = self.deck_compose(&d, d.frames.get(i)?, pw, ph)?;
+            let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+            let t = ctx.load_texture(format!("deck-sharp-{i}"), img, egui::TextureOptions::LINEAR);
+            show.sharp.push((i, t.clone()));
+            if show.sharp.len() > 4 {
+                let _ = show.sharp.remove(0);
+            }
+            Some(t)
+        };
         let showing_slide = !show.more.presenter && !show.more.black;
-        if showing_slide && resting && show.sharp.as_ref().is_none_or(|(i, _)| *i != show.at) {
-            if let Some(tab) = self.tab() {
-                let pg = &tab.doc.pages[page];
-                let ppp = ctx.pixels_per_point() as f64;
-                let (w, h) = ((screen.width() as f64 * ppp) as u32, (screen.height() as f64 * ppp) as u32);
-                if let Some(mut pm) = tiny_skia::Pixmap::new(w.max(2), h.max(2)) {
-                    pm.fill(tiny_skia::Color::from_rgba8(17, 17, 17, 255));
-                    let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, h as f32));
-                    let xf = Cam::of(target).to_screen(r, d.aspect);
-                    let ctxr = crate::render::Ctx { doc: &tab.doc, fonts: &self.fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(page as u32 + 1)), grid: None, stitches: false };
-                    crate::render::render_page(&ctxr, pg, &mut pm, xf, true);
-                    let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
-                    show.sharp = Some((show.at, ctx.load_texture("deck-sharp", img, egui::TextureOptions::LINEAR)));
-                }
-            }
-        }
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("deck-show"));
         let painter = ctx.layer_painter(layer);
-        painter.rect_filled(screen, 0.0, if show.more.black { Color32::BLACK } else { Color32::from_rgb((d.background.r * 255.0) as u8, (d.background.g * 255.0) as u8, (d.background.b * 255.0) as u8) });
-        match (&show.sharp, resting) {
-            _ if !showing_slide => {}
-            (Some((i, tex)), true) if *i == show.at => {
-                painter.image(tex.id(), screen, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-            }
-            _ => {
-                if let Some(Some((tex, scale))) = show.pages.get(page) {
-                    if let Some(tab) = self.tab() {
-                        let pg = &tab.doc.pages[page];
-                        let xf = cam.to_screen(screen, d.aspect);
-                        let q = |x: f64, y: f64| {
-                            let p = xf * kurbo::Point::new(x, y);
-                            Pos2::new(p.x as f32, p.y as f32)
-                        };
-                        let mut mesh = egui::Mesh::with_texture(tex.id());
-                        let _ = scale;
-                        for (p, uv) in [(q(0.0, 0.0), Pos2::new(0.0, 0.0)), (q(pg.w, 0.0), Pos2::new(1.0, 0.0)), (q(pg.w, pg.h), Pos2::new(1.0, 1.0)), (q(0.0, pg.h), Pos2::new(0.0, 1.0))] {
-                            mesh.vertices.push(egui::epaint::Vertex { pos: p, uv, color: Color32::WHITE });
-                        }
-                        mesh.indices.extend([0, 1, 2, 0, 2, 3]);
-                        painter.add(egui::Shape::mesh(mesh));
-                    }
+        painter.rect_filled(screen, 0.0, if show.more.black { Color32::BLACK } else { crate::deckmore::bg_color(&d) });
+        if showing_slide {
+            if resting {
+                if let Some(t) = sharp_of(show.at, &mut show) {
+                    painter.image(t.id(), screen, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                }
+            } else if camera_way {
+                if let Some(t) = show.texes.get(&page) {
+                    crate::deckview::draw_look(&painter.with_clip_rect(screen), screen, &look_now, d.aspect, t, 1.0);
+                }
+            } else {
+                let from = sharp_of(show.from_at, &mut show);
+                let to = sharp_of(show.at, &mut show);
+                if let (Some(a), Some(b)) = (from, to) {
+                    crate::deckview::draw_transition(&painter.with_clip_rect(screen), screen, target.transition, k as f32, e as f32, &a, &b);
                 }
             }
-        }
-        // A fade: the view goes dim (to black, or behind the next one) halfway.
-        if fade > 0.0 && showing_slide {
-            let bg = if target.transition == Transition::FadeBlack { Color32::BLACK } else { Color32::from_rgb((d.background.r * 255.0) as u8, (d.background.g * 255.0) as u8, (d.background.b * 255.0) as u8) };
-            painter.rect_filled(screen, 0.0, bg.gamma_multiply(fade.clamp(0.0, 1.0)));
         }
         // Where it is, faintly, at the bottom, and the thin line of how far it has gone.
         if showing_slide {
@@ -851,12 +753,14 @@ impl App {
             ui.allocate_exact_size(screen.size(), egui::Sense::click());
         });
         // The presenter's console or the overview of all the views, over everything.
+        let pages: Vec<usize> = d.frames.iter().map(|f| f.page.min(last_page)).collect();
+        let scene = crate::deckmore::Scene { texes: &show.texes, looks: &show.looks, pages: &pages };
         let acts = if show.more.black {
             vec![]
         } else if show.more.presenter {
-            crate::deckmore::console(ctx, screen, &self.pal, &d, show.at.min(n_frames - 1), &cam, &show.pages, &show.more, now - show.more.t0, next_in)
+            crate::deckmore::console(ctx, screen, &self.pal, &d, show.at, &look_now, &scene, &show.more, now - show.more.t0, next_in)
         } else if show.more.overview {
-            crate::deckmore::overview(ctx, screen, &d, show.at.min(n_frames - 1), &show.pages)
+            crate::deckmore::overview(ctx, screen, &d, show.at, &scene)
         } else {
             vec![]
         };
@@ -877,42 +781,29 @@ impl App {
                 A::NotesSmaller => show.more.notes_size = (show.more.notes_size - 2.0).max(10.0),
             }
         }
-        // Moving on (after drawing, so a view never shows a frame ahead of its flight).
+        // Moving on (after drawing, so a view never shows a frame ahead of its way).
+        let mut go_to = None;
         if let Some(step) = next {
             let n = n_frames as isize;
             let mut to = show.at as isize + step;
             if to >= n {
                 to = if d.loops { 0 } else { n - 1 };
             }
-            let to = to.max(0) as usize;
-            if to != show.at {
-                show.from = cam;
-                show.at = to;
-                show.started = now;
-                show.sharp = None;
-            }
+            go_to = Some(to.max(0) as usize);
         }
-        if let Some(j) = jump.filter(|j| *j < n_frames && *j != show.at) {
+        if let Some(j) = jump.filter(|j| *j < n_frames) {
+            go_to = Some(j);
+        }
+        if let Some(to) = go_to.filter(|to| *to != show.at) {
             show.from = cam;
-            show.at = j;
+            show.from_look = Some(look_now);
+            show.from_at = show.at;
+            show.at = to;
             show.started = now;
-            show.sharp = None;
         }
         ctx.request_repaint();
         self.deck_show = Some(show);
     }
-}
-
-/// Where a view's turning handle sits on the screen: over the middle of its top edge.
-fn deck_turn_handle(f: &DeckFrame, aspect: f64, a: kurbo::Affine) -> Pos2 {
-    let hh = f.w / aspect.max(0.1) / 2.0;
-    let at = kurbo::Affine::translate((f.cx, f.cy)) * kurbo::Affine::rotate(f.angle.to_radians());
-    let top = a * (at * kurbo::Point::new(0.0, -hh));
-    let c = a * kurbo::Point::new(f.cx, f.cy);
-    let v = top - c;
-    let len = v.hypot().max(1e-6);
-    let p = top + v * (22.0 / len);
-    Pos2::new(p.x as f32, p.y as f32)
 }
 
 impl Document {
@@ -928,7 +819,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flights_and_page() {
+    fn flights() {
         let a = Cam { cx: 0.0, cy: 0.0, w: 100.0, angle: 170.0 };
         let b = Cam { cx: 100.0, cy: 0.0, w: 400.0, angle: -170.0 };
         let m = Cam::lerp(a, b, 0.5, 50.0);
@@ -938,9 +829,5 @@ mod tests {
         assert!((Cam::lerp(a, b, 0.5, 0.0).w - 200.0).abs() < 1e-6);
         assert!((ease(1, 0.5) - 0.5).abs() < 1e-9);
         assert!(EASES.iter().enumerate().all(|(k, _)| (ease(k as u8, 1.0) - 1.0).abs() < 1e-9 && ease(k as u8, 0.0).abs() < 1e-9));
-        let tab = crate::app::DocTab::new(crate::sample::sample_document(), None);
-        let d = Deck { frames: vec![DeckFrame { name: "Uno".into(), cx: 100.0, cy: 100.0, ..Default::default() }], ..Default::default() };
-        let page = html(&tab, &d);
-        assert!(page.contains("<svg") && page.contains("const F=[{cx:100.000") && page.contains("t:0") && page.contains("MOUSE=true"));
     }
 }

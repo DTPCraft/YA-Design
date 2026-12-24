@@ -862,6 +862,42 @@ Todo hecho: prueba general 624 de 624, anchos 0 de 1672.
 
 Todo hecho: prueba general 630 de 630, anchos 0 de 1672.
 
+## Pedidos del 24 de diciembre de 2026 (hechos el mismo día)
+
+- Listas con chevrón: el chevrón de Familia, Tamaño, Interletraje, Espaciado, Interlineado y
+  Línea base va dentro de la misma caja que su campo, como el del subtipo; todas las listas de la
+  aplicación usan el mismo chevrón. La lista de fuentes vuelve a abrirse después de elegir una.
+- Interletraje: lista con Métrico (el de la fuente), Óptico (calculado con la forma de las
+  letras, src/optkern.rs) y Ninguno, en Carácter y en los estilos de carácter.
+- Deck: solo Selección (la herramienta de partida, que muestra el Lienzo entero), Vistas, Mano y
+  Zoom. Vistas muestra la vista elegida: se arrastra dentro de ella la vista o la capa elegida y
+  se acerca con pellizco o ⌘ y la rueda. «Capas» lista las capas del documento con su visibilidad
+  (ojo) y su acercamiento propio en cada vista. «Nueva vista» y «Borrar vista» en la misma línea;
+  sin «Transición por omisión» ni X, Y, Ancho y Giro. Transiciones nuevas: Giro 360°, Rebote,
+  Temblor, Desleído de tinta, Trama de semitonos, Barrido, Círculo, Persianas, Empujar, Cubrir,
+  Acercar y Píxeles. El PDF usa las transiciones estándar del formato y se abre a pantalla
+  completa; la web son dos páginas enlazadas: «Control» (vista actual, anterior y siguiente,
+  notas, reloj, pantalla completa) y la presentación en otra ventana. Límite: la web toma el
+  Lienzo de la primera vista.
+- Texto: con un texto elegido, la herramienta Texto ya no muestra la sección Trazado (está en la
+  herramienta Trazado). Al redimensionar un texto artístico en el Lienzo, su escala pasa a su
+  tamaño de letra, así que Tamaño muestra el tamaño real (estirado, también su escala horizontal).
+  Los nodos por carácter (Selección · nodos) eligen cada letra; el doble clic en su nodo muestra
+  su caja para escalarla, girarla o inclinarla sola.
+- Rellenos del texto (herramienta Relleno): «Relleno texto 1» es el color de las letras y
+  «Relleno texto 2…» los rellenos añadidos sobre ellas; «Fondo marco 1» es el fondo de la caja y
+  «Fondo marco 2…» los fondos añadidos encima. «+ Añadir relleno» es una lista con «Relleno de
+  texto» y «Fondo de marco»; los fondos se suben, bajan y quitan, y salen en PDF.
+- Degradados: el clic en un paso abre la paleta Color de siempre con el color del paso (sin
+  tarjetas ni paletas aparte); su posición y Quitar siguen en la lista de colores de Relleno.
+- «Ningún color» en la paleta Color para cualquier relleno de un texto (sus letras, los rellenos
+  sobre ellas y los fondos de la caja).
+- Chart: la leyenda puede ir arriba o abajo en un extremo (izquierda o derecha) o dentro del área
+  de datos en una de sus esquinas, sobre un recuadro propio, y se desplaza con X e Y (o
+  arrastrándola) con un botón para volver a su sitio.
+
+Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

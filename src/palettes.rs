@@ -409,6 +409,10 @@ pub enum LookPick {
     Extra(usize),
     /// A text's letters' own stroke (the Trazado tool's «Trazado de las letras»).
     Letters,
+    /// A text's letters' own colour («Relleno texto 1»).
+    TextInk,
+    /// One of a text frame's other backgrounds («Fondo marco 2»…): its place in them.
+    Back(usize),
 }
 
 /// What a fill is, in words (Uniforme, Lineal...).
@@ -617,9 +621,99 @@ impl App {
         }
     }
 
+    /// A text's letters' colour («Relleno texto 1») or one of its frame's other backgrounds
+    /// («Fondo marco 2»…) chosen in the Relleno tool's stack: the text and what it is now.
+    pub(crate) fn text_fill_target(&self) -> Option<(u64, LookPick, Paint)> {
+        let (id, pick) = self.look_sel?;
+        let n = self.tab()?.first_selected()?;
+        let Kind::Text(t) = &n.kind else { return None };
+        if n.id != id {
+            return None;
+        }
+        match pick {
+            LookPick::TextInk => {
+                let ink = self.tab()?.doc.story(t.story).and_then(|s| s.paras.first()).and_then(|p| p.runs.first()).map(|r| r.fmt.color).unwrap_or(Rgba::BLACK);
+                Some((id, pick, if ink.a <= 0.0 { Paint::None } else { Paint::Solid(ink) }))
+            }
+            LookPick::Back(k) => t.opts.backs.get(k).map(|p| (id, pick, p.clone())),
+            _ => None,
+        }
+    }
+
+    /// A text's letters' colour (its first character's).
+    pub(crate) fn text_ink(&self, id: u64) -> Option<Rgba> {
+        let tab = self.tab()?;
+        let Kind::Text(t) = &tab.doc.get(id)?.kind else { return None };
+        tab.doc.story(t.story).and_then(|s| s.paras.first()).and_then(|p| p.runs.first()).map(|r| r.fmt.color)
+    }
+
+    /// Whether the fill the palettes edit now is one of a text's (its letters' or its frame's):
+    /// those can be «Ningún color» too.
+    pub(crate) fn text_fill_chosen(&self) -> bool {
+        if self.pixel_paints() || self.color_target != crate::app::ColorTarget::Fill {
+            return false;
+        }
+        let Some(tab) = self.tab() else { return false };
+        tab.text.is_some() || tab.first_selected().is_some_and(|n| matches!(n.kind, Kind::Text(_)))
+    }
+
+    /// «Ningún color» for the text fill being edited: the one chosen in Relleno's list (the
+    /// letters' colour, a fill over them, a frame background), the typed letters' colour, or
+    /// else the chosen texts' letters' colour.
+    pub(crate) fn text_fill_none(&mut self) {
+        if let Some((id, k, Appearance::Fill(_))) = self.look_target(true) {
+            self.edit("Ningún color", |t| {
+                if let Some(a) = t.doc.get_mut(id).and_then(|n| n.appearance.get_mut(k)) {
+                    *a = Appearance::Fill(Paint::None);
+                }
+            });
+            return;
+        }
+        if let Some((id, pick, _)) = self.text_fill_target() {
+            self.set_text_fill(id, pick, Paint::None);
+            return;
+        }
+        // The frame's own background chosen in Relleno's list («Fondo marco 1»).
+        let own = matches!(self.look_sel, Some((id, LookPick::Fill)) if self.tab().and_then(|t| t.first_selected()).is_some_and(|n| n.id == id && matches!(n.kind, Kind::Text(_))));
+        if own && self.tab().is_some_and(|t| t.text.is_none()) {
+            let ids = self.tab().map(|t| t.sel.clone()).unwrap_or_default();
+            self.set_fill(&ids, Paint::None);
+            return;
+        }
+        self.format_text_with("Color de texto", &|f| f.color.a = 0.0, false);
+    }
+
+    /// Puts `p` on what `text_fill_target` names: the letters' colour (none: no ink) or the frame's
+    /// background.
+    pub(crate) fn set_text_fill(&mut self, id: u64, pick: LookPick, p: Paint) {
+        match pick {
+            LookPick::TextInk => {
+                // None: the letters keep their colour, with no opacity (no ink).
+                let c = match &p {
+                    Paint::None => Rgba { a: 0.0, ..self.text_ink(id).unwrap_or(Rgba::BLACK) },
+                    other => other.main_color().unwrap_or(Rgba::BLACK),
+                };
+                self.format_text_with("Color de texto", &move |f| f.color = c, true);
+            }
+            LookPick::Back(k) => {
+                self.live_edit("Fondo del marco", |t| {
+                    if let Some(Kind::Text(tx)) = t.doc.get_mut(id).map(|n| &mut n.kind) {
+                        if let Some(b) = tx.opts.backs.get_mut(k) {
+                            *b = p.clone();
+                        }
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
     /// The fill being edited: the first selected shape's (or text frame's), or the default.
     fn current_fill(&self) -> (Vec<u64>, Paint) {
         if let Some((id, _, Appearance::Fill(p))) = self.look_target(true) {
+            return (vec![id], p);
+        }
+        if let Some((id, _, p)) = self.text_fill_target() {
             return (vec![id], p);
         }
         let Some(tab) = self.tab() else { return (vec![], self.fill.clone()) };
@@ -639,6 +733,10 @@ impl App {
                     *a = Appearance::Fill(p.clone());
                 }
             });
+            return;
+        }
+        if let Some((id, pick, _)) = self.text_fill_target() {
+            self.set_text_fill(id, pick, p);
             return;
         }
         self.fill = p.clone();
@@ -681,21 +779,32 @@ impl App {
         let fill = fill.clone();
         let mut p = fill.clone();
         let mut kind = fill_kind(&p);
+        // A text's letters' own colour is one colour or none: the other kinds go on a fill over
+        // the letters («Relleno de texto»), so they're dimmed for it.
+        let only_flat = matches!(self.text_fill_target(), Some((_, LookPick::TextInk, _)));
+        // A text's fills can be «Ningún color» in the Color palette.
+        let none_ok = self.text_fill_chosen();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
             for (i, name) in FILL_KINDS.iter().enumerate() {
+                let usable = !only_flat || i <= 1;
                 let preview = convert(&fill, i);
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(48.0, 46.0), egui::Sense::click());
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(48.0, 46.0), if usable { egui::Sense::click() } else { egui::Sense::hover() });
                 let on = kind == i;
                 if on {
                     ui.painter().rect_filled(r, 6.0, pal.sel);
-                } else if resp.hovered() {
+                } else if resp.hovered() && usable {
                     ui.painter().rect_filled(r, 6.0, pal.hover);
                 }
                 let chip = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 15.0), Vec2::new(26.0, 20.0));
-                crate::theme::paint_chip(ui.painter(), chip, &preview, 4.0);
-                ui.painter().text(egui::pos2(r.center().x, r.bottom() - 9.0), egui::Align2::CENTER_CENTER, *name, egui::FontId::proportional(9.5), if on { pal.ink } else { pal.muted });
-                if resp.tip(*name).clicked() && !on {
+                let mut painter = ui.painter().clone();
+                if !usable {
+                    painter.multiply_opacity(0.35);
+                }
+                crate::theme::paint_chip(&painter, chip, &preview, 4.0);
+                painter.text(egui::pos2(r.center().x, r.bottom() - 9.0), egui::Align2::CENTER_CENTER, *name, egui::FontId::proportional(9.5), if on { pal.ink } else { pal.muted });
+                let resp = if usable { resp.tip(*name) } else { resp.tip("Para las letras: añade un «Relleno de texto»") };
+                if resp.clicked() && !on && usable {
                     kind = i;
                 }
             }
@@ -711,12 +820,20 @@ impl App {
             Paint::Solid(c) => {
                 ui.horizontal(|ui| {
                     ui.label("Color");
-                    color_button(ui, c);
+                    if none_ok {
+                        crate::colorui::edit_or_none(ui, c);
+                    } else {
+                        color_button(ui, c);
+                    }
                     let mut a = c.a * 100.0;
                     if crate::theme::num_field!(ui, &mut a, 0.0..=100.0, ui.add(crate::units::Num::new(&mut a).range(0.0..=100.0).suffix(" %"))).changed() {
                         c.a = a / 100.0;
                     }
                 });
+                // «Ningún color» chosen in the Color palette: no fill.
+                if none_ok && c.a <= 0.0 && fill_kind(&fill) == 1 && fill.main_color().is_some_and(|f| f.a > 0.0) {
+                    p = Paint::None;
+                }
             }
             Paint::Mesh(m) => {
                 let max = crate::model::MESH_MAX;

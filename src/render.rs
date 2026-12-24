@@ -718,6 +718,10 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
             let frame_path = if n.vfx.warps() { n.vfx.warp_path(&frame_path, rect) } else { frame_path };
             if let Some(rpath) = to_skia_path(&frame_path) {
                 crate::paints::fill_path(target, &rpath, &frame_path, &tdata.fill, rect, fx, clip);
+                // The frame's other backgrounds, over its own («Fondo marco 2»…).
+                for back in &tdata.opts.backs {
+                    crate::paints::fill_path(target, &rpath, &frame_path, back, rect, fx, clip);
+                }
             }
             if n.vfx.warps() {
                 if let Some(fl) = ctx.layouts.get(&tdata.story).and_then(|l| l.frame(n.id)) {

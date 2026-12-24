@@ -136,9 +136,11 @@ impl App {
             let combo_w = (kern_room - ui.spacing().item_spacing.x - 44.0 - crate::presetfield::CHEVRON_W - crate::presetfield::TIGHT - ui.spacing().item_spacing.x).clamp(66.0, 84.0);
             crate::theme::combo("kerning").width(combo_w).selected_text(match v.kerning {
                 Kerning::None => "Ninguno",
-                _ => "Métrico",
+                Kerning::Optical => "Óptico",
+                Kerning::Metrics => "Métrico",
             }).show_ui(ui, |ui| {
                 ui.selectable_value(&mut v.kerning, Kerning::Metrics, "Métrico").tip("Los pares de la fuente");
+                ui.selectable_value(&mut v.kerning, Kerning::Optical, "Óptico").tip("Calculado con la forma de las letras");
                 ui.selectable_value(&mut v.kerning, Kerning::None, "Ninguno");
             });
             if let Some(x) = crate::presetfield::kerns(ui, v.kern, |ui| crate::theme::num_field!(ui, &mut v.kern, -500.0..=1000.0, ui.add(crate::units::Num::new(&mut v.kern).range(-500.0..=1000.0).speed(1.0).max_decimals(0))).tip("Interletraje manual tras la letra (milésimas de eme): con el cursor entre dos letras, solo ese par")) {

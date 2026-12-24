@@ -1057,6 +1057,37 @@ fn xml(s: &str) -> String {
 }
 
 /// A page as SVG.
+/// Lienzo `i` in SVG for Deck's web page (src/deckweb.rs): what all its drawings share (`defs`),
+/// its paper and master items, and each layer apart (drawn whatever the Capas palette says: each
+/// view chooses what it shows).
+pub(crate) fn svg_page_layers(tab: &DocTab, i: usize) -> (String, String, Vec<(u64, String)>) {
+    let p = &tab.doc.pages[i];
+    let mut defs = String::new();
+    let mut next = 0usize;
+    let mut paper = String::new();
+    if let Some(bg) = p.bg {
+        let (h, a) = svg_color(bg);
+        paper.push_str(&format!("<rect width=\"{:.3}\" height=\"{:.3}\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>", p.w, p.h));
+    }
+    if let Some(layers) = crate::formpages::master_layers(&tab.doc, p) {
+        for n in layers.iter() {
+            svg_node(tab, n, &mut paper, &mut defs, &mut next);
+        }
+    }
+    let layers = p
+        .layers
+        .iter()
+        .map(|l| {
+            let mut shown = l.clone();
+            shown.visible = true;
+            let mut body = String::new();
+            svg_node(tab, &shown, &mut body, &mut defs, &mut next);
+            (l.id, body)
+        })
+        .collect();
+    (defs, paper, layers)
+}
+
 pub fn svg_page(tab: &DocTab, i: usize) -> String {
     let p = &tab.doc.pages[i];
     let mut body = String::new();

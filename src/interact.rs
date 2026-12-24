@@ -89,7 +89,13 @@ impl App {
             let frame = self.frame_no;
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("tool-pointer"), (tool, h, frame)));
         }
-        if resp.hovered() {
+        // Deck's viewer: the wheel and the pinch move and zoom the view in it, not the Lienzo
+        // (src/deckview.rs).
+        let viewer = resp.hovered() && {
+            let (scroll, zdelta) = ctx.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
+            self.deck_viewer_wheel(scroll, zdelta, hover)
+        };
+        if resp.hovered() && !viewer {
             let (scroll, zdelta) = ctx.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
             let rect = self.canvas_rect;
             let tab = &mut self.docs[self.active];
@@ -1533,9 +1539,22 @@ impl App {
                 }
                 tab.touch();
             }
-            Drag::Scale { .. } => {
+            Drag::Scale { orig, .. } => {
                 self.hint.clear();
-                self.docs[ai].touch();
+                // An artistic text scaled: its letters take the size it shows (Tamaño says it).
+                let mut arts = vec![];
+                for (_, n) in &orig {
+                    n.walk(&mut |c| {
+                        if matches!(&c.kind, Kind::Text(t) if t.kind == TextKind::Artistic) {
+                            arts.push(c.id);
+                        }
+                    });
+                }
+                let tab = &mut self.docs[ai];
+                for id in arts {
+                    crate::tools::bake_artistic_scale(&mut tab.doc, id);
+                }
+                tab.touch();
             }
             Drag::Create { page, tool: t, start, node: None } if t == Tool::FrameText && self.tool() == Tool::ArtText => {
                 // The Text tool, clicked: artistic text where the click was.

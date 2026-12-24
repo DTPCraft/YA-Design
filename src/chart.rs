@@ -230,8 +230,25 @@ pub enum LegendPos {
     Bottom,
     Left,
     Right,
+    /// Above or below the data, at one end (asked for on 2026-12-24).
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    /// Over the data area, in one of its corners (on a box of its own; it takes no room).
+    InTopLeft,
+    InTopRight,
+    InBottomLeft,
+    InBottomRight,
 }
-named!(LegendPos { None => "Sin leyenda", Top => "Arriba", Bottom => "Abajo", Left => "Izquierda", Right => "Derecha" });
+named!(LegendPos { None => "Sin leyenda", Top => "Arriba", Bottom => "Abajo", Left => "Izquierda", Right => "Derecha", TopLeft => "Arriba a la izquierda", TopRight => "Arriba a la derecha", BottomLeft => "Abajo a la izquierda", BottomRight => "Abajo a la derecha", InTopLeft => "Dentro, arriba a la izquierda", InTopRight => "Dentro, arriba a la derecha", InBottomLeft => "Dentro, abajo a la izquierda", InBottomRight => "Dentro, abajo a la derecha" });
+
+impl LegendPos {
+    /// Over the data area (it takes no room of the chart's).
+    pub fn inside(self) -> bool {
+        matches!(self, LegendPos::InTopLeft | LegendPos::InTopRight | LegendPos::InBottomLeft | LegendPos::InBottomRight)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LabelPos {
@@ -1176,7 +1193,7 @@ impl Chart {
 
     /// The chart as pieces to draw (chart units, 0..w × 0..h).
     pub fn build(&self, fonts: &FontDb) -> Built {
-        let mut b = B { c: self, db: fonts, f: Faces::new(fonts, &self.font), prims: vec![], marks: vec![], symbols: vec![], pal: self.palette_colors(), regions: vec![], pics: vec![], spots: vec![], line_from: None };
+        let mut b = B { c: self, db: fonts, f: Faces::new(fonts, &self.font), prims: vec![], marks: vec![], symbols: vec![], pal: self.palette_colors(), regions: vec![], pics: vec![], spots: vec![], line_from: None, inner: None };
         let (w, h) = (self.w.max(20.0), self.h.max(20.0));
         // A picture behind everything (src/chartmore.rs), in the background's corners.
         if let Some(bg) = self.more.bg.as_ref().filter(|p| p.pic.is_some()) {
@@ -1205,6 +1222,11 @@ impl Chart {
                 ChartKind::Gauge => b.gauge(area),
                 _ => b.cartesian(area),
             }
+        }
+        // A legend inside the data area: over it, in its corner.
+        if self.legend.inside() {
+            let inner = b.inner.unwrap_or(area);
+            b.legend_inside(inner, &entries);
         }
         b.notes();
         let mut content = prims_bounds(&b.prims).unwrap_or(Rect::new(0.0, 0.0, w, h));
@@ -1847,6 +1869,8 @@ struct B<'a> {
     spots: Vec<charttext::TextSpot>,
     /// Where the next line of several starts in its piece's words (lines_text).
     line_from: Option<usize>,
+    /// The data area itself, inside its axes (a legend inside it goes in one of its corners).
+    inner: Option<Rect>,
 }
 
 impl B<'_> {
@@ -2257,7 +2281,8 @@ impl B<'_> {
     fn legend(&mut self, area: &mut Rect, entries: &[Entry]) {
         let c = self.c;
         let lk = c.look(Part::Legend);
-        if c.legend == LegendPos::None || entries.is_empty() || lk.hidden {
+        // One inside the data area is set over it once it's drawn (legend_inside).
+        if c.legend == LegendPos::None || c.legend.inside() || entries.is_empty() || lk.hidden {
             return;
         }
         // Each entry in its own type (an entry larger than the rest makes the rows taller).
@@ -2275,9 +2300,14 @@ impl B<'_> {
         let widths: Vec<f64> = entries.iter().enumerate().map(|(i, e)| (if e.line { sw * 1.9 } else { sw }) + gap + self.ptw(Part::LegendEntry(i as u32), &e.name, sizes[i], false)).collect();
         // The room its paragraph asks for before and after it.
         let (before, after) = (lf.space_before.unwrap_or(0.0), lf.space_after.unwrap_or(0.0));
-        let align = lf.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k());
+        // Above or below at one end; else lined up as its paragraph (or the title) is.
+        let align = match c.legend {
+            LegendPos::TopLeft | LegendPos::BottomLeft => 0.0,
+            LegendPos::TopRight | LegendPos::BottomRight => 1.0,
+            _ => lf.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k()),
+        };
         match c.legend {
-            LegendPos::Top | LegendPos::Bottom => {
+            LegendPos::Top | LegendPos::Bottom | LegendPos::TopLeft | LegendPos::TopRight | LegendPos::BottomLeft | LegendPos::BottomRight => {
                 let maxw = (area.width() - li - ri).max(size);
                 let mut rows: Vec<Vec<usize>> = vec![vec![]];
                 let mut cur = 0.0;
@@ -2298,7 +2328,7 @@ impl B<'_> {
                 let most = ((area.height() / 3.0) / row_h).floor().max(1.0) as usize;
                 rows.truncate(most);
                 let total_h = rows.len() as f64 * row_h;
-                let top = c.legend == LegendPos::Top;
+                let top = matches!(c.legend, LegendPos::Top | LegendPos::TopLeft | LegendPos::TopRight);
                 let y0 = if top { area.y0 + before } else { area.y1 - total_h - after };
                 for (r, row) in rows.iter().enumerate() {
                     let rw: f64 = row.iter().map(|i| widths[*i]).sum::<f64>() + item_gap * row.len().saturating_sub(1) as f64;
@@ -2332,7 +2362,43 @@ impl B<'_> {
                     area.x1 -= colw + size + ri;
                 }
             }
-            LegendPos::None => {}
+            _ => {}
+        }
+    }
+    /// A legend inside the data area: its entries one under another in the corner chosen, on a
+    /// box of its own (the plot's background, or the page's under dark or light type) with a
+    /// hairline round it; it takes no room.
+    fn legend_inside(&mut self, inner: Rect, entries: &[Entry]) {
+        let c = self.c;
+        let lk = c.look(Part::Legend);
+        if entries.is_empty() || lk.hidden {
+            return;
+        }
+        let size = self.psize(Part::Legend, c.size * 0.95);
+        let sizes: Vec<f64> = (0..entries.len()).map(|i| self.psize(Part::LegendEntry(i as u32), size)).collect();
+        let size = sizes.iter().cloned().fold(size, f64::max);
+        let (sw, gap) = (size * 0.85, size * 0.45);
+        let row_h = c.lead_of(Some(Part::Legend), size);
+        let widths: Vec<f64> = entries.iter().enumerate().map(|(i, e)| (if e.line { sw * 1.9 } else { sw }) + gap + self.ptw(Part::LegendEntry(i as u32), &e.name, sizes[i], false)).collect();
+        let pad = size * 0.6;
+        let margin = size * 0.5;
+        let colw = widths.iter().cloned().fold(0.0, f64::max).min((inner.width() - 2.0 * (pad + margin)).max(size));
+        let fit = (((inner.height() - 2.0 * (pad + margin)) / row_h).floor().max(1.0) as usize).min(entries.len());
+        let (bw, bh) = (colw + 2.0 * pad, fit as f64 * row_h + 2.0 * pad);
+        let left = matches!(c.legend, LegendPos::InTopLeft | LegendPos::InBottomLeft);
+        let top = matches!(c.legend, LegendPos::InTopLeft | LegendPos::InTopRight);
+        let x0 = if left { inner.x0 + margin } else { inner.x1 - margin - bw };
+        let y0 = if top { inner.y0 + margin } else { inner.y1 - margin - bh };
+        // Moved by hand as a whole: its box goes with its entries.
+        let (dx, dy) = (lk.dx, lk.dy);
+        let boxr = Rect::new(x0 + dx, y0 + dy, x0 + dx + bw, y0 + dy + bh);
+        let dark_ink = c.ink.r * 0.299 + c.ink.g * 0.587 + c.ink.b * 0.114 < 0.5;
+        let back = c.plot_bg.map(|b| with_alpha(b, 0.92)).unwrap_or(if dark_ink { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.88 } } else { Rgba { r: 0.11, g: 0.11, b: 0.12, a: 0.88 } });
+        let radius = (size * 0.35).min(bh / 2.0);
+        self.fill(kurbo::RoundedRect::from_rect(boxr, radius).to_path(0.1), back);
+        self.stroke(kurbo::RoundedRect::from_rect(boxr, radius).to_path(0.1), with_alpha(c.ink, 0.18), 0.75, None);
+        for (i, e) in entries.iter().take(fit).enumerate() {
+            self.legend_item(e, i, x0 + pad, y0 + pad + i as f64 * row_h + row_h / 2.0, sizes[i], sw, gap);
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -2691,6 +2757,7 @@ impl B<'_> {
         let y0 = area.y0 + top;
         let y1 = (area.y1 - bottom).max(y0 + 10.0);
         let plot = Rect::new(x0, y0, x1, y1);
+        self.inner = Some(plot);
         if let Some(bg) = c.plot_bg {
             self.fill(plot.to_path(0.1), bg);
         }
@@ -3957,6 +4024,26 @@ pub mod chartfinish;
 pub mod charttext;
 #[path = "chartmore.rs"]
 pub mod chartmore;
+
+/// Self-checks of the legend's places: inside the data area it takes no room and sits in the
+/// corner chosen; above at the left or right it starts at that end.
+pub fn legend_checks(fonts: &FontDb) -> Vec<(String, bool)> {
+    let built = |pos: LegendPos| {
+        let mut c = Chart::new(ChartKind::Column);
+        c.legend = pos;
+        c.build(fonts)
+    };
+    let entries = |b: &Built| -> Option<Rect> { b.regions.iter().filter(|r| matches!(r.part, Part::LegendEntry(_))).map(|r| r.rect).reduce(|a, r| a.union(r)) };
+    let none = built(LegendPos::None);
+    let (inside, top_left, top_right, top) = (built(LegendPos::InTopRight), built(LegendPos::TopLeft), built(LegendPos::TopRight), built(LegendPos::Top));
+    let room = (inside.plot.y0 - none.plot.y0).abs() < 1e-6 && (inside.plot.x1 - none.plot.x1).abs() < 1e-6 && top.plot.y0 > none.plot.y0 + 1.0;
+    let corner = entries(&inside).is_some_and(|e| e.center().x > none.plot.center().x && e.center().y < none.plot.center().y && none.plot.contains(e.center()));
+    let ends = match (entries(&top_left), entries(&top_right)) {
+        (Some(l), Some(r)) => l.x0 < r.x0 - 1.0 && (l.x0 - top_left.plot.x0).abs() < 40.0 && (top_right.plot.x1 - r.x1).abs() < 40.0,
+        _ => false,
+    };
+    vec![(format!("leyenda: dentro del área no quita sitio ({room}) y va en su esquina ({corner}); arriba a la izquierda o a la derecha empieza en ese extremo ({ends})"), room && corner && ends)]
+}
 
 #[cfg(test)]
 mod tests {

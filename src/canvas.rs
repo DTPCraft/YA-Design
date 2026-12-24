@@ -594,8 +594,8 @@ impl App {
             self.paint_blend_drag(&painter);
             self.paint_onpath(&painter);
             self.paint_move_distances(&painter);
-            // A gradient colour chosen on the Lienzo: its colour card beside it.
-            self.grad_stop_popover(ui.ctx());
+            // A gradient colour chosen on the Lienzo: the Color palette edits it.
+            self.grad_stop_sync(ui.ctx());
         }
         // A colour, fill, stroke, effects or style carried from a panel: the object it would
         // change, and the change when it's let go.

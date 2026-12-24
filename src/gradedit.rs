@@ -58,6 +58,18 @@ impl EditedFill {
 /// The fill of the first selected object that the interactive fill edits.
 pub fn edited_fill(tab: &DocTab, pick: Option<(u64, LookPick)>) -> Option<EditedFill> {
     let n = tab.first_selected()?;
+    // A text's letters' own colour is one colour: nothing to edit on the Lienzo.
+    if matches!(pick, Some((id, LookPick::TextInk)) if id == n.id) {
+        return None;
+    }
+    // One of a text frame's other backgrounds («Fondo marco 2»…): over the frame.
+    if let (Some((id, LookPick::Back(k))), Kind::Text(t)) = (pick, &n.kind) {
+        if id == n.id {
+            if let Some(p) = t.opts.backs.get(k) {
+                return Some(EditedFill { id: n.id, extra: Some(BACKS + k), paint: p.clone(), bbox: Rect::new(0.0, 0.0, t.w, t.h), xf: t.xf.a() });
+            }
+        }
+    }
     let extra = match pick {
         Some((id, LookPick::Extra(k))) if id == n.id && n.appearance.get(k).is_some_and(|a| a.is_fill()) => Some(k),
         _ => None,
@@ -95,10 +107,22 @@ pub fn edited_fill(tab: &DocTab, pick: Option<(u64, LookPick)>) -> Option<Edited
     }
 }
 
-/// Gives an object's fill (its own, or one added) a new paint.
+/// Where a text frame's other backgrounds start among the fills `EditedFill::extra` names (those
+/// below are the fills added over the object).
+pub const BACKS: usize = 1 << 24;
+
+/// Gives an object's fill (its own, one added, or a text frame's other background) a new paint.
 pub fn set_paint(doc: &mut Document, id: u64, extra: Option<usize>, p: Paint) {
     let Some(n) = doc.get_mut(id) else { return };
     match extra {
+        Some(k) if k >= BACKS => {
+            if let Some(b) = match &mut n.kind {
+                Kind::Text(t) => t.opts.backs.get_mut(k - BACKS),
+                _ => None,
+            } {
+                *b = p;
+            }
+        }
         Some(k) => {
             if let Some(a) = n.appearance.get_mut(k) {
                 *a = Appearance::Fill(p);
@@ -234,6 +258,7 @@ impl App {
                         let (id, extra) = (ef.id, ef.extra);
                         self.edit("Añadir color al degradado", |tb| set_paint(&mut tb.doc, id, extra, paint));
                         self.grad_stop = Some((id, extra, k));
+                        self.grad_bind = true;
                         return true;
                     }
                 }
@@ -306,16 +331,20 @@ impl App {
     }
 
     /// Ends a handle drag: the stops back in order. A click (no move) on an end or a colour
-    /// chooses that colour: its editor shows beside it.
+    /// chooses that colour: the Color palette opens with it.
     pub(crate) fn release_grad_handle(&mut self, part: GradPart, id: u64, extra: Option<usize>) {
         if !self.grad_moved {
             let n = self.docs.get(self.active).and_then(|t| edited_fill(t, self.look_sel)).and_then(|ef| ef.paint.gradient().map(|g| g.stops.len())).unwrap_or(0);
+            let before = self.grad_stop;
             self.grad_stop = match part {
                 GradPart::Start => Some((id, extra, 0)),
                 GradPart::End => Some((id, extra, n.saturating_sub(1))),
                 GradPart::Stop(i) => Some((id, extra, i)),
                 _ => self.grad_stop,
             };
+            if self.grad_stop != before || matches!(part, GradPart::Start | GradPart::End | GradPart::Stop(_)) {
+                self.grad_bind = true;
+            }
             return;
         }
         let Some(tab) = self.docs.get(self.active) else { return };
@@ -408,12 +437,13 @@ impl App {
         }
     }
 
-    /// The colour chosen on a gradient (a click on its end or its circle): a card beside it with
-    /// the colour (or none), where it sits, how far its ink reaches, and Quitar.
-    pub(crate) fn grad_stop_popover(&mut self, ctx: &egui::Context) {
+    /// Every pass: the colour chosen on a gradient (a click on its end or its circle) is edited in
+    /// the Color palette itself, which opens with that colour when it's chosen (no card of its
+    /// own); where it sits and Quitar are in Relleno's list of colours. Esc lets it go.
+    pub(crate) fn grad_stop_sync(&mut self, ctx: &egui::Context) {
         let Some((cid, cextra, k)) = self.grad_stop else { return };
         let shows = self.tool() == crate::tools::Tool::Gradient || (self.tool() == crate::tools::Tool::Move && self.docs.get(self.active).is_some_and(|t| t.sel.len() == 1));
-        let Some((ef, s, e, stops)) = self.grad_screen() else {
+        let Some((ef, _, _, stops)) = self.grad_screen() else {
             self.grad_stop = None;
             return;
         };
@@ -421,152 +451,29 @@ impl App {
             self.grad_stop = None;
             return;
         }
-        if !shows || !matches!(self.drag, crate::tools::Drag::None) {
+        if !shows {
             return;
         }
-        let Some(g0) = ef.paint.gradient().cloned() else { return };
-        let last = stops.len() - 1;
-        let at = if k == 0 { s } else if k == last { e } else { stops[k].2 };
-        let pal = self.pal;
-        let mut g = g0.clone();
-        let mut remove = false;
-        let mut close = false;
-        // Beside the object, never over it: on the side with room (right first), level with the
-        // colour chosen; when the Lienzo is zoomed in too far for that, where it covers least.
-        let card_w = 276.0;
-        let card_h = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("grad-stop-card-h"))).unwrap_or(560.0);
-        let view = self.canvas_rect;
-        let obj = self.docs.get(self.active).and_then(|t| {
-            let b = t.sel_bounds()?;
-            let page = t.sel_page()?;
-            let q = [Point::new(b.x0, b.y0), Point::new(b.x1, b.y1)].map(|p| crate::canvas::page_to_screen(t, view, page, p));
-            Some(egui::Rect::from_two_pos(q[0], q[1]))
-        });
-        let pos = match obj {
-            Some(o) => {
-                let gap = 14.0;
-                let right_room = view.right() - o.right();
-                let left_room = o.left() - view.left();
-                let x = if right_room >= card_w + gap {
-                    o.right() + gap
-                } else if left_room >= card_w + gap {
-                    o.left() - gap - card_w
-                } else if right_room >= left_room {
-                    (view.right() - card_w - 6.0).max(view.left())
-                } else {
-                    view.left() + 6.0
-                };
-                let y = (at.y - 40.0).clamp(view.top() + 6.0, (view.bottom() - card_h - 6.0).max(view.top() + 6.0));
-                egui::pos2(x, y)
-            }
-            None => at + egui::vec2(16.0, 16.0),
-        };
-        let mut picked: Option<Rgba> = None;
-        let mut chosen: Option<Paint> = None;
-        let shown_now = {
-            let c = g.stops[k].1;
-            if c.a <= 0.0 {
-                Rgba { a: 1.0, ..c }
-            } else {
-                c
-            }
-        };
-        // The card moves by its title: where the person puts it is kept, from the place it takes
-        // beside the object (and inside the screen).
-        let off_id = egui::Id::unique("grad-stop-card-off");
-        let screen = ctx.content_rect();
-        let lo = screen.min - pos;
-        let hi = (screen.max - pos - egui::vec2(card_w, card_h.min(screen.height()))).max(lo);
-        let mut off = ctx.data(|d| d.get_temp::<egui::Vec2>(off_id)).unwrap_or(egui::Vec2::ZERO).clamp(lo, hi);
-        let resp = egui::Area::new(egui::Id::unique("grad-stop-card")).order(egui::Order::Foreground).fixed_pos(pos + off).constrain(true).show(ctx, |ui| {
-            egui::Frame::new().fill(pal.card).stroke(Stroke::new(1.0, pal.line)).corner_radius(12).inner_margin(12).shadow(ui.style().visuals.popup_shadow).show(ui, |ui| {
-                ui.set_width(card_w - 24.0);
-                ui.horizontal(|ui| {
-                    // The title's strip first, so its own button answers before it does.
-                    let head = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 22.0));
-                    let grip = ui.interact(head, egui::Id::unique("grad-stop-card-grip"), egui::Sense::drag());
-                    if grip.dragged() {
-                        off += grip.drag_delta();
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                    } else if grip.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-                    }
-                    ui.label(egui::RichText::new(format!("Color {} de {}", k + 1, stops.len())).font(crate::theme::semibold(12.5)).color(pal.ink));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::theme::icon_button(ui, &pal, "x", 18.0, false, "Cerrar").clicked() {
-                            close = true;
-                        }
-                    });
-                });
-                let c = &mut g.stops[k].1;
-                let none = c.a <= 0.0;
-                ui.horizontal(|ui| {
-                    let (nr, nresp) = ui.allocate_exact_size(egui::vec2(24.0, 18.0), egui::Sense::click());
-                    crate::theme::paint_chip(ui.painter(), nr, &Paint::None, 4.0);
-                    if none {
-                        ui.painter().rect_stroke(nr.expand(2.0), 5.0, Stroke::new(1.5, pal.accent), egui::StrokeKind::Outside);
-                    }
-                    let l = ui.add(egui::Label::new(egui::RichText::new("Ningún color").size(12.0)).sense(egui::Sense::click()));
-                    if (nresp.clicked() || l.clicked()) && !none {
-                        c.a = 0.0;
-                    }
-                });
-                // The Color palette, with its two sections.
-                egui::ScrollArea::vertical().max_height((view.height() - 190.0).max(220.0)).auto_shrink([false, true]).show(ui, |ui| {
-                    crate::theme::fold_section(ui, &pal, "grad-sec-color", "Color", true, |ui| {
-                        picked = self.color_section(ui, shown_now, "grad");
-                    });
-                    crate::theme::fold_section(ui, &pal, "grad-sec-swatches", "Muestras", false, |ui| {
-                        chosen = self.swatches_section(ui, "grad", shown_now);
-                    });
-                });
-                if let Some(mut n) = picked {
-                    if n.a <= 0.0 {
-                        n.a = 1.0;
-                    }
-                    g.stops[k].1 = n;
-                }
-                match chosen.take() {
-                    Some(Paint::Solid(n)) => g.stops[k].1 = n,
-                    Some(Paint::None) => g.stops[k].1.a = 0.0,
-                    _ => {}
-                }
-                ui.add_space(4.0);
-                let mut t = g.stops[k].0 * 100.0;
-                if crate::theme::pslider(ui, "Posición", &mut t, 0.0..=100.0, " %", 0, false).changed() {
-                    g.stops[k].0 = t / 100.0;
-                }
-                // How far this colour's ink reaches towards the next one.
-                if k < last {
-                    let mut m = g.mid(k) * 100.0;
-                    if crate::theme::pslider(ui, "Extensión hacia el siguiente", &mut m, 2.0..=98.0, " %", 0, false).changed() {
-                        g.set_mid(k, m / 100.0);
-                    }
-                }
-                if stops.len() > 2 && ui.button("Quitar este color").clicked() {
-                    remove = true;
-                }
-            });
-        });
-        ctx.data_mut(|d| {
-            d.insert_temp(egui::Id::unique("grad-stop-card-h"), resp.response.rect.height());
-            d.insert_temp(off_id, off);
-        });
-        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.grad_stop = None;
+        let Some(g) = ef.paint.gradient() else { return };
+        let col = g.stops[k].1;
+        let key = egui::Id::unique(("grad-stop", cid, cextra, k));
+        if std::mem::take(&mut self.grad_bind) {
+            crate::colorui::bind_value(ctx, key, col, true);
+            return;
         }
-        if remove {
-            g.stops.remove(k);
-            g.mids.clear();
-            self.grad_stop = None;
-        }
-        if g != g0 {
+        if let Some(new) = crate::colorui::take_bound_value(ctx, key, col) {
             let mut paint = ef.paint.clone();
-            if let Some(pg) = paint.gradient_mut() {
-                *pg = g;
+            if let Some(s) = paint.gradient_mut().and_then(|pg| pg.stops.get_mut(k)) {
+                s.1 = new;
             }
             let (id, extra) = (ef.id, ef.extra);
             self.live_edit("Color del degradado", |t| set_paint(&mut t.doc, id, extra, paint));
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && matches!(self.drag, crate::tools::Drag::None) {
+            self.grad_stop = None;
+            if crate::colorui::bound(ctx).is_some_and(|b| b.id == key) {
+                crate::colorui::unbind(ctx);
+            }
         }
     }
 }

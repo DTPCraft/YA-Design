@@ -1,12 +1,44 @@
 //! Deck, más herramientas: la consola del presentador (la vista de ahora, la siguiente, las notas y
 //! el cronómetro), la vista general con todas las vistas, la pantalla negra y la pausa del avance
 //! automático mientras se presenta; la tira de vistas con miniaturas que se reordenan arrastrando;
-//! el recorrido total; y la exportación a PDF con una diapositiva por vista.
+//! el recorrido total; y la exportación a PDF con una diapositiva por vista y las transiciones
+//! propias del PDF.
 
 use crate::app::App;
-use crate::deck::{Cam, Deck, DeckFrame};
+use crate::deck::{Deck, DeckFrame};
+use crate::deckview::{Look, Texes};
 use crate::theme::Pal;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Vec2};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Con qué se dibujan las vistas: cada Lienzo dibujado (src/deckview.rs), el aspecto de cada vista
+/// y su Lienzo.
+pub struct Scene<'a> {
+    pub texes: &'a HashMap<usize, Arc<Texes>>,
+    pub looks: &'a [Look],
+    pub pages: &'a [usize],
+}
+
+impl Scene<'_> {
+    /// Un aspecto `look` del Lienzo `page` dibujado en `rect` sobre `bg`.
+    pub fn draw(&self, p: &egui::Painter, rect: Rect, aspect: f64, look: &Look, page: usize, bg: Color32) {
+        p.rect_filled(rect, 0.0, bg);
+        let clipped = p.with_clip_rect(rect.intersect(p.clip_rect()));
+        if let Some(t) = self.texes.get(&page) {
+            crate::deckview::draw_look(&clipped, rect, look, aspect, t, 1.0);
+        }
+    }
+    /// La vista `i` dibujada en `rect` sobre `bg`.
+    pub fn view(&self, p: &egui::Painter, rect: Rect, aspect: f64, i: usize, bg: Color32) {
+        match (self.looks.get(i), self.pages.get(i)) {
+            (Some(l), Some(pg)) => self.draw(p, rect, aspect, l, *pg, bg),
+            _ => {
+                p.rect_filled(rect, 0.0, bg);
+            }
+        }
+    }
+}
 
 /// Lo que la presentación muestra además de la vista: la consola del presentador, la pantalla
 /// negra, la vista general y si el avance automático está en pausa.
@@ -61,25 +93,6 @@ pub fn total_text(d: &Deck) -> String {
     }
 }
 
-/// La vista de `cam` de un Lienzo (`tex` su dibujo, `pw`×`ph` su tamaño en puntos) en `rect`, sobre
-/// `bg`: llena el rectángulo con las proporciones de la presentación.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_view(painter: &egui::Painter, rect: Rect, cam: &Cam, aspect: f64, tex: &egui::TextureHandle, pw: f64, ph: f64, bg: Color32) {
-    painter.rect_filled(rect, 0.0, bg);
-    let p = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    let xf = cam.to_screen(rect, aspect);
-    let q = |x: f64, y: f64| {
-        let pt = xf * kurbo::Point::new(x, y);
-        Pos2::new(pt.x as f32, pt.y as f32)
-    };
-    let mut mesh = egui::Mesh::with_texture(tex.id());
-    for (pos, uv) in [(q(0.0, 0.0), Pos2::new(0.0, 0.0)), (q(pw, 0.0), Pos2::new(1.0, 0.0)), (q(pw, ph), Pos2::new(1.0, 1.0)), (q(0.0, ph), Pos2::new(0.0, 1.0))] {
-        mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: Color32::WHITE });
-    }
-    mesh.indices.extend([0, 1, 2, 0, 2, 3]);
-    p.add(egui::Shape::mesh(mesh));
-}
-
 pub fn bg_color(d: &Deck) -> Color32 {
     Color32::from_rgb((d.background.r * 255.0) as u8, (d.background.g * 255.0) as u8, (d.background.b * 255.0) as u8)
 }
@@ -107,7 +120,7 @@ pub enum ShowAct {
 /// La consola del presentador sobre toda la ventana: la vista de ahora (con sus vuelos), la
 /// siguiente, las notas y el cronómetro.
 #[allow(clippy::too_many_arguments)]
-pub fn console(ctx: &egui::Context, screen: Rect, pal: &Pal, d: &Deck, at: usize, cam: &Cam, pages: &[Option<(egui::TextureHandle, f64)>], more: &ShowMore, elapsed: f64, next_in: Option<f64>) -> Vec<ShowAct> {
+pub fn console(ctx: &egui::Context, screen: Rect, pal: &Pal, d: &Deck, at: usize, now_look: &Look, scene: &Scene, more: &ShowMore, elapsed: f64, next_in: Option<f64>) -> Vec<ShowAct> {
     let mut acts = vec![];
     let f = &d.frames[at.min(d.frames.len() - 1)];
     let aspect = d.aspect.max(0.1);
@@ -149,13 +162,7 @@ pub fn console(ctx: &egui::Context, screen: Rect, pal: &Pal, d: &Deck, at: usize
         let left = Rect::from_min_size(body.min, Vec2::new(left_w, body.height()));
         let right = Rect::from_min_max(Pos2::new(left.right() + 18.0, body.top()), body.max);
         let cur_r = fit_rect(left, aspect as f32);
-        let page_tex = |page: usize| pages.get(page).and_then(|x| x.as_ref()).map(|(t, s)| (t, t.size()[0] as f64 / s, t.size()[1] as f64 / s));
-        match page_tex(f.page) {
-            Some((t, pw, ph)) => draw_view(&p, cur_r, cam, aspect, t, pw, ph, bg_color(d)),
-            None => {
-                p.rect_filled(cur_r, 0.0, bg_color(d));
-            }
-        }
+        scene.draw(&p, cur_r, aspect, now_look, scene.pages.get(at).copied().unwrap_or(f.page), bg_color(d));
         p.rect_stroke(cur_r, 0.0, egui::Stroke::new(1.0, Color32::from_white_alpha(40)), egui::StrokeKind::Outside);
         // A click on the view moves on; the auto-advance says how long is left.
         let click = ui.interact(cur_r, egui::Id::unique("deck-console-view"), egui::Sense::click());
@@ -177,14 +184,9 @@ pub fn console(ctx: &egui::Context, screen: Rect, pal: &Pal, d: &Deck, at: usize
         p.text(right.min + Vec2::new(0.0, 8.0), egui::Align2::LEFT_CENTER, "Siguiente", crate::theme::semibold(12.0), muted);
         let nrect = fit_rect(Rect::from_min_size(right.min + Vec2::new(0.0, 22.0), Vec2::new(right.width(), (right.width() / aspect as f32).min(right.height() * 0.38))), aspect as f32);
         let nrect = Rect::from_min_size(Pos2::new(right.left(), nrect.top()), nrect.size());
-        match next.and_then(|n| d.frames.get(n)) {
-            Some(nf) => {
-                match page_tex(nf.page) {
-                    Some((t, pw, ph)) => draw_view(&p, nrect, &Cam::of(nf), aspect, t, pw, ph, bg_color(d)),
-                    None => {
-                        p.rect_filled(nrect, 0.0, bg_color(d));
-                    }
-                }
+        match next.and_then(|n| d.frames.get(n).map(|nf| (n, nf))) {
+            Some((n, nf)) => {
+                scene.view(&p, nrect, aspect, n, bg_color(d));
                 p.rect_stroke(nrect, 0.0, egui::Stroke::new(1.0, Color32::from_white_alpha(40)), egui::StrokeKind::Outside);
                 let r = ui.interact(nrect, egui::Id::unique("deck-console-next"), egui::Sense::click());
                 if r.clicked() {
@@ -232,7 +234,7 @@ pub fn console(ctx: &egui::Context, screen: Rect, pal: &Pal, d: &Deck, at: usize
 }
 
 /// La vista general: todas las vistas como miniaturas; un clic va a una.
-pub fn overview(ctx: &egui::Context, screen: Rect, d: &Deck, at: usize, pages: &[Option<(egui::TextureHandle, f64)>]) -> Vec<ShowAct> {
+pub fn overview(ctx: &egui::Context, screen: Rect, d: &Deck, at: usize, scene: &Scene) -> Vec<ShowAct> {
     let mut acts = vec![];
     let aspect = d.aspect.max(0.1);
     egui::Area::new(egui::Id::unique("deck-overview")).order(egui::Order::Tooltip).fixed_pos(screen.min).show(ctx, |ui| {
@@ -259,12 +261,7 @@ pub fn overview(ctx: &egui::Context, screen: Rect, d: &Deck, at: usize, pages: &
                             let (r, resp) = ui.allocate_exact_size(Vec2::new(cw, ch + 22.0), egui::Sense::click());
                             let tr = Rect::from_min_size(r.min, Vec2::new(cw, ch));
                             let pt = ui.painter();
-                            match pages.get(f.page).and_then(|x| x.as_ref()) {
-                                Some((t, s)) => draw_view(pt, tr, &Cam::of(f), aspect, t, t.size()[0] as f64 / s, t.size()[1] as f64 / s, bg_color(d)),
-                                None => {
-                                    pt.rect_filled(tr, 0.0, bg_color(d));
-                                }
-                            }
+                            scene.view(pt, tr, aspect, i, bg_color(d));
                             let on = i == at;
                             pt.rect_stroke(tr, 0.0, egui::Stroke::new(if on { 3.0 } else if resp.hovered() { 2.0 } else { 1.0 }, if on { Color32::from_rgb(0x0A, 0x84, 0xFF) } else { Color32::from_white_alpha(if resp.hovered() { 160 } else { 50 }) }), egui::StrokeKind::Outside);
                             pt.text(Pos2::new(r.left(), r.bottom() - 8.0), egui::Align2::LEFT_CENTER, format!("{}{}", i + 1, if f.name.is_empty() { String::new() } else { format!(" · {}", f.name) }), egui::FontId::proportional(12.0), Color32::from_rgb(0xC8, 0xC8, 0xCE));
@@ -316,8 +313,8 @@ pub fn duplicate_frame(frames: &mut Vec<DeckFrame>, i: usize) -> Option<usize> {
 
 /// La tira: una miniatura por vista (dos por fila) con su número y su nombre; un clic la elige, se
 /// arrastra a otro lugar para reordenar y el menú del botón derecho duplica, sube, baja o quita.
-/// `pages`: el dibujo de cada Lienzo con su tamaño en puntos.
-pub fn strip(ui: &mut egui::Ui, pal: &Pal, d: &Deck, sel: Option<usize>, pages: &[Option<(egui::TextureHandle, f64, f64)>]) -> Vec<StripAct> {
+/// `scene`: con qué se dibuja cada vista (sus capas, cada una con su zoom y su sitio).
+pub fn strip(ui: &mut egui::Ui, pal: &Pal, d: &Deck, sel: Option<usize>, scene: &Scene) -> Vec<StripAct> {
     let mut acts = vec![];
     let aspect = d.aspect.max(0.1) as f32;
     let n = d.frames.len();
@@ -337,13 +334,7 @@ pub fn strip(ui: &mut egui::Ui, pal: &Pal, d: &Deck, sel: Option<usize>, pages: 
                 cells.push(r);
                 let tr = Rect::from_min_size(r.min, Vec2::new(cw, th));
                 let p = ui.painter();
-                match pages.get(f.page).and_then(|x| x.as_ref()) {
-                    Some((t, pw, ph)) => draw_view(p, tr, &Cam::of(f), aspect as f64, t, *pw, *ph, bg_color(d)),
-                    None => {
-                        p.rect_filled(tr, 0.0, bg_color(d));
-                        p.text(tr.center(), egui::Align2::CENTER_CENTER, format!("Lienzo {}", f.page + 1), egui::FontId::proportional(10.0), Color32::from_white_alpha(120));
-                    }
-                }
+                scene.view(p, tr, aspect as f64, i, bg_color(d));
                 let on = sel == Some(i);
                 p.rect_stroke(tr, 2.0, egui::Stroke::new(if on { 2.0 } else { 1.0 }, if on { pal.accent } else if resp.hovered() { pal.muted } else { pal.line }), egui::StrokeKind::Outside);
                 let badge = Rect::from_min_size(tr.min + Vec2::new(3.0, 3.0), Vec2::new(18.0, 14.0));
@@ -431,10 +422,20 @@ pub fn strip(ui: &mut egui::Ui, pal: &Pal, d: &Deck, sel: Option<usize>, pages: 
 // ---------------------------------------------------------------------------------------------
 // El PDF de diapositivas
 
+/// Cómo llega el PDF a cada diapositiva: su transición (lo de dentro de /Trans: /S y sus opciones),
+/// cuántos segundos dura y cuántos se queda antes de pasar sola (0: espera).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlideWay {
+    pub trans: &'static str,
+    pub secs: f64,
+    pub stays: f64,
+}
+
 /// Un PDF con una página por imagen JPEG (`slides`: sus bytes y sus píxeles), de `page_w` × `page_h`
-/// puntos.
-pub fn slides_pdf(slides: &[(Vec<u8>, u32, u32)], page_w: f64, page_h: f64, title: &str) -> Vec<u8> {
-    let mut out: Vec<u8> = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
+/// puntos, que se abre a pantalla completa y pasa de una a otra con las transiciones propias del PDF
+/// (`ways`, una por diapositiva), las que cualquier lector de PDF sabe mostrar.
+pub fn slides_pdf(slides: &[(Vec<u8>, u32, u32)], page_w: f64, page_h: f64, title: &str, ways: &[SlideWay]) -> Vec<u8> {
+    let mut out: Vec<u8> = b"%PDF-1.5\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets: Vec<usize> = vec![];
     let n = slides.len();
     // Objects: 1 catalog, 2 pages, 3 info, then per slide: page, content, image.
@@ -446,14 +447,21 @@ pub fn slides_pdf(slides: &[(Vec<u8>, u32, u32)], page_w: f64, page_h: f64, titl
         out.extend(body);
         out.extend(b"\nendobj\n");
     };
-    write_obj(&mut out, &mut offsets, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    // A presentation: it opens full screen, where readers play the transitions.
+    write_obj(&mut out, &mut offsets, b"<< /Type /Catalog /Pages 2 0 R /PageMode /FullScreen /ViewerPreferences << /NonFullScreenPageMode /UseNone >> >>".to_vec());
     let kids: Vec<String> = pages_ids.iter().map(|i| format!("{i} 0 R")).collect();
     write_obj(&mut out, &mut offsets, format!("<< /Type /Pages /Count {n} /Kids [{}] >>", kids.join(" ")).into_bytes());
     let safe: String = title.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').collect();
     write_obj(&mut out, &mut offsets, format!("<< /Title ({}) /Producer (YA! Design) >>", safe.trim()).into_bytes());
     for (i, (jpeg, w, h)) in slides.iter().enumerate() {
         let id = 4 + i * 3;
-        write_obj(&mut out, &mut offsets, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] /Contents {} 0 R /Resources << /XObject << /Im0 {} 0 R >> >> >>", id + 1, id + 2).into_bytes());
+        // Its transition (the first page has none to arrive by) and how long it stays.
+        let way = ways.get(i).map(|w| {
+            let trans = if i == 0 { String::new() } else { format!(" /Trans << /Type /Trans {} /D {:.2} >>", w.trans, w.secs.clamp(0.0, 10.0)) };
+            let dur = if w.stays > 0.0 { format!(" /Dur {:.2}", w.stays) } else { String::new() };
+            format!("{trans}{dur}")
+        }).unwrap_or_default();
+        write_obj(&mut out, &mut offsets, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] /Contents {} 0 R /Resources << /XObject << /Im0 {} 0 R >> >>{way} >>", id + 1, id + 2).into_bytes());
         let content = format!("q {page_w:.2} 0 0 {page_h:.2} 0 0 cm /Im0 Do Q");
         write_obj(&mut out, &mut offsets, format!("<< /Length {} >>\nstream\n{}\nendstream", content.len(), content).into_bytes());
         let mut img = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", jpeg.len()).into_bytes();
@@ -470,53 +478,23 @@ pub fn slides_pdf(slides: &[(Vec<u8>, u32, u32)], page_w: f64, page_h: f64, titl
     out
 }
 
-impl App {
-    /// El dibujo de un Lienzo de la presentación para las miniaturas (la tira): se vuelve a hacer
-    /// cuando el Lienzo cambia, y no más de dos veces por segundo mientras se arrastra algo.
-    /// Devuelve la textura y el tamaño del Lienzo en puntos.
-    pub(crate) fn deck_page_tex(&self, ctx: &egui::Context, page: usize) -> Option<(egui::TextureHandle, f64, f64)> {
-        let tab = self.tab()?;
-        let pg = tab.doc.pages.get(page)?;
-        let key = egui::Id::unique(("deck-page-tex", self.active, page));
-        let now = ctx.input(|i| i.time);
-        let cached: Option<(u64, f64, egui::TextureHandle)> = ctx.data(|d| d.get_temp(key));
-        if let Some((rev, at, tex)) = &cached {
-            if *rev == tab.rev {
-                return Some((tex.clone(), pg.w, pg.h));
-            }
-            if now - *at < 0.5 {
-                ctx.request_repaint_after(std::time::Duration::from_millis(520));
-                return Some((tex.clone(), pg.w, pg.h));
-            }
-        }
-        let scale = (1500.0 / pg.w.max(pg.h).max(1.0)).min(2.0);
-        let c = crate::render::Ctx { doc: &tab.doc, fonts: &self.fonts, layouts: &tab.layouts, outline: false, draft: true, page_number: std::cell::Cell::new(Some(page as u32 + 1)), grid: None, stitches: false };
-        let pm = crate::render::render_page_image(&c, pg, scale, false)?;
-        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
-        let tex = ctx.load_texture(format!("deck-strip-page-{page}"), img, egui::TextureOptions::LINEAR);
-        ctx.data_mut(|d| d.insert_temp(key, (tab.rev, now, tex.clone())));
-        Some((tex, pg.w, pg.h))
-    }
+/// Cómo llega el PDF a cada vista: su transición propia del PDF más parecida, su duración y lo que
+/// se queda (la suya, o la de toda la presentación) antes de pasar sola.
+pub fn slide_ways(d: &Deck) -> Vec<SlideWay> {
+    d.frames
+        .iter()
+        .map(|f| SlideWay { trans: f.transition.pdf(), secs: if f.transition == crate::deck::Transition::Cut { 0.0 } else { f.duration.max(0.0) }, stays: if f.auto > 0.0 { f.auto } else { d.auto_default.max(0.0) } })
+        .collect()
+}
 
-    /// Cada vista como una imagen de `width` píxeles de ancho (con el fondo de la presentación),
-    /// para el PDF y las pruebas.
+impl App {
+    /// Cada vista como una imagen de `width` píxeles de ancho (con el fondo de la presentación, sus
+    /// capas con su zoom y su sitio), para el PDF y las pruebas.
     pub(crate) fn deck_slide_images(&self, width: u32) -> Vec<(tiny_skia::Pixmap, u32, u32)> {
         let Some(tab) = self.tab() else { return vec![] };
         let d = tab.doc.deck.as_deref().cloned().unwrap_or_default();
         let h = ((width as f64) / d.aspect.max(0.1)).round().max(2.0) as u32;
-        let mut out = vec![];
-        for f in &d.frames {
-            let page = f.page.min(tab.doc.pages.len().saturating_sub(1));
-            let Some(pg) = tab.doc.pages.get(page) else { continue };
-            let Some(mut pm) = tiny_skia::Pixmap::new(width.max(2), h) else { continue };
-            pm.fill(tiny_skia::Color::from_rgba8((d.background.r * 255.0) as u8, (d.background.g * 255.0) as u8, (d.background.b * 255.0) as u8, 255));
-            let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, h as f32));
-            let xf = Cam::of(f).to_screen(r, d.aspect);
-            let c = crate::render::Ctx { doc: &tab.doc, fonts: &self.fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(page as u32 + 1)), grid: None, stitches: false };
-            crate::render::render_page(&c, pg, &mut pm, xf, true);
-            out.push((pm, width, h));
-        }
-        out
+        d.frames.iter().filter_map(|f| self.deck_compose(&d, f, width, h).map(|pm| (pm, width.max(2), h.max(2)))).collect()
     }
 
     /// Las diapositivas como un PDF (una página por vista).
@@ -532,7 +510,7 @@ impl App {
         }
         // A page 960 points wide (13,3 in): slides at the usual size.
         let pw = 960.0;
-        Ok(slides_pdf(&slides, pw, pw / d.aspect.max(0.1), &tab.doc.title))
+        Ok(slides_pdf(&slides, pw, pw / d.aspect.max(0.1), &tab.doc.title, &slide_ways(&d)))
     }
 
     /// «Exportar PDF…»: where to write the slides.
@@ -549,7 +527,7 @@ impl App {
         };
         let Some(path) = crate::fileio::pick_save(&name, "pdf") else { return };
         match std::fs::write(&path, bytes) {
-            Ok(()) => self.notify("Presentación guardada como PDF (una página por vista).", now),
+            Ok(()) => self.notify("Presentación guardada como PDF: una página por vista, con sus transiciones a pantalla completa.", now),
             Err(e) => self.notify(format!("No se pudo guardar: {e}"), now),
         }
     }
@@ -558,15 +536,19 @@ impl App {
     pub(crate) fn deck_strip_card(&mut self, ui: &mut egui::Ui, d: &mut Deck) -> Option<usize> {
         let pal = self.pal;
         let ctx = ui.ctx().clone();
-        let n_pages = self.tab().map(|t| t.doc.pages.len()).unwrap_or(0);
-        let used: std::collections::BTreeSet<usize> = d.frames.iter().map(|f| f.page).collect();
-        let mut pages: Vec<Option<(egui::TextureHandle, f64, f64)>> = vec![None; n_pages.max(1)];
-        for p in used {
-            if p < pages.len() {
-                pages[p] = self.deck_page_tex(&ctx, p);
+        let last = self.tab().map(|t| t.doc.pages.len().saturating_sub(1)).unwrap_or(0);
+        let pages: Vec<usize> = d.frames.iter().map(|f| f.page.min(last)).collect();
+        let mut texes: HashMap<usize, Arc<Texes>> = HashMap::new();
+        for p in &pages {
+            if !texes.contains_key(p) {
+                if let Some(t) = self.deck_texes(&ctx, *p, 1200.0) {
+                    texes.insert(*p, t);
+                }
             }
         }
-        let acts = strip(ui, &pal, d, self.deck_sel, &pages);
+        let looks = self.deck_looks(d);
+        let scene = Scene { texes: &texes, looks: &looks, pages: &pages };
+        let acts = strip(ui, &pal, d, self.deck_sel, &scene);
         let mut present = None;
         for a in acts {
             match a {
@@ -613,50 +595,81 @@ pub fn selftest_checks(fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
     d.frames[1].auto = 10.0;
     let (_, all3) = total_time(&d);
     out.push((format!("Deck: el recorrido suma los vuelos ({fl:.1} s; un corte no cuenta) y, con avance automático en todas, las esperas ({all2:.1} s, con una de 10 s: {all3:.1} s)"), (fl - 2.0).abs() < 1e-9 && all == 0.0 && (fl2 - 2.0).abs() < 1e-9 && (all2 - 14.0).abs() < 1e-9 && (all3 - 20.0).abs() < 1e-9 && clock(75.0) == "1:15" && clock(3725.0) == "1:02:05" && total_text(&d).contains("recorrido de 0:20")));
-    // El PDF: una página por vista, cada una con su imagen JPEG.
-    let doc = crate::sample::sample_document();
+    // A Lienzo with two layers: the sample's, and one more with a square.
+    let mut doc = crate::sample::sample_document();
     let (w, h) = doc.pages.first().map(|p| (p.w, p.h)).unwrap_or((595.0, 842.0));
-    let deck = Deck { frames: vec![DeckFrame { name: "Todo".into(), cx: w / 2.0, cy: h / 2.0, w: w * 1.2, ..Default::default() }, DeckFrame { name: "Arriba".into(), cx: w / 2.0, cy: h * 0.25, w: w * 0.7, angle: -6.0, ..Default::default() }], ..Default::default() };
+    let extra = doc.new_id();
+    let sq = doc.new_id();
+    let mut layer = crate::model::Node::new(extra, "Cuadro", crate::model::Kind::Group);
+    layer.children.push(crate::model::Node::new(sq, "Cuadro", crate::model::Kind::Shape(crate::model::ShapeData { geom: crate::model::Geom::Rect { w: w * 0.3, h: w * 0.3, r: 0.0, rc: None, ck: None }, fill: crate::model::Paint::Solid(crate::model::Rgba::hex(0xFF2D55)), stroke: crate::model::StrokeStyle::default(), xf: crate::model::Xf::translate(w * 0.35, h * 0.4), frame: false })));
+    if let Some(pg) = doc.pages.first_mut() {
+        pg.layers.push(layer);
+    }
+    let first_layer = doc.pages.first().and_then(|p| p.layers.first()).map(|l| l.id).unwrap_or(0);
+    let all = DeckFrame { name: "Todo".into(), cx: w / 2.0, cy: h / 2.0, w: w * 1.2, transition: crate::deck::Transition::Fade, auto: 5.0, ..Default::default() };
+    // The second view: the sample's layer hidden, the square at 200 % and moved.
+    let mut only = DeckFrame { name: "Cuadro".into(), cx: w / 2.0, cy: h / 2.0, w: w * 1.2, transition: crate::deck::Transition::Ink, ..Default::default() };
+    only.layer_mut(first_layer, true).visible = false;
+    let vl = only.layer_mut(extra, true);
+    vl.zoom = 200.0;
+    vl.dx = 20.0;
+    let deck = Deck { frames: vec![all.clone(), only.clone()], ..Default::default() };
     let mut tab = crate::app::DocTab::new(doc, None);
     tab.doc.deck = Some(Box::new(deck.clone()));
     tab.relayout(fonts);
-    let slide = |f: &DeckFrame, width: u32| -> Option<tiny_skia::Pixmap> {
-        let hh = ((width as f64) / deck.aspect).round() as u32;
-        let mut pm = tiny_skia::Pixmap::new(width, hh)?;
-        pm.fill(tiny_skia::Color::from_rgba8(17, 17, 17, 255));
-        let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, hh as f32));
-        let c = crate::render::Ctx { doc: &tab.doc, fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(1)), grid: None, stitches: false };
-        crate::render::render_page(&c, &tab.doc.pages[0], &mut pm, Cam::of(f).to_screen(r, deck.aspect), true);
-        Some(pm)
-    };
-    let imgs: Vec<_> = deck.frames.iter().filter_map(|f| slide(f, 640)).collect();
+    // Views by layers: the square's transform (its zoom round its middle, then its move), a flight
+    // halfway between 100 % and 200 %, and the two views drawn differently.
+    let pg = &tab.doc.pages[0];
+    let look_all = crate::deckview::look_of(&all, pg);
+    let look_only = crate::deckview::look_of(&only, pg);
+    let sq_xf = |l: &crate::deckview::Look| l.layers.iter().find(|(i, ..)| *i == extra).map(|(_, x, a)| (x.as_coeffs()[0], x.as_coeffs()[4], *a));
+    let hidden = look_only.layers.iter().find(|(i, ..)| *i == first_layer).map(|(.., a)| *a) == Some(0.0) && look_all.layers.iter().all(|(.., a)| *a == 1.0);
+    let zoomed = sq_xf(&look_only).is_some_and(|(k, _, _)| (k - 2.0).abs() < 1e-9) && sq_xf(&look_all).is_some_and(|(k, _, _)| (k - 1.0).abs() < 1e-9);
+    let mid = crate::deckview::lerp_look(&look_all, &look_only, crate::deck::Cam::of(&only), 0.5);
+    let half = sq_xf(&mid).is_some_and(|(k, _, _)| (k - 1.5).abs() < 1e-9) && mid.layers.iter().find(|(i, ..)| *i == first_layer).is_some_and(|(.., a)| (*a - 0.5).abs() < 1e-6);
+    let imgs: Vec<_> = deck.frames.iter().filter_map(|f| crate::deckview::compose(&tab, fonts, &deck, f, 640, 360)).collect();
+    let differ = imgs.len() == 2 && imgs[0].data() != imgs[1].data();
+    // The square's red shows in the middle of the second view (at 200 %) and the zoom field of the
+    // whole view reads 100 % for a view of the whole Lienzo.
+    let red_mid = imgs.get(1).and_then(|pm| pm.pixel(320, 180)).is_some_and(|p| p.red() > 200 && p.green() < 90);
+    let fit = crate::deck::DeckFrame { w: crate::deckview::fit_width(pg, deck.aspect), ..all.clone() };
+    let z100 = (crate::deckview::view_zoom(&fit, pg, deck.aspect) - 100.0).abs() < 1e-9;
+    out.push((format!("Deck: cada vista muestra sus capas (una oculta: {hidden}), cada una con su zoom (200 %: {zoomed}) y su sitio; un vuelo las lleva a medias (150 %: {half}); las vistas se dibujan distintas ({differ}), el cuadro rojo en el centro ({red_mid}); 100 % es todo el Lienzo ({z100})"), hidden && zoomed && half && differ && red_mid && z100));
+    // The transitions: their names, each with the PDF's own nearest.
+    let names: std::collections::BTreeSet<&str> = crate::deck::Transition::ALL.iter().map(|t| t.name()).collect();
+    let new_ones = ["Giro 360°", "Rebote", "Temblor", "Desleído de tinta", "Trama de semitonos"].iter().all(|n| names.contains(n));
+    let pdfs = crate::deck::Transition::ALL.iter().all(|t| t.pdf().starts_with("/S /"));
+    out.push((format!("Deck: {} transiciones distintas, con Giro 360°, Rebote, Temblor, Desleído de tinta y Trama de semitonos ({new_ones}), cada una con su transición de PDF ({pdfs})", names.len()), names.len() == crate::deck::Transition::ALL.len() && names.len() >= 15 && new_ones && pdfs));
+    // El PDF: una página por vista con su imagen, sus transiciones de PDF y su tiempo.
     let mut jpegs = vec![];
     for pm in &imgs {
         if let Ok(j) = crate::export::jpeg(pm, 85) {
             jpegs.push((j, pm.width(), pm.height()));
         }
     }
-    let pdf = slides_pdf(&jpegs, 960.0, 540.0, "Prueba");
+    let pdf = slides_pdf(&jpegs, 960.0, 540.0, "Prueba", &slide_ways(&deck));
     let text = String::from_utf8_lossy(&pdf).to_string();
-    // The two slides differ (the second is turned), and the PDF is well formed: a header, two pages,
-    // a cross-reference table whose first entry points at object 1.
-    let differ = imgs.len() == 2 && imgs[0].data() != imgs[1].data();
+    // Well formed: a header, two pages, a cross-reference table whose first entry is object 1.
     let startxref: usize = text.rsplit("startxref\n").next().and_then(|t| t.lines().next()).and_then(|l| l.parse().ok()).unwrap_or(0);
     let xref_ok = pdf.get(startxref..startxref + 4) == Some(b"xref");
     // The table is plain text at the end (the pictures before it are not).
     let tail = pdf.get(startxref..).map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
     let first_off: usize = tail.lines().nth(3).and_then(|l| l.split_whitespace().next()).and_then(|o| o.parse().ok()).unwrap_or(0);
     let obj1 = pdf.get(first_off..first_off + 7) == Some(b"1 0 obj");
-    out.push((format!("Deck: el PDF de diapositivas tiene una página por vista con su imagen, su tabla de referencias es correcta y las dos vistas se dibujan distintas ({} bytes)", pdf.len()), jpegs.len() == 2 && pdf.starts_with(b"%PDF-1.4") && text.matches("/Type /Page ").count() == 2 && text.contains("/Count 2") && text.matches("/DCTDecode").count() == 2 && differ && xref_ok && obj1 && pdf.ends_with(b"%%EOF\n")));
-    // La página web: toques, notas, avance automático y barra de progreso.
+    let trans_ok = text.contains("/PageMode /FullScreen") && text.contains("/Trans << /Type /Trans /S /Dissolve /D 1.00 >>") && text.matches("/Trans <<").count() == 1 && text.contains("/Dur 5.00");
+    out.push((format!("Deck: el PDF tiene una página por vista con su imagen, se abre a pantalla completa con transiciones de PDF y el tiempo de cada vista ({trans_ok}); su tabla de referencias es correcta ({} bytes)", pdf.len()), jpegs.len() == 2 && pdf.starts_with(b"%PDF-1.5") && text.matches("/Type /Page ").count() == 2 && text.contains("/Count 2") && text.matches("/DCTDecode").count() == 2 && trans_ok && xref_ok && obj1 && pdf.ends_with(b"%%EOF\n")));
+    // La página web: Control (las vistas anterior, activa y siguiente, notas, reloj, abrir y pantalla
+    // completa) y la presentación en otra ventana, enlazadas.
     let mut d2 = deck.clone();
     d2.frames[0].notes = "Dar la bienvenida".into();
     d2.auto_default = 5.0;
-    d2.html_notes = true;
     let page = crate::deck::html(&tab, &d2);
     // Left in the temporary folder, to be opened in a browser.
     let _ = std::fs::write(std::env::temp_dir().join("deck-prueba.html"), &page);
-    let no_notes = crate::deck::html(&tab, &Deck { html_notes: false, ..d2.clone() });
-    out.push(("Deck: la página web lleva los gestos de deslizar, el avance automático por omisión, la barra de progreso y las notas solo si se piden".into(), page.contains("touchstart") && page.contains("AUTO=5.000") && page.contains("id=\"prog\"") && page.contains("Dar la bienvenida") && !no_notes.contains("Dar la bienvenida") && page.contains("const F=[{cx:") && page.contains("MOUSE=true")));
+    let control = ["function control()", "Vista anterior", "Vista activa", "Vista siguiente", "Abrir presentación", "Pantalla completa", "Reiniciar reloj", "id=\"notes\""].iter().all(|s| page.contains(s));
+    let linked = page.contains("#presentacion") && page.contains("window.open(") && page.contains("send({k:'go'") && page.contains("opener.postMessage({k:'at'") && page.contains("requestFullscreen");
+    let data = page.contains("Dar la bienvenida") && page.contains(&format!("\"{extra}\":[1,200.0,20.0,0.0]")) && page.contains(&format!("id=\"L{extra}\"")) && page.contains("\"auto\":5.0");
+    let player = page.contains("touchstart") && page.contains("id=\"prog\"") && page.contains("function presentation()") && page.contains("case 8:") && page.contains("case 16:");
+    out.push((format!("Deck: la página web abre Control ({control}) y la presentación en otra ventana enlazada ({linked}), con las capas de cada vista y las notas ({data}) y sus transiciones ({player})"), control && linked && data && player));
     out
 }

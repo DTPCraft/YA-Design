@@ -153,6 +153,14 @@ impl App {
             Some((_, _, Appearance::Stroke(s))) => return s.paint.main_color().unwrap_or(Rgba::BLACK),
             None => {}
         }
+        // A text's letters' colour or one of its frame's other backgrounds, chosen in Relleno.
+        if fill {
+            if let Some((id, pick, p)) = self.text_fill_target() {
+                let ink = (pick == crate::palettes::LookPick::TextInk).then(|| self.text_ink(id)).flatten();
+                // No colour now: the one it had, shown whole.
+                return p.main_color().or(ink).map(|c| Rgba { a: if c.a <= 0.0 { 1.0 } else { c.a }, ..c }).unwrap_or(Rgba::BLACK);
+            }
+        }
         // A text being typed in: its fill is the colour of the characters at the caret or chosen.
         if fill {
             if let Some(c) = self.typed_color() {
@@ -209,6 +217,13 @@ impl App {
                 }
             });
             return;
+        }
+        // A text's letters' colour or one of its frame's other backgrounds, chosen in Relleno.
+        if fill {
+            if let Some((id, pick, _)) = self.text_fill_target() {
+                self.set_text_fill(id, pick, Paint::Solid(c));
+                return;
+            }
         }
         if fill {
             self.fill = Paint::Solid(c);
@@ -300,7 +315,8 @@ impl App {
             } else {
                 self.paint_chips(ui, 22.0);
                 ui.label(RichText::new(if self.color_target == ColorTarget::Fill { "Relleno delante" } else { "Trazado delante" }).size(11.0).color(pal.muted));
-                if crate::theme::icon_button(ui, &pal, "x", 22.0, false, "Sin color").clicked() {
+                // A text's fills have «Ningún color» below instead.
+                if !self.text_fill_chosen() && crate::theme::icon_button(ui, &pal, "x", 22.0, false, "Sin color").clicked() {
                     if self.color_target == ColorTarget::Fill {
                         self.fill = Paint::None;
                     } else {
@@ -356,6 +372,19 @@ impl App {
                 crate::colorui::bound_set(&ctx, c);
             }
             return;
+        }
+        // A text's fill (its letters' colour, a fill over them, its frame's background) can be
+        // no colour at all.
+        if self.text_fill_chosen() {
+            let mut none = false;
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    none = ui.small_button("Ningún color").tip("Sin color: deja ver lo que hay debajo").clicked();
+                });
+            });
+            if none {
+                self.text_fill_none();
+            }
         }
         let c = self.edit_color();
         let mut picked: Option<Rgba> = None;

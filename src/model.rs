@@ -2487,6 +2487,10 @@ pub struct FrameOpts {
     /// its text overflows, and drops the empty ones it added at its end.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
+    /// More backgrounds of the frame over its own (`TextData::fill`, «Fondo marco 1»), the last
+    /// on top: «Fondo marco 2», «Fondo marco 3»… (src/looks.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub backs: Vec<Paint>,
     /// Artistic text: where its letters were drawn when last laid out (src/selbox.rs; never saved).
     #[serde(skip)]
     pub ink: crate::selbox::Ink,

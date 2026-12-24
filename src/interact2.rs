@@ -665,75 +665,20 @@ impl App {
         }
         let mut drag = std::mem::replace(&mut self.drag, Drag::None);
         let handled = match &mut drag {
-            Drag::DeckNew { page, cur, .. } => {
-                *cur = self.to_page(*page, pos);
+            // Deck's viewer: the view, or a layer of it, moved within it (src/deckview.rs).
+            Drag::DeckPan { index, start, cx, cy } => {
+                let (i, s, c) = (*index, *start, (*cx, *cy));
+                self.deck_viewer_drag(i, pos, s, None, c);
+                true
+            }
+            Drag::DeckLayer { index, layer, start, dx, dy } => {
+                let (i, s, l) = (*index, *start, (*layer, *dx, *dy));
+                self.deck_viewer_drag(i, pos, s, Some(l), (0.0, 0.0));
                 true
             }
             Drag::TableArea { page, cur, .. } => {
                 let p = self.to_page(*page, pos);
                 *cur = self.snapped(*page, p, &[], mods);
-                true
-            }
-            Drag::DeckResize { page, index, anchor, corner } => {
-                // In the view's own turn: from the corner that stays to the pointer; the larger
-                // of width and height (by the proportions) sets its size.
-                let q = self.to_page(*page, pos);
-                let (i, anchor, corner) = (*index, *anchor, *corner);
-                let aspect = self.tab().and_then(|t| t.doc.deck.as_deref().map(|d| d.aspect)).unwrap_or(16.0 / 9.0).max(0.1);
-                self.live_edit("Tamaño de la vista", |t| {
-                    if let Some(f) = t.doc.deck.as_deref_mut().and_then(|dk| dk.frames.get_mut(i)) {
-                        let turn = kurbo::Affine::rotate(f.angle.to_radians());
-                        let local = turn.inverse() * kurbo::Point::new(q.x - anchor.x, q.y - anchor.y);
-                        let w = local.x.abs().max(local.y.abs() * aspect).max(8.0);
-                        let h = w / aspect;
-                        // The corner dragged is on this side of the one that stays.
-                        let (sx, sy) = match corner {
-                            0 => (-1.0, -1.0),
-                            1 => (1.0, -1.0),
-                            2 => (1.0, 1.0),
-                            _ => (-1.0, 1.0),
-                        };
-                        let c = turn * kurbo::Point::new(sx * w / 2.0, sy * h / 2.0);
-                        f.cx = anchor.x + c.x;
-                        f.cy = anchor.y + c.y;
-                        f.w = w;
-                    }
-                });
-                true
-            }
-            Drag::DeckTurn { page, index, from, start } => {
-                let q = self.to_page(*page, pos);
-                let (i, from, start) = (*index, *from, *start);
-                let snap = mods.shift;
-                self.live_edit("Girar la vista", |t| {
-                    if let Some(f) = t.doc.deck.as_deref_mut().and_then(|dk| dk.frames.get_mut(i)) {
-                        let now = (q - kurbo::Point::new(f.cx, f.cy)).atan2().to_degrees();
-                        let mut a = from + (now - start);
-                        if snap {
-                            a = (a / 15.0).round() * 15.0;
-                        }
-                        while a > 180.0 {
-                            a -= 360.0;
-                        }
-                        while a < -180.0 {
-                            a += 360.0;
-                        }
-                        f.angle = a;
-                    }
-                });
-                true
-            }
-            Drag::DeckMove { page, index, start } => {
-                let q = self.to_page(*page, pos);
-                let d = q - *start;
-                *start = q;
-                let i = *index;
-                self.live_edit("Mover la vista", |t| {
-                    if let Some(f) = t.doc.deck.as_deref_mut().and_then(|dk| dk.frames.get_mut(i)) {
-                        f.cx += d.x;
-                        f.cy += d.y;
-                    }
-                });
                 true
             }
             Drag::Width { node, idx } => {
@@ -1000,19 +945,7 @@ impl App {
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         let ai = self.active;
         match drag {
-            // A view drawn: it's added (a click, without a drag, adds nothing).
-            Drag::DeckNew { page, start, .. } => {
-                let end = self.to_page(page, pos);
-                let r = kurbo::Rect::from_points(start, end);
-                let zoom = self.docs[ai].zoom;
-                if r.width() * zoom > 8.0 || r.height() * zoom > 8.0 {
-                    self.deck_add(page, Some(r));
-                } else {
-                    self.deck_sel = None;
-                }
-                true
-            }
-            Drag::DeckMove { .. } | Drag::DeckResize { .. } | Drag::DeckTurn { .. } => true,
+            Drag::DeckPan { .. } | Drag::DeckLayer { .. } => true,
             // The table's area: «Crear tabla» for it; a click without dragging says how.
             Drag::TableArea { page, start, cur } => {
                 let r = kurbo::Rect::from_points(start, cur);

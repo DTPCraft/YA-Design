@@ -428,7 +428,8 @@ fn effective_size(f: &CharFmt) -> f64 {
 fn features(f: &CharFmt, font: &FontData, small: bool) -> Vec<([u8; 4], u32)> {
     let o = &f.ot;
     let mut v: Vec<([u8; 4], u32)> = vec![];
-    if f.kerning == Kerning::None {
+    // Optical kerning leaves the font's pairs out and works out its own (src/optkern.rs).
+    if f.kerning != Kerning::Metrics {
         v.push((*b"kern", 0));
     }
     if !o.liga {
@@ -561,6 +562,22 @@ fn shape_para(fonts: &FontDb, p: &Para, marks: &Marks) -> ShapedPara {
                 let off: f64 = sp.glyphs[ci].iter().map(|(_, w)| *w).sum();
                 sp.glyphs[ci].push((Proto { font: font.clone(), gid: g.gid, dx: g.dx * size_k * sx + off, dy: -g.dy * size_k - shift, size: size_k, color: f.color, sx, sy, skew, stroke: stroke.clone(), place: f.place }, g.adv * size_k * sx));
                 sp.adv[ci] += g.adv * size_k * sx;
+            }
+            // Optical kerning: each pair of letters moved for the room their shapes leave.
+            if f.kerning == Kerning::Optical {
+                for ci in a..b.saturating_sub(1) {
+                    if chars[ci].is_whitespace() || chars[ci + 1].is_whitespace() || sp.glyphs[ci].len() != 1 || sp.glyphs[ci + 1].is_empty() {
+                        continue;
+                    }
+                    let (left, w) = &sp.glyphs[ci][0];
+                    let right = &sp.glyphs[ci + 1][0].0;
+                    if !std::sync::Arc::ptr_eq(&left.font, &right.font) || left.gid == 0 || right.gid == 0 {
+                        continue;
+                    }
+                    if let Some(k) = crate::optkern::pair(&left.font, left.gid, (*w / (size_k * sx)) as f32, right.gid) {
+                        sp.adv[ci] += k as f64 * size_k * sx;
+                    }
+                }
             }
         }
         // A character the font lacks is drawn with a font that has it, instead of an empty box;

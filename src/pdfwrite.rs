@@ -1808,6 +1808,10 @@ impl<'a> Em<'a> {
         };
         let frame_path = if n.vfx.warps() { n.vfx.warp_path(&frame_path, rect) } else { frame_path };
         self.fill(out, &frame_path, &t.fill, rect, fx, Rule::EvenOdd);
+        // The frame's other backgrounds, over its own.
+        for back in &t.opts.backs {
+            self.fill(out, &frame_path, back, rect, fx, Rule::EvenOdd);
+        }
         if n.vfx.warps() {
             // Bent by an envelope or perspective: every letter's outline bent with the box.
             if let Some(fl) = tab.layouts.get(&t.story).and_then(|l| l.frame(n.id)) {

@@ -391,8 +391,8 @@ pub fn groups_for(p: Persona) -> Vec<Option<&'static Group>> {
         // Font: Draw's own tools, cutting and dimensions included, and the Lienzo (a glyph's
         // advance).
         Persona::Font => common(false).into_iter().chain(view).collect(),
-        // Deck: the views first, then what makes the content.
-        Persona::Deck => own(&[&DECK]),
+        // Deck: four tools only (asked for on 2026-12-24): Selección, Vistas, and Mano with Zoom.
+        Persona::Deck => vec![Some(&MOVE), None, Some(&DECK), None, Some(&VIEW)],
     }
 }
 
@@ -474,7 +474,7 @@ pub fn tool_hint(t: Tool) -> &'static str {
         Tool::Dimension => "Clic en dos puntos y donde va la línea para medir; los puntos se anclan a los objetos y la cota los sigue. Angular: vértice, cada lado y el arco. Segmento: clic en un segmento.",
         Tool::Code => "Clic en el Lienzo: el código elegido, con los datos y el aspecto de las opciones (su vista previa está en ellas). Clic en un código lo elige para cambiarlo.",
         Tool::Formula => "Clic en el Lienzo: una fórmula nueva, escrita ahí mismo. Clic en una fórmula: la editas en el Lienzo (las flechas y Tab la recorren; Esc termina). Clic en una gráfica: sus ajustes.",
-        Tool::Deck => "Arrastra en el Lienzo para marcar una vista de la presentación; clic en una para elegirla y arrástrala para moverla.",
+        Tool::Deck => "Muestra la vista elegida: arrastra para mover dentro de ella\nla vista o la capa elegida en «Capas»;\npellizca o usa ⌘ con la rueda para acercar.",
         Tool::ShapeBuilder => "Elige formas que se solapen: sus regiones se marcan bajo el puntero. Clic en una región o arrastra por varias para unirlas en una forma; con ⌥, para quitarlas."
     }
 }
@@ -552,13 +552,10 @@ pub enum NodePart {
 
 pub enum Drag {
     None,
-    /// Deck: a new view being drawn, and a view being moved.
-    DeckNew { page: usize, start: Point, cur: Point },
-    DeckMove { page: usize, index: usize, start: Point },
-    /// Deck: a view resized from a corner (`anchor`, the opposite one, stays).
-    DeckResize { page: usize, index: usize, anchor: Point, corner: usize },
-    /// Deck: a view turned round its middle.
-    DeckTurn { page: usize, index: usize, from: f64, start: f64 },
+    /// Deck's viewer: the chosen view moved within it (`start` on the screen, its camera's centre
+    /// then), or one of its layers (its move then).
+    DeckPan { index: usize, start: Pos2, cx: f64, cy: f64 },
+    DeckLayer { index: usize, layer: u64, start: Pos2, dx: f64, dy: f64 },
     Pan { start_pan: Vec2, start: Pos2 },
     Marquee { page: usize, start: Point, cur: Point, add: bool },
     MoveSel { page: usize, start: Point, orig: Vec<(u64, Node)>, bounds: kurbo::Rect, moved: bool, was_dirty: bool },
@@ -1287,6 +1284,121 @@ pub fn scale_whole(n: &mut Node, m: Affine, k: f64) {
         }
         scale_whole(c, m, k);
     }
+}
+
+/// An artistic text scaled on the Lienzo: its scale becomes its letters' size (and, when it was
+/// stretched, their horizontal scale), so Tamaño shows the size it has now; where it is, its turn
+/// and its slant stay. What has a size in points goes with it (baseline shift, the letters' own
+/// stroke and lines, indents and spacing, a character moved on its own). Text on a path keeps its
+/// scale. Returns whether it changed.
+pub fn bake_artistic_scale(doc: &mut Document, id: u64) -> bool {
+    let Some(n) = doc.get(id) else { return false };
+    let Kind::Text(t) = &n.kind else { return false };
+    if t.kind != TextKind::Artistic || t.opts.path.is_some() {
+        return false;
+    }
+    let c = t.xf.a().as_coeffs();
+    let (sx, sy) = (c[0].hypot(c[1]), c[2].hypot(c[3]));
+    if !(sx > 1e-6 && sy > 1e-6 && sx.is_finite() && sy.is_finite()) || ((sx - 1.0).abs() < 1e-4 && (sy - 1.0).abs() < 1e-4) {
+        return false;
+    }
+    let sid = t.story;
+    // An artistic text has its story to itself.
+    if !doc.story(sid).is_some_and(|s| s.frames.len() <= 1) {
+        return false;
+    }
+    let (k, r) = (sy, sx / sy);
+    let stretch = Affine::scale_non_uniform(sx, sy);
+    let undo = stretch.inverse();
+    let line = |s: &mut StrokeStyle| {
+        s.width *= k;
+        s.line_gap *= k;
+        for l in &mut s.lines {
+            l.width *= k;
+            l.gap *= k;
+        }
+    };
+    let fix = |f: &mut CharFmt| {
+        f.size = (f.size * k).max(0.1);
+        f.baseline *= k;
+        f.hscale = (f.hscale * r).clamp(1.0, 10_000.0);
+        f.under.weight *= k;
+        f.under.offset *= k;
+        f.strike_opts.weight *= k;
+        f.strike_opts.offset *= k;
+        if let Some(st) = f.stroke.as_mut() {
+            line(&mut st.style);
+        }
+        // A character moved, scaled or turned on its own: the same, in the new units.
+        if let Some(p) = f.place.as_mut() {
+            *p = (stretch * Affine::new(*p) * undo).as_coeffs();
+        }
+    };
+    if let Some(s) = doc.story_mut(sid) {
+        for p in &mut s.paras {
+            for run in &mut p.runs {
+                fix(&mut run.fmt);
+            }
+            let pf = &mut p.fmt;
+            for v in [&mut pf.first_indent, &mut pf.left_indent, &mut pf.right_indent, &mut pf.last_indent, &mut pf.tab_every] {
+                *v *= sx;
+            }
+            pf.space_before *= sy;
+            pf.space_after *= sy;
+            if let Leading::Fixed(v) = &mut pf.leading {
+                *v *= sy;
+            }
+            for tb in &mut pf.tabs {
+                tb.pos *= sx;
+            }
+        }
+    }
+    if let Some(n) = doc.get_mut(id) {
+        if let Kind::Text(t) = &mut n.kind {
+            t.xf.set(t.xf.a() * undo);
+            // Until the layout measures it again.
+            t.w *= sx;
+            t.h *= sy;
+            line(&mut t.stroke);
+        }
+        for a in &mut n.appearance {
+            if let Appearance::Stroke(s) = a {
+                line(s);
+            }
+        }
+    }
+    true
+}
+
+/// Self-checks of `bake_artistic_scale`: an artistic text of 48 pt scaled twice its size becomes
+/// 96 pt with no scale left and its corner where it was; stretched 3 × 1.5, 72 pt at 200 %.
+pub fn bake_checks() -> Vec<(String, bool)> {
+    let nd = crate::sample::NewDoc { title: "Escala".into(), kind: DocKind::Vector, w: 600.0, h: 600.0, pages: 1, facing: false, margins: 36.0, columns: 1, gutter: 12.0, bleed: 0.0, dpi: 300.0, unit: Unit::Mm, color: ColorMode::Rgb, profile: None, transparent: false };
+    let mut out = vec![];
+    for (sx, sy, size, hs) in [(2.0, 2.0, 96.0, 100.0), (3.0, 1.5, 72.0, 200.0)] {
+        let mut doc = crate::sample::new_document(&nd);
+        let cf = CharFmt { size: 48.0, baseline: 2.0, ..Default::default() };
+        let (mut n, sid) = crate::sample::text_node(&mut doc, "Texto artístico", 0.0, 0.0, 300.0, 60.0, vec![Para::new("Escala", "[Párrafo básico]", cf, ParaFmt::default())], 1);
+        let id = n.id;
+        if let Kind::Text(t) = &mut n.kind {
+            t.kind = TextKind::Artistic;
+            t.xf.set(Affine::translate((100.0, 80.0)) * Affine::rotate(0.3) * Affine::scale_non_uniform(sx, sy));
+        }
+        if let Some(l) = doc.pages.first_mut().and_then(|p| p.layers.first_mut()) {
+            l.children.push(n);
+        }
+        let changed = bake_artistic_scale(&mut doc, id);
+        let f = doc.story(sid).and_then(|s| s.paras.first()).and_then(|p| p.runs.first()).map(|r| r.fmt.clone()).unwrap_or_default();
+        let c = match doc.get(id).map(|n| &n.kind) {
+            Some(Kind::Text(t)) => t.xf.a().as_coeffs(),
+            _ => [0.0; 6],
+        };
+        let unit = (c[0].hypot(c[1]) - 1.0).abs() < 1e-6 && (c[2].hypot(c[3]) - 1.0).abs() < 1e-6;
+        let kept = (c[4] - 100.0).abs() < 1e-6 && (c[5] - 80.0).abs() < 1e-6;
+        let ok = changed && (f.size - size).abs() < 1e-6 && (f.hscale - hs).abs() < 1e-6 && (f.baseline - 2.0 * sy).abs() < 1e-6 && unit && kept;
+        out.push((format!("texto artístico escalado {sx}×{sy}: Tamaño {:.1} pt (esperado {size}), escala H {:.0} %, sin escala en su transformación ({unit}), en su sitio ({kept})", f.size, f.hscale), ok));
+    }
+    out
 }
 
 /// The change that takes a selection whose box (its outline's outer edge included) is `b` and

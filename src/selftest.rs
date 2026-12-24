@@ -3184,6 +3184,9 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (n, ok) in crate::unifytest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::presetfield::selftest_checks() { check(&n, ok, r); }
     for (n, ok) in crate::richtest::selftest_checks(fonts) { check(&n, ok, r); } // Graph and Chart texts by parts
+    for (n, ok) in crate::optkern::selftest_checks(fonts) { check(&n, ok, r); } // optical kerning
+    for (n, ok) in crate::tools::bake_checks() { check(&n, ok, r); } // artistic text scaled: its size
+    for (n, ok) in crate::chart::legend_checks(fonts) { check(&n, ok, r); } // the legend's places
     for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
     for (n, ok) in crate::graphplus::test::selftest_checks(fonts) { check(&n, ok, r); }

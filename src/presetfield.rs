@@ -1,12 +1,15 @@
-//! Lists that open from a chevron at the right of a field (asked for on 2026-12-23).
+//! Lists that open from a chevron inside a field's box (asked for on 2026-12-23; the chevron in
+//! the same box, as the font's style list has it, on 2026-12-24).
 //!
-//! - The font's family: the field keeps typing and searching, and a chevron at its right opens the
-//!   list of every family installed (the list itself is `font_picker`'s, src/studio2.rs).
-//! - The font's style: a pop-up button with a single chevron (not the stacked pair the other
-//!   pop-up buttons have) that opens the styles of the family.
+//! - The font's family: the field keeps typing and searching, and the chevron at the right of its
+//!   box opens the list of every family installed (the list itself is `font_picker`'s,
+//!   src/studio2.rs).
+//! - The font's style, and every other list of the app: a pop-up button with a single chevron
+//!   down inside its box (src/theme.rs, `combo_icon`).
 //! - Numbers: Tamaño, Interletraje, Espaciado, Interlineado and Línea base keep their field to type
-//!   in, drag or step, and a chevron beside it opens the values in common use. Lengths in points
-//!   show in the document's text unit when it isn't points, as the fields do.
+//!   in, drag or step, and the chevron at the right of the same box opens the values in common
+//!   use. Lengths in points show in the document's text unit when it isn't points, as the fields
+//!   do.
 //!
 //! The Carácter and Párrafo fields (src/textpanels.rs) are the same ones the Estilo palette, the
 //! Texto tool's options, the style windows and the text cards of Chart and Graph show, so all of
@@ -15,13 +18,13 @@
 use crate::app::App;
 use crate::model::Unit;
 use crate::theme::{chevron, Dir, Tip};
-use eframe::egui::{self, Context, Id, Rect, Response, Sense, SetOpenCommand, Ui, Vec2};
+use eframe::egui::{self, Color32, Context, Id, Rect, Response, Sense, SetOpenCommand, Stroke, Ui, Vec2};
 use std::cell::Cell;
 
-/// The width of a chevron button.
+/// The width of the chevron's part of a field's box.
 pub const CHEVRON_W: f32 = 18.0;
-/// The gap between a field and its chevron.
-pub const TIGHT: f32 = 2.0;
+/// The gap between a field and its chevron: none, they share one box.
+pub const TIGHT: f32 = 0.0;
 /// The narrowest a list of values is.
 const MIN_W: f32 = 78.0;
 
@@ -171,34 +174,61 @@ fn places(ctx: &Context, field: &str) -> Option<(Rect, Vec<Rect>)> {
 // The chevron button.
 // ---------------------------------------------------------------------------------------------
 
-/// A field and, close to its right, its chevron button: `field` adds the field (a number field,
-/// the family's text), then the chevron is laid next to it. `open`: whether its list is open now
-/// (the button stays pressed; None: the button's own pop-up). Returns the field's response and
-/// the chevron's; a click on the chevron is for the caller to answer.
+/// A field and its chevron in one box, as a pop-up button with a single chevron has (the font's
+/// style list): `field` adds the field (a number field, the family's text) without a frame of its
+/// own, the chevron goes at the right inside the same box, and the box is drawn round both (as a
+/// field's, its edge lit while it's typed in or its list is open). `open`: whether its list is
+/// open now (None: the chevron's own pop-up). Returns the field's response and the chevron's; a
+/// click on the chevron is for the caller to answer.
 pub fn field_and_chevron(ui: &mut Ui, tip: &str, open: Option<bool>, field: impl FnOnce(&mut Ui) -> Response) -> (Response, Response) {
-    let gap = ui.spacing().item_spacing.x;
-    // The gap after a widget is the spacing in force when it was placed: tight for the field and
-    // the chevron, the usual one again for what comes after.
-    ui.spacing_mut().item_spacing.x = TIGHT;
-    let f = field(ui);
-    let c = chevron_button(ui, tip, open);
-    ui.spacing_mut().item_spacing.x = gap;
-    if gap > TIGHT {
-        ui.add_space(gap - TIGHT);
-    }
+    // The box goes behind both: its place is kept now, it's drawn once they're laid out.
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let (f, c) = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            frameless(ui.visuals_mut());
+            let f = field(ui);
+            let c = chevron_button(ui, tip, open, f.rect.height());
+            (f, c)
+        })
+        .inner;
+    let open_now = open.unwrap_or_else(|| egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&c)));
+    let rect = f.rect.union(c.rect);
+    let vis = ui.visuals();
+    let w = if open_now || f.has_focus() {
+        vis.widgets.open
+    } else if f.hovered() || c.hovered() {
+        vis.widgets.hovered
+    } else {
+        vis.widgets.inactive
+    };
+    let stroke = if f.has_focus() { vis.selection.stroke } else { w.bg_stroke };
+    ui.painter().set(behind, egui::epaint::RectShape::new(rect, w.corner_radius, w.weak_bg_fill, stroke, egui::StrokeKind::Inside));
     (f, c)
 }
 
-/// The chevron button: the look of a number field's or a pop-up button's frame with a down
-/// chevron in it. `open`: whether its list is open now (None: the button's own pop-up is asked).
-pub fn chevron_button(ui: &mut Ui, tip: &str, open: Option<bool>) -> Response {
-    let size = Vec2::new(CHEVRON_W, ui.spacing().interact_size.y);
+/// No frame of their own for the widgets inside a field's box (their text and value stay).
+fn frameless(v: &mut egui::Visuals) {
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.bg_fill = Color32::TRANSPARENT;
+        w.weak_bg_fill = Color32::TRANSPARENT;
+        w.bg_stroke = Stroke::NONE;
+        w.expansion = 0.0;
+    }
+    v.extreme_bg_color = Color32::TRANSPARENT;
+    v.text_edit_bg_color = Some(Color32::TRANSPARENT);
+    v.selection.stroke = Stroke::NONE;
+}
+
+/// The chevron's part of a field's box: a chevron down, `h` points tall. `open`: whether its list
+/// is open now (None: its own pop-up is asked).
+pub fn chevron_button(ui: &mut Ui, tip: &str, open: Option<bool>, h: f32) -> Response {
+    let size = Vec2::new(CHEVRON_W, h.max(ui.spacing().interact_size.y));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let open = open.unwrap_or_else(|| egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)));
     if ui.is_rect_visible(rect) {
-        let v = if open { ui.visuals().widgets.open } else { *ui.style().interact(&resp) };
-        ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, egui::StrokeKind::Inside);
-        chevron(ui.painter(), rect.center() + Vec2::new(0.0, 0.5), 7.0, Dir::Down, v.fg_stroke.color);
+        let v = ui.style().interact(&resp);
+        chevron(ui.painter(), rect.center() - Vec2::new(2.0, 0.0), 8.0, Dir::Down, v.fg_stroke.color);
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     // While its list is open the help would hide the first rows.
@@ -209,15 +239,10 @@ pub fn chevron_button(ui: &mut Ui, tip: &str, open: Option<bool>) -> Response {
     }
 }
 
-/// The indicator of a pop-up button with a single chevron.
-fn single_chevron(ui: &Ui, rect: Rect, v: &egui::style::WidgetVisuals, _open: bool) {
-    chevron(ui.painter(), rect.center(), 8.0, Dir::Down, v.fg_stroke.color);
-}
-
-/// A pop-up list like [`crate::theme::combo`] with one down chevron at its right, as the font's
-/// style has: the stacked pair of up and down chevrons is the other pop-up buttons'.
+/// A pop-up list with one down chevron inside its box, as the font's style has: the same as
+/// [`crate::theme::combo`] (every list of the app has it).
 pub fn style_combo(id: impl std::hash::Hash + std::fmt::Debug) -> egui::ComboBox<'static> {
-    egui::ComboBox::from_id_salt(id).icon(single_chevron).truncate()
+    crate::theme::combo(id)
 }
 
 /// What the window needs to know of a pop-up button's list (what `show_ui` gave back): that Esc
@@ -380,7 +405,10 @@ pub fn leadings(ui: &mut Ui, auto: bool, now: f64, field: impl FnOnce(&mut Ui) -
 /// The family field's chevron after `field` (the text field): returns both responses. `open`: the
 /// list is open now. The list is `font_picker`'s own.
 pub fn family_field(ui: &mut Ui, open: bool, field: impl FnOnce(&mut Ui) -> Response) -> (Response, Response) {
-    field_and_chevron(ui, "Todas las fuentes", Some(open), field)
+    let (f, c) = field_and_chevron(ui, "Todas las fuentes", Some(open), field);
+    // Where it is and whether its list is open (for the capture that clicks it, `Fuente2`).
+    ui.ctx().data_mut(|d| d.insert_temp(Id::unique("presetfield-family"), (c.rect, open)));
+    (f, c)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -396,6 +424,25 @@ impl App {
     pub(crate) fn presets_step(&mut self, ctx: &Context) {
         frame(ctx);
         let Ok(field) = std::env::var("YADESIGN_LISTA") else { return };
+        // `Fuente2`: the family's chevron clicked (its list opens), a font chosen with ↩, the
+        // chevron clicked again: the list opens once more (YADESIGN_LISTA_LOG says what it saw).
+        if field == "Fuente2" {
+            let (chev, open): (Rect, bool) = ctx.data(|d| d.get_temp(Id::unique("presetfield-family"))).unwrap_or((Rect::NOTHING, false));
+            let button = |pressed: bool| egui::Event::PointerButton { pos: chev.center(), button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            match self.frame_no {
+                120 | 180 => self.pending_events.push(egui::Event::PointerMoved(chev.center())),
+                121 | 181 => self.pending_events.push(button(true)),
+                122 | 182 => self.pending_events.push(button(false)),
+                150 => {
+                    println!("YADESIGN_LISTA: Fuente2: abierta con el chevrón {open}");
+                    self.pending_events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+                }
+                170 => println!("YADESIGN_LISTA: Fuente2: cerrada tras elegir {}", !open),
+                210 => println!("YADESIGN_LISTA: Fuente2: abierta otra vez {open}"),
+                _ => {}
+            }
+            return;
+        }
         match self.frame_no {
             40 => {
                 if let Some(u) = std::env::var("YADESIGN_LISTA_UNIDAD").ok().and_then(|s| crate::units::unit_of(&s)) {
