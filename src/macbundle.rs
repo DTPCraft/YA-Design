@@ -2,36 +2,16 @@
 //! it) runs again from an app bundle beside that file, so the system knows it as YA! Design (bundle
 //! id `app.yadesign`). YA! Font finds the running YA! Design by that id (and by the one it had as
 //! PressCraft); a bare program has none, and YA! Font never found it. The first process waits for
-//! the bundled one and ends with it; the bundled one ends if the first is stopped.
+//! the bundled one and ends with it; the bundled one ends if the first is stopped. The bundle's
+//! Info.plist also declares the documents the app owns and opens (src/macopen.rs), which the system
+//! learns once the bundle is registered with Launch Services (`lsregister -f`, or the Finder).
 
 use std::path::Path;
 
-/// The bundle's Info.plist (as the installed app's).
-fn info_plist() -> String {
-    let version = env!("CARGO_PKG_VERSION");
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key><string>app.yadesign</string>
-  <key>CFBundleName</key><string>YA! Design</string>
-  <key>CFBundleDisplayName</key><string>YA! Design</string>
-  <key>CFBundleExecutable</key><string>YADesign</string>
-  <key>CFBundleIconFile</key><string>YADesign</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>{version}</string>
-  <key>CFBundleVersion</key><string>{version}</string>
-  <key>CFBundleDevelopmentRegion</key><string>es</string>
-  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>LSMinimumSystemVersion</key><string>10.15</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-</dict>
-</plist>
-"#
-    )
+/// The bundle's Info.plist: the installed app's, the same text (assets/macos-Info.plist, with the
+/// document types YA! Design owns and opens: src/macopen.rs).
+pub(crate) fn info_plist() -> String {
+    crate::macopen::info_plist(env!("CARGO_PKG_VERSION"))
 }
 
 /// Whether two paths are the same file (a hard link of it).
@@ -44,8 +24,9 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// Runs YA! Design again from `YA! Design.app` beside its program file when it was started from the
-/// bare file for the person to use; returns the bundled run's exit code (None: carry on here —
-/// already in a bundle, a check or a command-line use, or the bundle couldn't be made).
+/// bare file for the person to use (with its arguments: the documents named on the command line
+/// open in the bundled run); returns the bundled run's exit code (None: carry on here — already in
+/// a bundle, a check or a command-line use, or the bundle couldn't be made).
 pub fn relaunch_in_bundle(args: &[String]) -> Option<i32> {
     for var in ["YADESIGN_BUNDLED", "YADESIGN_TEST", "YADESIGN_NO_BUNDLE"] {
         if std::env::var_os(var).is_some() {
@@ -78,12 +59,14 @@ pub fn relaunch_in_bundle(args: &[String]) -> Option<i32> {
             std::fs::copy(&exe, &inner).ok()?;
         }
     }
-    // Its icon in the Dock and the Finder.
+    // Its icon in the Dock and the Finder, and the one the Finder shows for its documents.
     let icns = contents.join("Resources/YADesign.icns");
-    if !icns.is_file() {
+    let document_icns = contents.join("Resources/YADesignDocument.icns");
+    if !icns.is_file() || !document_icns.is_file() {
         let tmp = std::env::temp_dir().join(format!("yadesign-icons-{}", std::process::id()));
         if crate::icons::write_app_icons(&tmp).is_ok() {
             let _ = std::fs::copy(tmp.join("yadesign.icns"), &icns);
+            let _ = std::fs::copy(tmp.join("yadesign-document.icns"), &document_icns);
         }
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -34,5 +34,13 @@ check "lleva Apple Silicon e Intel ($(lipo -archs "$BIN" 2>/dev/null))" "lipo -a
 check "la firma es válida" "codesign --verify --strict '$BUNDLE' 2>/dev/null"
 check "$("$BIN" --version 2>/dev/null) arranca en este Mac ($(uname -m))" "'$BIN' --version >/dev/null 2>&1"
 check "el icono está" "[ -s '$BUNDLE/Contents/Resources/YADesign.icns' ]"
+# The Finder opens .presscraft with it and shows their kind and icon: the document types in its
+# Info.plist (the owner of its own, an alternative for PDF, SVG, EPS, AI and pictures).
+PLIST="$BUNDLE/Contents/Info.plist"
+plist() { plutil -extract "$1" raw -o - "$PLIST" 2>/dev/null; }
+check "sabe abrir sus documentos .presscraft (tipo propio, editor y propietario)" "[ \"\$(plist CFBundleDocumentTypes.0.LSItemContentTypes.0)\" = app.yadesign.document ] && [ \"\$(plist CFBundleDocumentTypes.0.CFBundleTypeRole)\" = Editor ] && [ \"\$(plist CFBundleDocumentTypes.0.LSHandlerRank)\" = Owner ]"
+check "el tipo «Documento de YA! Design» (.presscraft) está declarado para el sistema" "[ \"\$(plist UTExportedTypeDeclarations.0.UTTypeIdentifier)\" = app.yadesign.document ] && [ \"\$(plist 'UTExportedTypeDeclarations.0.UTTypeTagSpecification.public\\.filename-extension.0')\" = presscraft ] && [ \"\$(plist UTExportedTypeDeclarations.0.UTTypeDescription)\" = 'Documento de YA! Design' ]"
+check "ofrece PDF, SVG, EPS, AI e imágenes como alternativas de «Abrir con»" "[ \"\$(plist CFBundleDocumentTypes.1.LSHandlerRank)\" = Alternate ] && grep -q com.adobe.pdf '$PLIST' && grep -q public.svg-image '$PLIST' && grep -q com.adobe.illustrator.ai-image '$PLIST' && grep -q public.png '$PLIST'"
+check "el icono de los documentos está" "[ -s '$BUNDLE/Contents/Resources/YADesignDocument.icns' ]"
 check "el acceso a Aplicaciones apunta a /Applications" "[ \"\$(readlink '$ROOT/Aplicaciones')\" = /Applications ]"
 if [ "$ok" = 1 ]; then echo "Todo bien."; else echo "Hay problemas."; exit 1; fi

@@ -690,6 +690,10 @@ pub struct Chart {
     pub text: charttext::TextFmt,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fmts: Vec<(Part, charttext::TextFmt)>,
+    /// The formats by parts of its titles' and notes' words, chosen by a sweep on the Lienzo
+    /// (src/richruns.rs, src/richedit.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rich: Vec<(Part, crate::richruns::Rich)>,
     /// What it adds (src/chartmore.rs): notes, the data table, lines across, images, the gauge.
     #[serde(default, skip_serializing_if = "chartmore::More::is_plain")]
     pub more: chartmore::More,
@@ -765,6 +769,7 @@ impl Default for Chart {
             finish: chartfinish::Finish::default(),
             text: charttext::TextFmt::default(),
             fmts: vec![],
+            rich: vec![],
             more: chartmore::More::default(),
             built: None,
         }
@@ -1171,7 +1176,7 @@ impl Chart {
 
     /// The chart as pieces to draw (chart units, 0..w × 0..h).
     pub fn build(&self, fonts: &FontDb) -> Built {
-        let mut b = B { c: self, db: fonts, f: Faces::new(fonts, &self.font), prims: vec![], marks: vec![], symbols: vec![], pal: self.palette_colors(), regions: vec![], pics: vec![] };
+        let mut b = B { c: self, db: fonts, f: Faces::new(fonts, &self.font), prims: vec![], marks: vec![], symbols: vec![], pal: self.palette_colors(), regions: vec![], pics: vec![], spots: vec![], line_from: None };
         let (w, h) = (self.w.max(20.0), self.h.max(20.0));
         // A picture behind everything (src/chartmore.rs), in the background's corners.
         if let Some(bg) = self.more.bg.as_ref().filter(|p| p.pic.is_some()) {
@@ -1206,7 +1211,7 @@ impl Chart {
         for (_, p, _) in &b.pics {
             content = content.union(p.bounding_box());
         }
-        Built { key: self.content_key(), prims: b.prims, marks: b.marks, symbols: b.symbols, plot: area, content, regions: b.regions, pics: b.pics }
+        Built { key: self.content_key(), prims: b.prims, marks: b.marks, symbols: b.symbols, plot: area, content, regions: b.regions, pics: b.pics, spots: b.spots }
     }
 }
 
@@ -1260,6 +1265,8 @@ pub struct Built {
     pub regions: Vec<Region>,
     /// Shapes filled with a picture (src/chartmore.rs), each drawn before the piece at its index.
     pub pics: Vec<(usize, BezPath, crate::model::Paint)>,
+    /// The lines of its titles' and notes' words as they were set (for the caret).
+    pub spots: Vec<charttext::TextSpot>,
 }
 
 /// A piece of a chart the person can pick on the Lienzo and change on its own: its texts (some
@@ -1836,6 +1843,10 @@ struct B<'a> {
     pal: [Rgba; 8],
     regions: Vec<Region>,
     pics: Vec<(usize, BezPath, crate::model::Paint)>,
+    /// The lines of the words typed on the Lienzo, as they were set (src/charttext.rs).
+    spots: Vec<charttext::TextSpot>,
+    /// Where the next line of several starts in its piece's words (lines_text).
+    line_from: Option<usize>,
 }
 
 impl B<'_> {
@@ -2051,12 +2062,21 @@ impl B<'_> {
     /// The same, `moved` by its own and its pieces' drags or already in place.
     #[allow(clippy::too_many_arguments)]
     fn put_text(&mut self, part: Part, s: &str, at: Point, size: f64, color: Rgba, bold: bool, align: f64, angle: f64, moved: bool) -> f64 {
+        // Where this line starts in the piece's words (lines_text says; else at their start).
+        let from = self.line_from.take().unwrap_or(0);
         let lk = self.c.chain_look(part);
         if lk.hidden || s.trim().is_empty() {
             return 0.0;
         }
         let (size, ink, bold, fmt) = self.rich_fmt(part, size, color, bold);
         let at = if moved { at + Vec2::new(lk.dx, lk.dy) } else { at };
+        // Words typed on the Lienzo (titles, notes): formatted by parts, a run a format, and
+        // where each letter is kept for the caret (src/charttext.rs).
+        if charttext::typed_part(part) {
+            if let Some(w) = self.typed_line(part, s, from, at, size, ink, bold, align, angle, &fmt) {
+                return w;
+            }
+        }
         // Data labels on a rounded backing (not the hole's total, the equations or the notes).
         if Part::Values.covers(part) && !matches!(part, Part::Total | Part::Equation(_)) && self.c.finish.label_bg && angle == 0.0 && !bold && (ink == self.c.ink || luminance(ink) > 0.9 || ink == Rgba::hex(0x1D1D1F)) {
             let w = self.measure(s, size, bold, &fmt);

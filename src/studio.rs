@@ -153,6 +153,12 @@ impl App {
             Some((_, _, Appearance::Stroke(s))) => return s.paint.main_color().unwrap_or(Rgba::BLACK),
             None => {}
         }
+        // A text being typed in: its fill is the colour of the characters at the caret or chosen.
+        if fill {
+            if let Some(c) = self.typed_color() {
+                return c;
+            }
+        }
         if let Some((f, s)) = self.selection_uniform_colors() {
             if let Some(c) = if fill { f } else { s } {
                 return c;
@@ -160,6 +166,13 @@ impl App {
         }
         let p = if fill { &self.fill } else { &self.stroke.paint };
         p.main_color().unwrap_or(Rgba::BLACK)
+    }
+
+    /// While a text is being typed in: the colour of the characters chosen (or at the caret), the
+    /// one the Color palette's fill edits then (the text's colour has no field of its own in
+    /// Carácter).
+    pub(crate) fn typed_color(&self) -> Option<Rgba> {
+        self.tab().filter(|t| t.text.is_some()).map(|_| self.current_char_fmt().color)
     }
 
     /// The first chosen object's uniform fill and stroke colours (a text's: its letters').
@@ -314,11 +327,10 @@ impl App {
         // A colour field chosen: the palette edits that field's colour.
         if let Some(b) = crate::colorui::bound(&ctx) {
             ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(Vec2::new(28.0, 20.0), egui::Sense::hover());
+                // The field's kind in front, Relleno (a fill or a background) or Trazado, with the
+                // colour it has now; the other chip, behind, has the selection's own.
                 let none = b.none_ok && b.current.a <= 0.0;
-                crate::theme::paint_chip(ui.painter(), r, &if none { Paint::None } else { Paint::Solid(b.current) }, 4.0);
-                ui.painter().rect_stroke(r.expand(2.0), 5.0, egui::Stroke::new(2.0, pal.accent), egui::StrokeKind::Outside);
-                ui.label(RichText::new("Color del campo elegido").size(11.0).color(pal.muted));
+                self.paint_chips_for(ui, 22.0, Some((if none { Paint::None } else { Paint::Solid(b.current) }, b.stroke)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::theme::icon_button(ui, &pal, "x", 20.0, false, "Dejar de editar este campo").clicked() {
                         crate::colorui::unbind(&ctx);

@@ -252,7 +252,7 @@ impl App {
             return;
         }
         let field = ctx.text_edit_focused();
-        let lienzo = self.tab().is_some_and(|t| t.text.is_some()) || self.math_edit.is_some();
+        let lienzo = self.tab().is_some_and(|t| t.text.is_some()) || self.math_edit.is_some() || crate::richedit::active();
         for c in cmds {
             match c {
                 ClipCmd::Copy => raw.events.push(egui::Event::Copy),

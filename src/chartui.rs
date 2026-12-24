@@ -307,9 +307,15 @@ impl App {
         });
     }
 
-    /// A double click on a chart opens its data table.
+    /// A double click on a chart opens its data table; on its title, its axes' titles or a note,
+    /// their words are typed in on the Lienzo (src/richedit.rs).
     pub(crate) fn chart_double_click(&mut self, page: usize, p: Point) -> bool {
         let Some(id) = self.chart_at(page, p) else { return false };
+        let typed = self.chart_of(id).and_then(|(c, xf, _)| c.pick_part(xf.inverse() * p)).map(|(part, _)| part).filter(|part| chart::charttext::typed_part(*part));
+        if let Some(part) = typed {
+            self.rich_begin_chart(id, part);
+            return true;
+        }
         if let Some(t) = self.tab_mut() {
             t.sel = vec![id];
         }
@@ -624,7 +630,7 @@ impl App {
                         scheme = Some(s.colors.clone());
                     }
                 }
-                if ui.small_button("Rueda de colores…").tip("Armonías de color: guárdalas como esquema y úsalas aquí").clicked() {
+                if ui.small_button("Rueda de colores…").tip("Abre la paleta Color con las armonías: guárdalas como esquema y úsalas aquí").clicked() {
                     let ctx = ui.ctx().clone();
                     self.open_harmony(&ctx);
                 }
@@ -675,7 +681,7 @@ impl App {
             // src/modetext.rs.)
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Cuadrícula").size(12.0));
-                changed |= crate::colorui::edit(ui, &mut v.grid_color);
+                changed |= crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut v.grid_color));
             });
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Fondo del área").size(12.0)).tip("El rectángulo donde se dibujan los datos (el fondo de todo el gráfico es el relleno del objeto)");

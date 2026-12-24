@@ -21,6 +21,36 @@ pub fn letters(fl: &FrameLayout, n: &Node, rect: Rect) -> BezPath {
     }
 }
 
+/// The outline a text's extrusion follows (its frame's units): its letters and, round those that
+/// have a stroke, the stroke's outer edge (src/vfx.rs `extrusion_outline`), bent as drawn. Just
+/// its letters when none has a stroke.
+pub fn extruded_letters(fl: &FrameLayout, n: &Node, rect: Rect, tol: f64) -> BezPath {
+    let stroked = |g: &crate::compose::LGlyph| g.stroke.as_ref().filter(|s| s.style.visible() && s.mix.opacity > 0.001).map(|s| s.style.clone());
+    if !fl.glyphs.iter().any(|g| stroked(g).is_some()) {
+        return letters(fl, n, rect);
+    }
+    let mut out = BezPath::new();
+    for g in &fl.glyphs {
+        let Some(p) = g.font.glyph_path(g.gid) else { continue };
+        let mut b = crate::strokes::skia_to_bez(&p);
+        b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
+        let b = if n.vfx.warps() { n.vfx.warp_path(&b, rect) } else { b };
+        // Each letter made simple (its outlines one way round, its counters the other), so that
+        // where letters and their strokes overlap they join.
+        for (poly, _) in crate::vfx::extrusion_outline(&b, stroked(g).as_ref(), false, tol) {
+            for (i, q) in poly.iter().enumerate() {
+                if i == 0 {
+                    out.move_to(*q);
+                } else {
+                    out.line_to(*q);
+                }
+            }
+            out.close_path();
+        }
+    }
+    out
+}
+
 /// The fills added over a text's letters (its «Relleno de las letras» and the others), the
 /// topmost last.
 fn letter_fills(n: &Node) -> Vec<&Paint> {
@@ -39,7 +69,8 @@ pub fn letter_colour(n: &Node, fl: &FrameLayout) -> (Option<Rgba>, bool) {
 /// Before a text's letters: its extrusion when it goes behind them.
 pub fn draw_behind(target: &mut Pixmap, n: &Node, fl: &FrameLayout, rect: Rect, fx: Affine, clip: Option<&Mask>) {
     let Some(e) = n.vfx.extrude.as_ref().filter(|e| !e.front) else { return };
-    let l = letters(fl, n, rect);
+    let scale = fx.determinant().abs().sqrt().max(1e-6);
+    let l = extruded_letters(fl, n, rect, (0.4 / scale).max(0.01));
     let (colour, opaque) = letter_colour(n, fl);
     crate::vfx::draw_extrusion_with(target, &l, None, false, colour, opaque, e, fx, clip);
 }
@@ -51,9 +82,11 @@ pub fn draw_front(target: &mut Pixmap, n: &Node, fl: &FrameLayout, rect: Rect, f
     let l = letters(fl, n, rect);
     let (colour, opaque) = letter_colour(n, fl);
     if e.front {
-        crate::vfx::draw_extrusion_with(target, &l, None, false, colour, opaque, e, fx, clip);
         let scale = fx.determinant().abs().sqrt().max(1e-6);
-        if let Some(f) = crate::vfx::extrusion_far(&l, None, e, (0.4 / scale).max(0.01)) {
+        let tol = (0.4 / scale).max(0.01);
+        let ex = extruded_letters(fl, n, rect, tol);
+        crate::vfx::draw_extrusion_with(target, &ex, None, false, colour, opaque, e, fx, clip);
+        if let Some(f) = crate::vfx::extrusion_far(&ex, None, e, tol) {
             draw_letters(target, n, fl, rect, fx * f, clip);
         }
     }
@@ -128,14 +161,14 @@ fn text_face(n: &Node, fl: &FrameLayout, l: &BezPath, xf: Affine, rect: Rect) ->
 /// faces go over it. No live extrusion is left. None when it has no extrusion.
 pub fn extrusion_outlined(tab: &DocTab, n: &Node, own: Node) -> Option<Node> {
     let e = n.vfx.extrude.as_ref()?;
-    // The outline it's extruded from (its own units), where those units go on the page, its
-    // stroke, its colour and whether it hides what's behind it (a shape is filled even-odd,
-    // letters non-zero).
-    let (local, a, stroke, colour, opaque, own) = match &n.kind {
+    // The outline it's extruded from (its own units), the one its bevel goes round, where those
+    // units go on the page, its stroke, its colour and whether it hides what's behind it (a
+    // shape is filled even-odd, letters non-zero; letters' strokes are in their outline).
+    let (local, bevelled, a, stroke, colour, opaque, own) = match &n.kind {
         Kind::Shape(s) => {
             let raw = s.geom.to_bez();
             let local = if n.vfx.warps() { n.vfx.warp_path(&raw, s.local_bounds()) } else { raw };
-            (local, s.xf.a(), Some(s.stroke.clone()), s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, own)
+            (local.clone(), local, s.xf.a(), Some(s.stroke.clone()), s.fill.main_color(), crate::vfx::paint_opaque(&s.fill) && n.fill_opacity >= 0.999, own)
         }
         Kind::Text(t) => {
             let fl = tab.layouts.get(&t.story).and_then(|l| l.frame(n.id))?;
@@ -144,7 +177,8 @@ pub fn extrusion_outlined(tab: &DocTab, n: &Node, own: Node) -> Option<Node> {
             let (colour, opaque) = letter_colour(n, fl);
             // (A text with a contour keeps the contour's group as its own outlines.)
             let own = if own.is_group() { own } else { text_face(n, fl, &l, t.xf.a(), rect) };
-            (l, t.xf.a(), None, colour, opaque, own)
+            let ex = extruded_letters(fl, n, rect, (0.1 / t.xf.a().determinant().abs().sqrt().max(1e-6)).max(0.01));
+            (ex, l, t.xf.a(), None, colour, opaque, own)
         }
         _ => return None,
     };
@@ -199,7 +233,7 @@ pub fn extrusion_outlined(tab: &DocTab, n: &Node, own: Node) -> Option<Node> {
         kids.extend(faces);
         kids.push(own);
     }
-    for (i, (p, c)) in crate::vfx::bevel_faces(&local, even_odd, colour, e, tol).into_iter().enumerate() {
+    for (i, (p, c)) in crate::vfx::bevel_faces(&bevelled, even_odd, colour, e, tol).into_iter().enumerate() {
         kids.push(piece(format!("Bisel {}", i + 1), &p, Paint::Solid(c), false));
     }
     let mut g = Node::new(0, &n.name, Kind::Group);

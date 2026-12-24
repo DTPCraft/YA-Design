@@ -10,6 +10,10 @@ use kurbo::{Affine, BezPath, Point, Shape as _};
 impl App {
     pub(crate) fn page_point(&self, tab: &DocTab, pos: Pos2) -> (usize, Point) {
         let board = crate::canvas::screen_to_board(tab, self.canvas_rect, pos);
+        // Outside every Lienzo: the Lienzo of what's chosen or of the object there (src/selbox.rs).
+        if let Some(at) = crate::selbox::pasteboard_page(tab, board) {
+            return at;
+        }
         let page = crate::canvas::page_at(tab, board);
         let o = tab.origins()[page];
         (page, Point::new(board.x - o.x, board.y - o.y))
@@ -221,6 +225,10 @@ impl App {
         if self.math_edit.is_some() && tool != Tool::Formula {
             self.math_end();
         }
+        // A text of Graph or Chart being typed in: the caret, or a sweep (src/richedit.rs).
+        if self.rich_press(pos, mods) {
+            return;
+        }
         // A guide in rotation mode: its centre point and handles; a press anywhere else ends it
         // (panning with Space keeps it).
         if tool != Tool::Hand && self.guide_turn_press(pos, mods) {
@@ -300,7 +308,7 @@ impl App {
             Tool::Trace => self.trace_press(page, pt, pos),
             Tool::Zoom => self.drag = Drag::ZoomRect { start: pos, cur: pos },
             Tool::Move => self.press_move(page, pt, pos, mods),
-            Tool::Node => self.press_node(page, pt, pos, mods),
+            Tool::Node => self.press_node(page, pt, pos, mods, ctx.input(|i| i.pointer.primary_down())),
             Tool::Pen => {
                 // ⌘ held with the Pen chooses a smooth node: it doesn't turn snapping off too. The
                 // stretch from the last node may also meet a path square or touch a curve.
@@ -716,7 +724,13 @@ impl App {
         false
     }
 
-    fn press_node(&mut self, page: usize, pt: Point, pos: Pos2, mods: egui::Modifiers) {
+    /// A press with the Node tool (`dragging`: the button is still down, a drag begins; else it
+    /// was a click).
+    fn press_node(&mut self, page: usize, pt: Point, pos: Pos2, mods: egui::Modifiers, dragging: bool) {
+        // An artistic text chosen: its characters' nodes and box (src/charnodes.rs).
+        if self.char_nodes_press(pos, mods) {
+            return;
+        }
         // The chosen nodes' box (⌥ double click on them): its handles and centre point; a press
         // anywhere else but on those nodes ends it (src/pennodes.rs).
         if self.press_node_box(pos) {
@@ -750,9 +764,12 @@ impl App {
                         }
                         let sq = crate::canvas::page_to_screen(tab, rect, sp, xf * Point::new(q[0], q[1]));
                         if sq.distance(pos) <= 7.0 {
+                            // A ⇧ drag on a chosen node moves it with the others chosen (in
+                            // steps of 5°); only a ⇧ click takes it out of them.
+                            let shift_drag = dragging && mods.shift && part == NodePart::Anchor && self.node_chosen((id, si, ni));
                             // ⇧ on a chosen node with others lying on it (the ends of two parts
                             // that meet): the next of those is added, so both can be chosen.
-                            if part == NodePart::Anchor && mods.shift && self.node_chosen((id, si, ni)) {
+                            if part == NodePart::Anchor && mods.shift && !shift_drag && self.node_chosen((id, si, ni)) {
                                 if let Some(k) = self.unchosen_beneath((id, si, ni)) {
                                     if let Some(p) = self.node_sel {
                                         self.node_more.push(p);
@@ -768,7 +785,7 @@ impl App {
                             let key = (id, si, ni);
                             if part != NodePart::Anchor {
                                 self.node_sel = Some(key);
-                            } else if mods.shift {
+                            } else if mods.shift && !shift_drag {
                                 // ⇧ adds the node to the ones chosen, or takes it out.
                                 if self.node_sel == Some(key) {
                                     self.node_sel = self.node_more.pop();
@@ -835,6 +852,18 @@ impl App {
         }
         let tab = &self.docs[self.active];
         let hit = tab.pages().get(page).and_then(|pg| hit_test(pg, pt, tol, true));
+        // Outside the paths being edited (on another object, on nothing, on another Lienzo):
+        // node editing goes on, only a double click outside ends it. A drag draws a box that
+        // chooses nodes of the paths being edited alone (no object under or over them is
+        // picked); a click lets the nodes go, a ⇧ click on another path edits its nodes too.
+        if crate::pennodes::editing_paths(tab) && hit.is_none_or(|id| !tab.sel.contains(&id)) {
+            if !mods.shift {
+                self.node_sel = None;
+                self.node_more.clear();
+            }
+            self.drag = Drag::NodeMarquee { page, start: pt, cur: pt, add: mods.shift, on: false };
+            return;
+        }
         self.node_sel = None;
         self.node_more.clear();
         // Another object, or nothing: the path's editing ends and it's back to the Selection,
@@ -941,6 +970,9 @@ impl App {
     }
 
     fn drag_to(&mut self, pos: Pos2, mods: egui::Modifiers) {
+        if self.rich_drag(pos) {
+            return;
+        }
         if self.drag_extra(pos, mods) {
             return;
         }
@@ -1026,6 +1058,8 @@ impl App {
                     let o = self.settings.snap_to;
                     let t = crate::tools::snap_targets(&self.docs[ai], *page, &skip, &o, self.settings.grid);
                     let (sd, h) = t.moved_hit(*bounds, d, o.radius as f64 / zoom);
+                    // Artistic text: its baselines onto guides too, its box on a guide named (src/selbox.rs).
+                    let (sd, h) = if o.guides { crate::selbox::text_onto_guides(&self.docs[ai], *page, orig, *bounds, d, (sd, h), o.radius as f64 / zoom) } else { (sd, h) };
                     d = sd;
                     hit = Some(h);
                 }
@@ -1049,77 +1083,23 @@ impl App {
                 let (frame, inv) = (*frame, frame.inverse());
                 let pt = inv * self.snapped(*page, raw, &skip, mods);
                 let b = *bounds;
-                let (mut x0, mut y0, mut x1, mut y1) = (b.x0, b.y0, b.x1, b.y1);
-                match handle {
-                    0 => {
-                        x0 = pt.x;
-                        y0 = pt.y;
-                    }
-                    1 => y0 = pt.y,
-                    2 => {
-                        x1 = pt.x;
-                        y0 = pt.y;
-                    }
-                    3 => x1 = pt.x,
-                    4 => {
-                        x1 = pt.x;
-                        y1 = pt.y;
-                    }
-                    5 => y1 = pt.y,
-                    6 => {
-                        x0 = pt.x;
-                        y1 = pt.y;
-                    }
-                    _ => x0 = pt.x,
-                }
+                // ⇧ keeps the proportion (by a corner or a side; pictures and groups keep it by a
+                // corner anyway), ⌥ grows or shrinks the box round its centre (src/selbox.rs).
                 let corner = matches!(handle, 0 | 2 | 4 | 6);
                 let proportional_default = orig.iter().any(|(_, n)| matches!(n.kind, Kind::Pixel(_)) || n.is_group());
-                if corner && (mods.shift || proportional_default) {
-                    let (w0, h0) = (b.width().max(1e-6), b.height().max(1e-6));
-                    let s = ((x1 - x0) / w0).abs().max(((y1 - y0) / h0).abs());
-                    let (ax, ay) = match handle {
-                        0 => (b.x1, b.y1),
-                        2 => (b.x0, b.y1),
-                        4 => (b.x0, b.y0),
-                        _ => (b.x1, b.y0),
-                    };
-                    let dx = if *handle == 0 || *handle == 6 { -1.0 } else { 1.0 };
-                    let dy = if *handle == 0 || *handle == 2 { -1.0 } else { 1.0 };
-                    let (nx, ny) = (ax + dx * w0 * s, ay + dy * h0 * s);
-                    x0 = ax.min(nx);
-                    x1 = ax.max(nx);
-                    y0 = ay.min(ny);
-                    y1 = ay.max(ny);
-                }
-                if mods.alt {
-                    // From the centre point: it stays where it is and the box grows round it.
-                    let c = inv * self.docs[ai].pivot_in_box(frame, b);
-                    let h = handle_points(Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32)))[*handle];
-                    let (hx, hy) = (h.x as f64, h.y as f64);
-                    let mut sx = if matches!(handle, 1 | 5) || (hx - c.x).abs() < 1e-6 { 1.0 } else { (pt.x - c.x) / (hx - c.x) };
-                    let mut sy = if matches!(handle, 3 | 7) || (hy - c.y).abs() < 1e-6 { 1.0 } else { (pt.y - c.y) / (hy - c.y) };
-                    if corner && (mods.shift || proportional_default) {
-                        let s = sx.abs().max(sy.abs());
-                        sx = s * sx.signum();
-                        sy = s * sy.signum();
-                    }
-                    x0 = c.x + (b.x0 - c.x) * sx;
-                    x1 = c.x + (b.x1 - c.x) * sx;
-                    y0 = c.y + (b.y0 - c.y) * sy;
-                    y1 = c.y + (b.y1 - c.y) * sy;
-                }
+                let to = crate::selbox::scaled_box(b, *handle, pt, mods.shift || (corner && proportional_default), mods.alt);
+                let (x0, y0, x1, y1) = (to.x0, to.y0, to.x1, to.y1);
                 // The box reaches the outline's outer edge, and the outline keeps its width: the
                 // geometry fills the new box less the outline, so the box ends exactly where dragged.
                 let one = orig.len() == 1 && orig[0].1.own_box().map(|(f, _)| f == frame).unwrap_or(false);
                 let gb = if one {
-                    orig[0].1.local_bounds().map(|lb| orig[0].1.vfx.warped_box(lb)).unwrap_or(b)
+                    orig[0].1.geom_box().unwrap_or(b)
                 } else {
                     orig.iter().filter_map(|(_, n)| n.geom_page_bounds()).reduce(|a, c| a.union(c)).unwrap_or(b)
                 };
-                // ⇧ on a corner: the whole object grows or shrinks, its strokes, corners, effects
-                // and what it holds (groups, masks, frames) in proportion.
-                let whole = corner && mods.shift;
-                let to = kurbo::Rect { x0, y0, x1, y1 };
+                // ⇧: the whole object grows or shrinks, its strokes, corners, effects and what it
+                // holds (groups, masks, frames) in proportion.
+                let whole = mods.shift;
                 let m = if whole {
                     let (sx, sy) = (to.width() / b.width().max(1e-9), to.height() / b.height().max(1e-9));
                     frame * Affine::translate((to.x0, to.y0)) * Affine::scale_non_uniform(sx, sy) * Affine::translate((-b.x0, -b.y0)) * inv
@@ -1265,6 +1245,12 @@ impl App {
                             None
                         };
                         match anchor {
+                            // With ⇧ the node (and the others chosen with it) goes from where it
+                            // was in a direction in steps of 5° (src/pennodes.rs).
+                            Some(_) if mods.shift => {
+                                self.show_snap(sp, None);
+                                crate::pennodes::in_steps_of_5(*start, raw)
+                            }
                             Some(a) => {
                                 // It snaps as any point, and to its own path's nodes that stay.
                                 let off = a - *start;
@@ -1418,6 +1404,9 @@ impl App {
     fn release(&mut self, tool: Tool, pos: Pos2, mods: egui::Modifiers) {
         // What it snapped to shows no more once the button is let go (whatever the drag was).
         self.show_snap(0, None);
+        if self.rich_release() {
+            return;
+        }
         if self.release_extra(tool, pos, mods) {
             return;
         }
@@ -1442,27 +1431,22 @@ impl App {
                 self.hint.clear();
                 self.docs[ai].touch();
             }
-            // The nodes inside the box are chosen; a click off everything lets the shape go.
-            Drag::NodeMarquee { start, cur, add, on, .. } => {
+            // The nodes inside the box are chosen (of the paths being edited alone); a click lets
+            // the nodes go and node editing goes on (a double click outside the paths ends it).
+            Drag::NodeMarquee { page, start, cur, add, on } => {
                 let tab = &self.docs[ai];
                 let r = kurbo::Rect::from_points(start, cur);
                 if r.width() * tab.zoom < 3.0 && r.height() * tab.zoom < 3.0 {
-                    if on {
-                        // A click on a path being edited (its fill): its nodes go, it stays.
-                        if !add {
-                            self.node_sel = None;
-                            self.node_more.clear();
-                        }
-                    } else if !add {
-                        // A click off everything: nothing chosen, back to the Selection.
-                        self.docs[ai].sel.clear();
+                    if !add {
                         self.node_sel = None;
                         self.node_more.clear();
-                        self.set_tool(Tool::Move);
+                    } else if !on {
+                        // ⇧ click on another path: its nodes are edited too.
+                        self.edit_path_too(page, start);
                     }
                 } else {
                     // The nodes shown (a rectangle, polygon or star keeps its own handles).
-                    let found = crate::pennodes::nodes_in_box(tab, r);
+                    let found = crate::pennodes::nodes_in_box(tab, r, page);
                     // The nodes of every path being edited (two ends of two paths can be joined).
                     if !found.is_empty() {
                         if !add {
@@ -1517,6 +1501,10 @@ impl App {
                                     }
                                 }
                             }
+                        }
+                        // Nothing of this Lienzo: another Lienzo's objects there, as on the pasteboard (src/selbox.rs).
+                        if let Some((j, ids)) = crate::selbox::marquee_elsewhere(tab, page, r).filter(|_| found.is_empty() && open.is_none() && (!add || tab.sel.is_empty())) {
+                            (tab.page, found) = (j, ids);
                         }
                         if add {
                             for f in found {
@@ -1679,6 +1667,10 @@ impl App {
     }
 
     fn double_click(&mut self, tool: Tool, pos: Pos2) {
+        // In a text of Graph or Chart being typed in: the word there (src/richedit.rs).
+        if self.rich_double(pos) {
+            return;
+        }
         // A guide (with the selection): its rotation mode (its centre point and
         // two rotation handles on it).
         if tool == Tool::Move && self.guide_double_click(pos) {
@@ -1792,8 +1784,15 @@ impl App {
             // it take the same type.
             Tool::Node => {
                 // With ⌥ on the chosen nodes: their box to scale and turn them; on its centre
-                // point, back to the middle; on a stretch, a new node there (src/pennodes.rs).
-                if self.node_double_click(pos) {
+                // point, back to the middle; on a stretch, a new node there (src/pennodes.rs). On
+                // an artistic text's character node, that character's box (src/charnodes.rs).
+                if self.char_nodes_double(pos) || self.node_double_click(pos) {
+                    return;
+                }
+                // Outside the paths being edited: node editing ends, and what is there gets the
+                // selection's double click (another path's nodes, a text to type into...).
+                if self.leave_node_editing_at(pos) {
+                    self.double_click(Tool::Move, pos);
                     return;
                 }
                 if let Some((id, si, ni)) = self.node_sel {

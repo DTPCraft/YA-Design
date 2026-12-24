@@ -143,8 +143,8 @@ impl App {
 
     /// YADESIGN_TEST=trazotexto: a text whose letters have three strokes (a gradient outside them,
     /// two lines, dashes) and a frame whose last word has a blurred one, the dashed letters chosen
-    /// in the text (the text tool's «Trazado» card, brought into view, shows their stroke); the
-    /// page is written to
+    /// in the text (the text tool's options show no «Trazado» card then: the Trazado tool has the
+    /// letters' stroke); the page is written to
     /// /tmp/formas-trazotexto.pdf, .svg and -export.png. =trazotextoherramienta: the Trazado tool
     /// with the first text chosen («Trazado de las letras» in its stack).
     pub(crate) fn text_stroke_test(&mut self) {

@@ -117,6 +117,8 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         Ok(t) if t.starts_with("mezclar") || t.starts_with("orient") || t.starts_with("pagedrag") || t.starts_with("corte") || t.starts_with("generador") || t.starts_with("trazotexto") => return,
         // The Pen and the node operations send their own events (src/pennodes.rs).
         Ok(t) if t.starts_with("pluma:") => return,
+        Ok(t) if t.starts_with("seleccion:") => return, // src/seltest.rs
+        Ok(t) if t.starts_with("rico:") => return, // src/richtest.rs
         Ok(t) if crate::chartlook::is_test(t) => return,
         // The motif editor's screenshots drive themselves (src/motifedit.rs).
         Ok(t) if t.starts_with("motivos") => return,
@@ -713,7 +715,15 @@ pub fn run() -> bool {
                 off.checked_add(size).map(|end| end <= ico.len()).unwrap_or(false)
             });
         let icns_ok = icns.starts_with(b"icns") && icns.get(4..8).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize == icns.len()).unwrap_or(false);
-        check("los iconos de los instaladores (PNG, .ico y .icns)", written && png.starts_with(b"\x89PNG") && ico_ok && icns_ok, &mut r);
+        // The Mac's icon for YA! Design's documents: the same kind of file, a different drawing.
+        let doc_icns = std::fs::read(icons.join("yadesign-document.icns")).unwrap_or_default();
+        let doc_icns_ok = doc_icns.starts_with(b"icns") && doc_icns.get(4..8).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize == doc_icns.len()).unwrap_or(false) && doc_icns != icns;
+        check("los iconos de los instaladores (PNG, .ico y .icns, y el .icns de los documentos)", written && png.starts_with(b"\x89PNG") && ico_ok && icns_ok && doc_icns_ok, &mut r);
+    }
+    // The Mac knows YA! Design's own documents (.presscraft) and the files it opens: Info.plist,
+    // document icon, files named in the arguments (src/macopen.rs).
+    for (n, ok) in crate::macopen::selftest_checks() {
+        check(&n, ok, &mut r);
     }
     // Variable width: as many control points as wanted, eased between them; the old three-value
     // profile still reads; the outline swells where a point says so.
@@ -3170,7 +3180,10 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     }
     for (n, ok) in crate::storyeditor::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::keyclip::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::charnodes::selftest_checks(fonts) { check(&n, ok, r); } // character nodes, extrusion with strokes
     for (n, ok) in crate::unifytest::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::presetfield::selftest_checks() { check(&n, ok, r); }
+    for (n, ok) in crate::richtest::selftest_checks(fonts) { check(&n, ok, r); } // Graph and Chart texts by parts
     for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
     for (n, ok) in crate::graphplus::test::selftest_checks(fonts) { check(&n, ok, r); }
@@ -3206,6 +3219,8 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     }
     table_and_shape_checks(r);
     blend_and_page_checks(fonts, r);
+    for (n, ok) in crate::movewin::self_checks() { check(&n, ok, r); }
+    for (n, ok) in crate::colortest::self_checks() { check(&n, ok, r); }
     // Pixel: pictures with layers, their sizes, and Pixel's own commands (src/picture.rs).
     for (name, ok) in crate::picture::self_checks(fonts) {
         check(&name, ok, r);
@@ -3221,6 +3236,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     exact_cut_checks(fonts, r);
     motif_bend_checks(fonts, r);
     for (n, ok) in crate::motifedit::selftest_checks(fonts) { check(&n, ok, r); }
+    for (n, ok) in crate::seltest::selftest_checks(fonts) { check(&n, ok, r); }
     onpath_checks(fonts, r);
     text_contour_checks(fonts, r);
     for (n, ok) in crate::symboledit::selftest_checks(fonts).into_iter().chain(crate::outlinemodes::selftest_checks(fonts)).chain(crate::exportcompat::selftest_checks(fonts)) { check(&n, ok, r); }

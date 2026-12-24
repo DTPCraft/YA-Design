@@ -255,6 +255,7 @@ impl Chart {
         };
         self.looks = std::mem::take(&mut self.looks).into_iter().filter_map(|(p, l)| shift(p).map(|q| (q, l))).collect();
         self.fmts = std::mem::take(&mut self.fmts).into_iter().filter_map(|(p, f)| shift(p).map(|q| (q, f))).collect();
+        self.rich = std::mem::take(&mut self.rich).into_iter().filter_map(|(p, r)| shift(p).map(|q| (q, r))).collect();
     }
 }
 

@@ -445,8 +445,9 @@ impl App {
                 for (i, page) in tab.pages().iter().enumerate() {
                     let o = origins[i];
                     let r = page_rect_to_screen(tab, view, i, page.rect());
-                    // Objects can stick out of pages on the pasteboard: draw pages near the view.
-                    if !r.expand(400.0).intersects(part) {
+                    // Objects can stick out of pages on the pasteboard: draw pages near the view,
+                    // and those whose objects reach into it (src/selbox.rs).
+                    if !r.expand(400.0).intersects(part) && !crate::selbox::reaches(tab, view, i, part, draft) {
                         continue;
                     }
                     ctx.page_number.set(if tab.masters_view { None } else { Some(tab.doc.page_number(i)) });
@@ -601,9 +602,12 @@ impl App {
         self.canvas_drop(ui, &resp, &painter);
         // While typing in a text frame: its tab ruler on the frame's top edge.
         self.tab_ruler(ui.ctx(), view);
+        // Graph's and Chart's texts typed in on the Lienzo: their keys (before the shortcuts see
+        // them), the caret and what is chosen (src/richedit.rs).
+        self.rich_frame(ui.ctx());
+        self.rich_paint(&painter, view);
         // Graph: the field over the node being typed in.
         self.graph_editor(ui.ctx());
-        self.harmony_window(ui.ctx());
         self.merge_window(ui.ctx());
         // Tabla: the field over the cell being typed in.
         self.cell_editor(ui.ctx());
@@ -1275,7 +1279,8 @@ impl App {
         // Where it snaps: the lines, a square on the point it landed on and what that is, named
         // beside it — during a drag, and before a press with the tools that put points where
         // they snap (src/snapping.rs).
-        self.paint_snap(ui.ctx(), painter, view, hover_snap.as_ref());
+        let ruler = crate::selbox::ruler_snap(self.guide_drag.is_some()); // a guide out of a ruler onto text
+        self.paint_snap(ui.ctx(), painter, view, ruler.as_ref().or(hover_snap.as_ref()));
         // Pixel selection: marching ants.
         if let Some(s) = &tab.psel {
             let a = xf_to_screen(tab, view, s.page);
@@ -1515,6 +1520,8 @@ impl App {
                         let raw = Point::new(b.x - o.x, b.y - o.y);
                         let (sp, _) = crate::tools::snap_point(tab, page, raw, 6.0 / tab.zoom, &[]);
                         let pos = if vertical { sp.x } else { sp.y };
+                        // Onto artistic text's box edges and baselines too, shown (src/selbox.rs).
+                        let pos = crate::selbox::ruler_guide(tab, page, vertical, raw, pos, 6.0 / tab.zoom);
                         self.guide_drag = Some((vertical, pos));
                         // It shows on the Lienzo only, as guides do.
                         let (w, h) = tab.pages().get(page).map_or((0.0, 0.0), |p| (p.w, p.h));

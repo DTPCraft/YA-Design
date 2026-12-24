@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!--
+  YA! Design's Info.plist on the Mac: the one text both app bundles are made from (@VERSION@ is the
+  version in Cargo.toml). src/macbundle.rs writes it into the bundle beside the bare program, and
+  packaging/macos/build-dmg.sh into the installer's. It tells the system which files YA! Design is
+  the app for: its own documents (.presscraft, the type app.yadesign.document, exported below so
+  the Finder says «Documento de YA! Design» and shows its icon) and, as another choice in «Abrir
+  con», the PDF, SVG, EPS, AI and pictures it opens. YADesignDocument.icns and YADesign.icns are
+  drawn by the program itself (its write-icons option, given a folder).
+-->
+<dict>
+  <key>CFBundleIdentifier</key><string>app.yadesign</string>
+  <key>CFBundleName</key><string>YA! Design</string>
+  <key>CFBundleDisplayName</key><string>YA! Design</string>
+  <key>CFBundleExecutable</key><string>YADesign</string>
+  <key>CFBundleIconFile</key><string>YADesign</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleDevelopmentRegion</key><string>es</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
+  <key>LSMinimumSystemVersion</key><string>10.15</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Documento de YA! Design</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>app.yadesign.document</string>
+      </array>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>presscraft</string>
+      </array>
+      <key>CFBundleTypeIconFile</key><string>YADesignDocument</string>
+      <key>LSTypeIsPackage</key><false/>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>PDF</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>com.adobe.pdf</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>SVG</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.svg-image</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>EPS y AI</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>com.adobe.encapsulated-postscript</string>
+        <string>com.adobe.illustrator.ai-image</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Imagen</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.png</string>
+        <string>public.jpeg</string>
+        <string>com.compuserve.gif</string>
+        <string>public.tiff</string>
+        <string>com.microsoft.bmp</string>
+        <string>org.webmproject.webp</string>
+        <string>public.heic</string>
+        <string>public.heif</string>
+        <string>public.avif</string>
+        <string>public.jpeg-xl</string>
+        <string>com.truevision.tga-image</string>
+        <string>com.microsoft.ico</string>
+        <string>com.apple.icns</string>
+        <string>com.apple.pict</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>app.yadesign.document</string>
+      <key>UTTypeDescription</key><string>Documento de YA! Design</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.data</string>
+        <string>public.content</string>
+      </array>
+      <key>UTTypeIconFile</key><string>YADesignDocument</string>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>presscraft</string>
+        </array>
+        <key>public.mime-type</key>
+        <array>
+          <string>application/x-presscraft</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

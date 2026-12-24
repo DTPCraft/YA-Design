@@ -172,7 +172,7 @@ impl App {
         let mut sample: Option<Persona> = None;
         let mut open_dialog = false;
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(14).fill(pal.card);
-        egui::Modal::new(egui::Id::unique("yadesign-start")).frame(frame).show(ctx, |ui| {
+        crate::movewin::show(ctx, egui::Id::unique("yadesign-start"), "start", frame, |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let p = ui.painter().clone();
             // Header: the app and the mode switcher.

@@ -803,6 +803,65 @@ con presión simulada (falta una tableta real); en Graph los nodos no usan símb
 «Sin fondo» está en los símbolos de las series de Chart; los bordes suavizados de un color CMYK
 en el límite de la gama pueden diferir unos pocos niveles en pantalla.
 
+## Pedidos del 22 de diciembre de 2026 (hechos el 22 y 23 de diciembre)
+
+Hecho y unido:
+- Motivo a lo largo del trazado: con líneas elegidas, el Editor de motivos cambia solo la copia
+  propia de esas líneas; sin nada elegido, cambia el motivo del documento (no el de la app ni el
+  de otros documentos); «Copiar motivo» junto a «Crear motivo…» (src/motifedit.rs,
+  src/motifkinds.rs).
+- Texto: sin la tarjeta Trazado ni la fila Color de Carácter al elegir un texto (el color del
+  texto va por Relleno); «Resaltado» con su propio color. Graph: un nodo puede mostrar un símbolo
+  (del documento o un icono) y «Sin fondo» deja solo el símbolo. Armonías: ya no hay paleta
+  aparte; «Rueda de colores…» y el menú abren la paleta Color con sus armonías. Paleta Color: el
+  campo que se cambia (Relleno o Trazado) aparece delante con su color actual, sin la leyenda.
+  Las ventanas de diálogo se pueden arrastrar por su parte de arriba (src/movewin.rs).
+- macOS: el Info.plist declara «Documento de YA! Design» (.presscraft, tipo app.yadesign.document,
+  con icono de documento) y PDF, SVG, EPS, AI e imágenes como alternativas de «Abrir con»; la app
+  recibe los archivos del Finder, del Dock y de `open` (vendor/winit: application:openURLs: y
+  application:openFiles:) y los abre en pestañas (src/macopen.rs). Comprobado en este Mac: el
+  Finder dice «Documento de YA! Design» y un doble clic abre el documento en la app abierta.
+
+- Selección (src/selbox.rs): ⇧⌥ en un tirador escala desde el centro y en proporción; la caja de
+  la selección (y An/Al) va por el borde exterior del trazado tal como se dibuja (dentro, centrado
+  o fuera, esquinas en inglete, redondas o biseladas, extremos y puntas de flecha); los objetos
+  dejados fuera de los Lienzos se eligen con un clic o un recuadro y se mueven, escalan, giran e
+  inclinan; «Bloquear aspecto» (candado entre An y Al); Distribuir por bordes izquierdos, derechos,
+  superiores e inferiores y espacio igual en horizontal y en vertical; la caja del texto artístico
+  va de la letra más alta al trazo más bajo; el texto artístico se pega a las guías por los bordes
+  de su caja y por su línea base (si ambos quedan casi en el mismo sitio, gana la línea base), y
+  las guías arrastradas se pegan a esos bordes y a la línea base.
+- Edición de nodos (src/pennodes.rs, src/charnodes.rs): ⇧ al arrastrar nodos va en pasos de 5°;
+  doble clic en el trazado para entrar y doble clic fuera para salir; un recuadro empezado fuera
+  elige solo nodos; Cúspide, Suavizado, Simétrico, Añadir nodo, Borrar nodo, A línea, A curva y
+  Separar actúan en todos los nodos elegidos (Unir sigue siendo para dos). El texto artístico
+  muestra un nodo bajo cada carácter: se eligen, se mueven y, con doble clic en uno, aparece la
+  caja de ese carácter para escalarlo, girarlo e inclinarlo solo a él. La extrusión sale del borde
+  exterior del trazado (de dos líneas también; sin trazado, del contorno), en el Lienzo, en
+  «Crear contornos», en PDF y en SVG.
+
+Todo hecho: prueba general 624 de 624, anchos 0 de 1672.
+
+## Pedidos del 23 de diciembre de 2026 (hechos el mismo día)
+
+- Graph y Chart: el texto de los nodos, de las etiquetas de las líneas y de los títulos,
+  subtítulos, títulos de los ejes y notas de los gráficos se escribe en el propio Lienzo con un
+  cursor: un barrido con el puntero (o ⇧ con las flechas) elige letras, el doble clic una palabra
+  y ⌘A todo; Carácter y Párrafo actúan solo sobre lo elegido (por ejemplo, el nombre en una
+  tipografía y el cargo en otra). Lo que se escribe toma el formato de la letra anterior; ↩
+  termina, ⇧↩ empieza otra línea, Esc lo deja como estaba. Los formatos por partes se guardan con
+  el texto (src/richruns.rs, src/richedit.rs); se componen con el mismo motor que dibuja el texto,
+  así que el cursor y lo elegido caen sobre las letras tal como se ven.
+  En Chart, el doble clic en un título lo abre para escribir (en el resto del gráfico sigue
+  abriendo la tabla de datos). Límite: en los nodos de ER y UML, cuyas líneas se ordenan solas,
+  se sigue escribiendo en el campo de siempre, sin formatos por partes.
+- Listas desplegables con un chevrón (src/presetfield.rs): la familia de la fuente abre la lista
+  de todas las fuentes; el subtipo tiene un solo chevrón con los estilos de esa familia; Tamaño,
+  Interletraje, Espaciado (interletreado), Interlineado (con «Auto» y porcentajes) y Línea base
+  abren sus valores más usados, en la unidad de texto del documento.
+
+Todo hecho: prueba general 630 de 630, anchos 0 de 1672.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

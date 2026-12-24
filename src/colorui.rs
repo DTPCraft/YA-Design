@@ -344,6 +344,29 @@ pub struct Bound {
     pub none_ok: bool,
     /// The pass it was last drawn in: a field no longer on screen lets the palette go.
     pub pass: u64,
+    /// What the field colours: a Trazado (a stroke, a line, an outline, a border) rather than a
+    /// Relleno or a Fondo. The palette shows the matching chip in front, with the field's colour.
+    pub stroke: bool,
+}
+
+thread_local! {
+    /// While the fields of a Trazado are drawn (`stroke_fields`).
+    static STROKE_FIELDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `add` with the colour fields it draws being a Trazado's (`on`): the Color palette, edit-
+/// ing one of them, shows its Trazado chip in front with that colour; any other field is a
+/// Relleno's or a Fondo's.
+pub fn stroke_fields<R>(on: bool, add: impl FnOnce() -> R) -> R {
+    let before = STROKE_FIELDS.with(|s| s.replace(on));
+    let out = add();
+    STROKE_FIELDS.with(|s| s.set(before));
+    out
+}
+
+/// Whether the fields drawn now are a Trazado's (inside `stroke_fields(true, …)`).
+pub fn in_stroke_fields() -> bool {
+    STROKE_FIELDS.with(|s| s.get())
 }
 
 fn bound_id() -> egui::Id {
@@ -377,8 +400,19 @@ pub fn unbind(ctx: &egui::Context) {
 pub fn bind_value(ctx: &egui::Context, id: egui::Id, c: Rgba, none_ok: bool) {
     let now = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| {
-        d.insert_temp(bound_id(), Bound { id, current: c, set: None, none_ok, pass: now });
+        d.insert_temp(bound_id(), Bound { id, current: c, set: None, none_ok, pass: now, stroke: false });
         d.insert_temp(egui::Id::unique("color-field-open"), true);
+    });
+}
+
+/// A colour field chosen as a click would (the captures' scenes, src/colortest.rs), `stroke` for
+/// a Trazado's; called every frame it should stay chosen.
+pub fn bind_as_field(ctx: &egui::Context, c: Rgba, stroke: bool) {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let id = egui::Id::unique("color-field-scene");
+        let b = d.get_temp::<Bound>(bound_id()).filter(|b| b.id == id).map(|b| Bound { pass: now, ..b }).unwrap_or(Bound { id, current: c, set: None, none_ok: false, pass: now, stroke });
+        d.insert_temp(bound_id(), b);
     });
 }
 
@@ -423,8 +457,9 @@ fn field(ui: &mut egui::Ui, c: &mut Rgba, none_ok: bool) -> bool {
     }
     let resp = resp.tip(if mine.is_some() { "Este color se edita en la paleta Color" } else { "Clic: editar este color en la paleta Color" });
     if resp.clicked() {
+        let stroke = STROKE_FIELDS.with(|s| s.get());
         ctx.data_mut(|d| {
-            d.insert_temp(bound_id(), Bound { id: resp.id, current: *c, set: None, none_ok, pass: now });
+            d.insert_temp(bound_id(), Bound { id: resp.id, current: *c, set: None, none_ok, pass: now, stroke });
             d.insert_temp(egui::Id::unique("color-field-open"), true);
         });
     }

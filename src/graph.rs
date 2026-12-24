@@ -450,6 +450,18 @@ pub struct GNode {
     /// The label of the line from its parent: its own format.
     #[serde(skip_serializing_if = "TextPatch::is_empty")]
     pub label_fmt: TextPatch,
+    /// Its text's formats by parts, chosen by a sweep on the Lienzo (a name in one type, a post
+    /// in another; src/richruns.rs, src/richedit.rs), and its line label's.
+    #[serde(skip_serializing_if = "crate::richruns::Rich::is_empty")]
+    pub rich: crate::richruns::Rich,
+    #[serde(skip_serializing_if = "crate::richruns::Rich::is_empty")]
+    pub label_rich: crate::richruns::Rich,
+    /// A symbol of the document (its id) it shows above its text, as a chart's bars can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<u64>,
+    /// With a symbol: only the symbol (and the text under it) shows, without the node's box.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_box: bool,
 }
 
 impl Default for GNode {
@@ -482,6 +494,10 @@ impl Default for GNode {
             done: 0.0,
             fmt: TextPatch::default(),
             label_fmt: TextPatch::default(),
+            rich: crate::richruns::Rich::default(),
+            label_rich: crate::richruns::Rich::default(),
+            symbol: None,
+            no_box: false,
         }
     }
 }
@@ -497,6 +513,9 @@ pub struct GLink {
     /// Its label's own format.
     #[serde(skip_serializing_if = "TextPatch::is_empty")]
     pub label_fmt: TextPatch,
+    /// Its label's formats by parts (src/richruns.rs).
+    #[serde(skip_serializing_if = "crate::richruns::Rich::is_empty")]
+    pub label_rich: crate::richruns::Rich,
 }
 
 /// How a line's stroke goes: as the diagram says, solid, dashed or dotted.
@@ -730,6 +749,11 @@ pub struct LNode {
     pub block: Option<TextBlock>,
     /// In 3D: where its text, set in the flat diagram, is painted (on its face; graph3d.rs).
     pub text_xf: Option<kurbo::Affine>,
+    /// A symbol of the document it shows (its id), in the room `symbol_area` leaves above its
+    /// text, and whether it shows without its box (only the symbol and the text).
+    pub symbol: Option<u64>,
+    pub symbol_area: Option<Rect>,
+    pub bare: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1101,6 +1125,8 @@ impl Diagram {
         for n in &self.nodes {
             n.fmt.hash_into(&mut h);
             n.label_fmt.hash_into(&mut h);
+            n.rich.hash_into(&mut h);
+            n.label_rich.hash_into(&mut h);
             (n.id, &n.text, n.parent, n.shape, n.collapsed, n.left, &n.label).hash(&mut h);
             n.look.hash_into(&mut h);
             n.fill.map(|c| [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()]).hash(&mut h);
@@ -1111,6 +1137,7 @@ impl Diagram {
             (n.rotate.to_bits(), &n.font, n.font_size.map(f64::to_bits), n.bold, n.italic, n.align).hash(&mut h);
             n.ink.map(|c| [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()]).hash(&mut h);
             (n.start.map(f64::to_bits), n.days.map(f64::to_bits), n.done.to_bits()).hash(&mut h);
+            (n.symbol, n.no_box).hash(&mut h);
             if let Some(s) = &n.stroke {
                 format!("{s:?}").hash(&mut h);
             }
@@ -1122,6 +1149,7 @@ impl Diagram {
             (l.from, l.to, &l.label).hash(&mut h);
             l.look.hash_into(&mut h);
             l.label_fmt.hash_into(&mut h);
+            l.label_rich.hash_into(&mut h);
         }
         h.finish()
     }
@@ -1149,6 +1177,27 @@ impl Diagram {
 
 pub fn line_h(l: &TextLine) -> f64 {
     l.size * 1.25
+}
+
+/// A node's symbol is a square this wide (about three lines of the node's type) with this gap
+/// between it and the text under it.
+fn symbol_side(font: f64) -> f64 {
+    (font * 3.6).max(36.0)
+}
+
+fn symbol_gap(font: f64) -> f64 {
+    font * 0.3
+}
+
+/// Where a symbol of `w` × `h` goes in `area` (the room the node leaves for it): as large as fits,
+/// in the middle, turned into diagram units. None when there is no room for it.
+pub fn symbol_xf(area: Rect, w: f64, h: f64) -> Option<kurbo::Affine> {
+    if area.width() < 2.0 || area.height() < 2.0 || w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let k = (area.width() / w).min(area.height() / h);
+    let (sw, sh) = (w * k, h * k);
+    Some(kurbo::Affine::translate((area.center().x - sw / 2.0, area.center().y - sh / 2.0)) * kurbo::Affine::scale(k))
 }
 
 /// The box a shape needs round a text block `tw` × `th`.
@@ -1369,6 +1418,11 @@ impl<'a> Work<'a> {
             // A box of its own size, else the one its text needs.
             let size = match n.size {
                 Some(b) => (b[0].clamp(6.0, 4000.0), b[1].clamp(6.0, 4000.0)),
+                // A symbol goes above its text: both are what the shape's box holds.
+                None if n.symbol.is_some() => {
+                    let text = !n.text.trim().is_empty();
+                    shape_box(shape, if text { tw.max(symbol_side(s)) } else { symbol_side(s) }, symbol_side(s) + if text { symbol_gap(s) + th } else { 0.0 }, s)
+                }
                 None => shape_box(shape, tw, th, s),
             };
             w.size.insert(id, size);
@@ -1904,7 +1958,9 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
         let colour = n.paint.as_ref().and_then(|p| p.main_color()).or(n.fill).or(tree_colour).unwrap_or_else(|| base(*id));
         let dp = w.depth[id];
         let on = |c: Rgba| if luminance(c) < 0.62 { Rgba::WHITE } else { hex(INK) };
-        let (mut fill, ink) = if shape.open() { (Rgba::CLEAR, hex(INK)) } else { (colour, on(colour)) };
+        // Only its symbol shows (no box): its text sits on the page, dark.
+        let bare = n.no_box && n.symbol.is_some();
+        let (mut fill, ink) = if shape.open() || bare { (Rgba::CLEAR, hex(INK)) } else { (colour, on(colour)) };
         let mut stroke = darker(colour, 0.22);
         let mut band = None;
         let mut first_ink = None;
@@ -1941,6 +1997,7 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
             _ if ex.text_rects.get(id).is_some_and(|t| t.intersect(r).area() <= 0.0) => darker(colour, 0.45),
             _ => ink,
         };
+        let (ink, first_ink) = if bare { (hex(INK), None) } else { (ink, first_ink) };
         // Its text set again where it goes, in its colours, as wide as the room it has (its lines
         // then sit to the left or right of it as their paragraphs say).
         let (paras, meta) = gtext::node_paras(fonts, d, n, dp, ink, first_ink);
@@ -1956,6 +2013,22 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
             2 => 1.6,
             _ => 1.2,
         };
+        // A symbol: in the room above its text (the text at the foot of the box); a symbol
+        // alone has the box.
+        let (mut text_rect, mut symbol_area) = (ex.text_rects.get(id).copied(), None);
+        if n.symbol.is_some() {
+            let font = pad / 0.9;
+            let (px, py) = (pad, font * 0.55);
+            if ex.text_rects.contains_key(id) || ex.paths.contains_key(id) {
+                symbol_area = Some(Rect::from_center_size(r.center(), (r.width() * 0.5, r.height() * 0.5)));
+            } else if n.text.trim().is_empty() {
+                symbol_area = Some(r.inflate(-px, -py));
+            } else {
+                let top = (r.y1 - block.ink.height() - 2.0 * py).max(r.y0 + r.height() * 0.35);
+                text_rect = Some(Rect::new(r.x0, top, r.x1, r.y1));
+                symbol_area = Some(Rect::new(r.x0 + px, r.y0 + py, r.x1 - px, top - symbol_gap(font) * 0.5));
+            }
+        }
         nodes.push(LNode {
             id: *id,
             rect: r,
@@ -1975,10 +2048,13 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
             font: n.font.clone(),
             align: n.align,
             path: ex.paths.get(id).cloned(),
-            text_rect: ex.text_rects.get(id).copied(),
+            text_rect,
             band,
             block: Some(block),
             text_xf: None,
+            symbol: n.symbol,
+            symbol_area,
+            bare,
         });
     }
     // A Venn's sets under what's in them (picked last when clicked where they overlap).
@@ -2055,10 +2131,12 @@ fn layout_from(d: &Diagram, fonts: &FontDb, prev: &HashMap<u32, Point>) -> Laid 
             continue;
         }
         let own = match e.link {
-            Some(i) => d.links.get(i).map(|l| &l.label_fmt),
-            None => d.node(e.to).map(|n| &n.label_fmt),
+            Some(i) => d.links.get(i).map(|l| (&l.label_fmt, &l.label_rich)),
+            None => d.node(e.to).map(|n| (&n.label_fmt, &n.label_rich)),
         };
-        let paras = gtext::label_paras(d, &e.label, own.unwrap_or(&d.label_fmt));
+        let plain = crate::richruns::Rich::default();
+        let (own, rich) = own.unwrap_or((&d.label_fmt, &plain));
+        let paras = gtext::label_paras(d, &e.label, own, rich);
         let wide = gtext::compose(fonts, paras.clone(), d.max_w.max(60.0));
         e.label_block = Some(gtext::compose(fonts, paras, wide.ink.width() + 0.01));
     }
@@ -3093,7 +3171,7 @@ mod smart;
 #[path = "graph3d.rs"]
 mod solid;
 pub use solid::{has_3d, upright, Diagram3D, PRESETS_3D};
-pub use gtext::{bolder, clear_own, formats_of, has_own, set_formats, TextBlock, TextOf, TextPatch};
+pub use gtext::{bolder, clear_own, formats_of, has_own, lines_as_written, paras_of, rich_mut, set_formats, TextBlock, TextOf, TextPatch};
 pub use kinds::{civil_from_days, days_from_civil, gantt_days, parse_day, today_day, today_iso};
 
 pub fn draw(ctx: &crate::render::Ctx, target: &mut tiny_skia::Pixmap, d: &Diagram, a: kurbo::Affine, clip: Option<&tiny_skia::Mask>) {
@@ -3160,7 +3238,8 @@ pub fn draw(ctx: &crate::render::Ctx, target: &mut tiny_skia::Pixmap, d: &Diagra
         let outline = node_outline(n);
         let na = if n.rotate.abs() > 0.01 { a * kurbo::Affine::rotate_about(n.rotate.to_radians(), n.rect.center()) } else { a };
         let nxf = skia_xf(na);
-        if let Some(sp) = to_skia_path(&outline) {
+        // (A node with only its symbol has no box.)
+        if let Some(sp) = to_skia_path(&outline).filter(|_| !n.bare) {
             match n.shape {
                 NodeShape::Underline => {
                     paint.set_color(skia_color(n.accent));
@@ -3198,6 +3277,16 @@ pub fn draw(ctx: &crate::render::Ctx, target: &mut tiny_skia::Pixmap, d: &Diagra
                             let st = tiny_skia::Stroke { width: 1.0, ..Default::default() };
                             target.stroke_path(&sp, &paint, &st, nxf, clip);
                         }
+                    }
+                }
+            }
+        }
+        // A symbol of the document, above its text.
+        if let (Some(sym), Some(area), None) = (n.symbol, n.symbol_area, n.text_xf) {
+            if let Some(s) = ctx.doc.symbols.iter().find(|x| x.id == sym) {
+                if let Some(k) = symbol_xf(area, s.w, s.h) {
+                    for sn in &s.nodes {
+                        crate::render::render_node(ctx, sn, target, na * k, clip);
                     }
                 }
             }

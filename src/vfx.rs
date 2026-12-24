@@ -31,6 +31,17 @@ fn shade(c: Rgba, k: f32) -> Rgba {
     Rgba { r: c.r * k, g: c.g * k, b: c.b * k, a: c.a }
 }
 
+/// How far a stroke reaches out of a closed outline: none inside it, half its lines' width
+/// centred, all of it outside.
+fn stroke_reach(st: &StrokeStyle) -> f64 {
+    let w = if st.lines.is_empty() { st.width } else { st.band_width() };
+    match st.align {
+        StrokeAlign::Center => w / 2.0,
+        StrokeAlign::Outside => w,
+        StrokeAlign::Inside => 0.0,
+    }
+}
+
 /// The extrusion behind a shape: its back face moved by depth along the angle, and the side
 /// faces between, each shaded by how it faces the light.
 /// The outline an object is extruded from: its stroke's outer edge when it has a stroke (inside,
@@ -40,11 +51,7 @@ pub fn extrusion_profile(local: &BezPath, stroke: Option<&StrokeStyle>, tol: f64
     let mut out = vec![];
     for (pts, closed) in crate::strokes::flat_subpaths(local) {
         if closed && pts.len() >= 3 {
-            let reach = match st.align {
-                StrokeAlign::Center => st.width / 2.0,
-                StrokeAlign::Outside => st.width,
-                StrokeAlign::Inside => 0.0,
-            };
+            let reach = stroke_reach(st);
             // Outwards: of the two sides, the one that encloses more.
             let a = crate::strokes::offset_polyline(&pts, true, reach);
             let b = crate::strokes::offset_polyline(&pts, true, -reach);
@@ -92,11 +99,7 @@ pub fn extrusion_outline(local: &BezPath, stroke: Option<&StrokeStyle>, even_odd
             // The closed outlines' area, and round them the band the stroke covers (both
             // ways: what falls inside the object is in its area already; inside a hole it
             // narrows the hole); an open line's stroke as drawn.
-            let reach = match st.align {
-                StrokeAlign::Center => st.width / 2.0,
-                StrokeAlign::Outside => st.width,
-                StrokeAlign::Inside => 0.0,
-            };
+            let reach = stroke_reach(st);
             let mut closed: Vec<Vec<Point>> = vec![];
             let mut extra: Vec<Contours> = vec![];
             for (pts, is_closed) in crate::strokes::flat_subpaths(local) {
@@ -127,11 +130,21 @@ pub fn extrusion_outline(local: &BezPath, stroke: Option<&StrokeStyle>, even_odd
                     }
                     ring.close_path();
                 }
-                let mut band = crate::render::skia_stroke(st);
-                band.width = (2.0 * reach) as f32;
-                band.dash = None;
-                if let Some(area) = to_skia_path(&ring).and_then(|p| p.stroke(&band, 1.0)) {
-                    extra.extend(simple(&polygons(&crate::strokes::skia_to_bez(&area), tol), FR::NonZero));
+                // A line of varying width, drawn with a nib, rough or as a pattern: the area it
+                // covers as drawn (its dashes joined); any other, a band as wide as all its lines.
+                let shaped = st.lines.is_empty() && (st.width_points().is_some() || st.nib.is_some() || st.rough > 0.0 || st.pattern != LinePattern::None);
+                let area = if shaped {
+                    let mut solid = st.clone();
+                    solid.dash.clear();
+                    crate::strokes::stroke_area(&ring, &solid, 1.0, true)
+                } else {
+                    let mut band = crate::render::skia_stroke(st);
+                    band.width = (2.0 * reach) as f32;
+                    band.dash = None;
+                    to_skia_path(&ring).and_then(|p| p.stroke(&band, 1.0)).map(|a| crate::strokes::skia_to_bez(&a))
+                };
+                if let Some(area) = area {
+                    extra.extend(simple(&polygons(&area, tol), FR::NonZero));
                 }
             }
             if !extra.is_empty() {

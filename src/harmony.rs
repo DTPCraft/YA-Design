@@ -5,7 +5,7 @@
 
 use crate::app::App;
 use crate::model::{ColorScheme, Kind, Rgba};
-use eframe::egui::{self, Color32, Pos2, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, RichText, Sense, Stroke, Vec2};
 use crate::theme::Tip;
 
 /// How the colours of a harmony are found round the wheel.
@@ -128,12 +128,10 @@ fn c32(c: Rgba) -> Color32 {
 /// What the wheel remembers between frames.
 #[derive(Clone)]
 struct State {
-    open: bool,
     base: Rgba,
     kind: Harmony,
     angle: f32,
     vision: usize,
-    pos: Option<Pos2>,
     /// The artist's wheel (RYB) instead of the digital one (RGB).
     artist: bool,
 }
@@ -142,14 +140,27 @@ fn state_id() -> egui::Id {
     egui::Id::unique("color-harmony-wheel")
 }
 
+impl State {
+    fn new(base: Rgba) -> State {
+        State { base, kind: Harmony::Analogous, angle: 30.0, vision: 0, artist: false }
+    }
+}
+
 impl App {
-    /// Opens the colour wheel with the colour being edited as its base.
+    /// Colour harmonies: the Color palette opens with its «Armonías» (the wheel round the colour
+    /// being edited, as its base). There is no palette of harmonies of its own.
     pub(crate) fn open_harmony(&mut self, ctx: &egui::Context) {
         let base = self.edit_color();
-        let mut st = ctx.data(|d| d.get_temp::<State>(state_id())).unwrap_or(State { open: false, base, kind: Harmony::Analogous, angle: 30.0, vision: 0, pos: None, artist: false });
-        st.open = true;
+        let mut st = ctx.data(|d| d.get_temp::<State>(state_id())).unwrap_or_else(|| State::new(base));
         st.base = base;
         ctx.data_mut(|d| d.insert_temp(state_id(), st));
+        if !self.settings.color_harmony {
+            self.settings.color_harmony = true;
+            self.settings.save();
+        }
+        // The palette shows the harmonies of the selection's colour, not of a colour field.
+        crate::colorui::unbind(ctx);
+        self.open_palette(crate::studio::P_COLOR);
     }
 
     /// The harmonies inside the Color palette (its list's «Armonías»): the wheel round the colour
@@ -157,14 +168,13 @@ impl App {
     /// done with them. Returns a colour picked.
     pub(crate) fn harmony_inline(&mut self, ui: &mut egui::Ui, base: Rgba) -> Option<Rgba> {
         let ctx = ui.ctx().clone();
-        let mut st = ctx.data(|d| d.get_temp::<State>(state_id())).unwrap_or(State { open: false, base, kind: Harmony::Analogous, angle: 30.0, vision: 0, pos: None, artist: false });
+        let mut st = ctx.data(|d| d.get_temp::<State>(state_id())).unwrap_or_else(|| State::new(base));
         let out = self.harmony_body(ui, &mut st);
         ctx.data_mut(|d| d.insert_temp(state_id(), st));
         out
     }
 
-    /// The harmonies' controls and what's done with their colours (shared by the Color palette
-    /// and the card). Returns a colour picked.
+    /// The harmonies' controls and what's done with their colours. Returns a colour picked.
     fn harmony_body(&mut self, ui: &mut egui::Ui, st: &mut State) -> Option<Rgba> {
         let pal = self.pal;
         let mut add_swatches = false;
@@ -317,39 +327,6 @@ impl App {
             });
         }
         pick
-    }
-
-    /// The harmonies' own card (opened from Graph's and Chart's «Armonías…»), while it's open.
-    pub(crate) fn harmony_window(&mut self, ctx: &egui::Context) {
-        let Some(mut st) = ctx.data(|d| d.get_temp::<State>(state_id())) else { return };
-        if !st.open {
-            return;
-        }
-        let pal = self.pal;
-        let pos = st.pos.unwrap_or_else(|| egui::pos2(self.canvas_rect.right() - 380.0, self.canvas_rect.top() + 60.0).max(self.canvas_rect.left_top() + Vec2::splat(20.0)));
-        let mut pick: Option<Rgba> = None;
-        let area = egui::Area::new(egui::Id::unique("color-harmony-area")).order(egui::Order::Foreground).default_pos(pos).movable(true).constrain(true).show(ctx, |ui| {
-            egui::Frame::popup(&ctx.global_style()).corner_radius(12).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-                ui.set_width(320.0);
-                ui.horizontal(|ui| {
-                    crate::icons::paint(ui, "palette", egui::Rect::from_min_size(ui.cursor().min + Vec2::new(0.0, 1.0), Vec2::splat(16.0)), pal.accent);
-                    ui.add_space(22.0);
-                    ui.label(RichText::new("Armonías").font(crate::theme::semibold(14.0)).color(pal.ink)).tip("Elige un color base en la rueda y el tipo de armonía; añade los colores a Muestras o guárdalos como esquema para Graph y Chart.");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Listo").clicked() {
-                            st.open = false;
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-                pick = self.harmony_body(ui, &mut st);
-            });
-        });
-        st.pos = Some(area.response.rect.min);
-        ctx.data_mut(|d| d.insert_temp(state_id(), st));
-        if let Some(c) = pick {
-            self.set_edit_color(c);
-        }
     }
 }
 

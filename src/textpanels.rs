@@ -13,6 +13,13 @@ use crate::theme::Tip;
 /// Languages for hyphenation and the fonts' local forms: (ISO code, name).
 pub const LANGS: [(&str, &str); 9] = [("es", "Español"), ("en", "English"), ("pt", "Português"), ("fr", "Français"), ("de", "Deutsch"), ("it", "Italiano"), ("ca", "Català"), ("gl", "Galego"), ("nl", "Nederlands")];
 
+thread_local! {
+    /// While a text's own Carácter panel is drawn: it has no «Color» row (the text's colour is its
+    /// fill's: the Color palette and its Relleno chip set it, also for the characters chosen or
+    /// typed in). The windows of a style and the texts of a chart, a diagram or a table keep it.
+    static NO_COLOR_ROW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A row: a name in a narrow column, then its field across the rest of the card.
 fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     let lw = 104.0;
@@ -85,7 +92,10 @@ impl App {
         }
         let cf = self.current_char_fmt();
         let mut v = cf.clone();
-        if let Some((fam, sty)) = self.char_fields(ui, &mut v) {
+        let before = NO_COLOR_ROW.with(|c| c.replace(true));
+        let picked = self.char_fields(ui, &mut v);
+        NO_COLOR_ROW.with(|c| c.set(before));
+        if let Some((fam, sty)) = picked {
             self.format_text("Fuente", &move |f| {
                 f.family = fam.clone();
                 f.style = sty.clone();
@@ -113,21 +123,32 @@ impl App {
         let mut picked = None;
         // The font row's place, kept at the top; it's drawn after the rest (see the end).
         let font_row = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover()).0;
+        // Each number with a chevron after it that lists its usual values (src/presetfield.rs).
         row(ui, "Tamaño", |ui| {
-            num(ui, &mut v.size, 1.0..=1296.0, " pt");
+            if let Some(x) = crate::presetfield::sizes(ui, v.size, |ui| num(ui, &mut v.size, 1.0..=1296.0, " pt")) {
+                v.size = x;
+            }
         });
+        // The pop-up for the kerning's kind gives up room to the number and its chevron when the
+        // card is narrow (the palette kept in the sidebar).
+        let kern_room = ui.available_width() - crate::theme::text_w(ui, "Interletraje", 12.0) - ui.spacing().item_spacing.x;
         row(ui, "Interletraje", |ui| {
-            crate::theme::combo("kerning").width(84.0).selected_text(match v.kerning {
+            let combo_w = (kern_room - ui.spacing().item_spacing.x - 44.0 - crate::presetfield::CHEVRON_W - crate::presetfield::TIGHT - ui.spacing().item_spacing.x).clamp(66.0, 84.0);
+            crate::theme::combo("kerning").width(combo_w).selected_text(match v.kerning {
                 Kerning::None => "Ninguno",
                 _ => "Métrico",
             }).show_ui(ui, |ui| {
                 ui.selectable_value(&mut v.kerning, Kerning::Metrics, "Métrico").tip("Los pares de la fuente");
                 ui.selectable_value(&mut v.kerning, Kerning::None, "Ninguno");
             });
-            crate::theme::num_field!(ui, &mut v.kern, -500.0..=1000.0, ui.add(crate::units::Num::new(&mut v.kern).range(-500.0..=1000.0).speed(1.0).max_decimals(0))).tip("Interletraje manual tras la letra (milésimas de eme): con el cursor entre dos letras, solo ese par");
+            if let Some(x) = crate::presetfield::kerns(ui, v.kern, |ui| crate::theme::num_field!(ui, &mut v.kern, -500.0..=1000.0, ui.add(crate::units::Num::new(&mut v.kern).range(-500.0..=1000.0).speed(1.0).max_decimals(0))).tip("Interletraje manual tras la letra (milésimas de eme): con el cursor entre dos letras, solo ese par")) {
+                v.kern = x;
+            }
         });
         row(ui, "Espaciado", |ui| {
-            crate::theme::num_field!(ui, &mut v.tracking, -500.0..=2000.0, ui.add(crate::units::Num::new(&mut v.tracking).range(-500.0..=2000.0).speed(1.0).max_decimals(0))).tip("Milésimas de eme entre todas las letras");
+            if let Some(x) = crate::presetfield::tracking(ui, v.tracking, |ui| crate::theme::num_field!(ui, &mut v.tracking, -500.0..=2000.0, ui.add(crate::units::Num::new(&mut v.tracking).range(-500.0..=2000.0).speed(1.0).max_decimals(0))).tip("Milésimas de eme entre todas las letras")) {
+                v.tracking = x;
+            }
         });
         row(ui, "Escala H / V", |ui| {
             // The two fields share the row's room (the palette kept in the sidebar is narrower).
@@ -136,21 +157,34 @@ impl App {
             crate::theme::fit_num(ui, half, |ui| crate::theme::num_field!(ui, &mut v.vscale, 1.0..=1000.0, ui.add(crate::units::Num::new(&mut v.vscale).range(1.0..=1000.0).speed(0.5).max_decimals(1).suffix("%"))));
         });
         row(ui, "Línea base", |ui| {
-            num(ui, &mut v.baseline, -200.0..=200.0, " pt");
+            if let Some(x) = crate::presetfield::baselines(ui, v.baseline, |ui| num(ui, &mut v.baseline, -200.0..=200.0, " pt")) {
+                v.baseline = x;
+            }
         });
         row(ui, "Inclinación", |ui| {
             crate::theme::num_field!(ui, &mut v.skew, -60.0..=60.0, ui.add(crate::units::Num::new(&mut v.skew).range(-60.0..=60.0).speed(0.2).max_decimals(1).suffix("°"))).tip("Cursiva falsa: inclina las letras");
         });
-        row(ui, "Color", |ui| {
-            crate::colorui::edit(ui, &mut v.color);
-        });
+        if !NO_COLOR_ROW.with(|c| c.get()) {
+            row(ui, "Color", |ui| {
+                crate::colorui::edit(ui, &mut v.color);
+            });
+        }
+        // Its colour well is always there (dimmed while the highlight is off); the one last used
+        // comes back when it's turned on again.
         row(ui, "Resaltado", |ui| {
+            let kept = egui::Id::unique("char-highlight-colour");
             let mut on = v.highlight.is_some();
+            let mut c = v.highlight.or_else(|| ui.data(|d| d.get_temp::<Rgba>(kept))).unwrap_or(Rgba::hex(0xFFF176));
             if crate::theme::checkbox(ui, &mut on, "").tip("Un color detrás de las letras, como un rotulador").changed() {
-                v.highlight = on.then_some(Rgba::hex(0xFFF176));
+                v.highlight = on.then_some(c);
             }
-            if let Some(c) = &mut v.highlight {
-                crate::colorui::edit(ui, c);
+            ui.add_enabled_ui(on, |ui| {
+                if crate::colorui::edit(ui, &mut c) {
+                    v.highlight = Some(c);
+                }
+            });
+            if on {
+                ui.data_mut(|d| d.insert_temp(kept, c));
             }
         });
         row(ui, "Idioma", |ui| {
@@ -314,7 +348,24 @@ impl App {
             Leading::Auto(p) | Leading::Fixed(p) => p,
         };
         row(ui, "Interlineado", |ui| {
-            crate::theme::num_field!(ui, &mut val, 1.0..=1000.0, ui.add(crate::units::Num::new(&mut val).range(1.0..=1000.0).speed(0.2).max_decimals(1).suffix(if auto { " %" } else { " pt" })));
+            // The chevron lists «Auto», the percentages (while the field is in %) and the leadings.
+            let was_auto = auto;
+            let (now_auto, now_val) = (auto, val);
+            match crate::presetfield::leadings(ui, now_auto, now_val, |ui| crate::theme::num_field!(ui, &mut val, 1.0..=1000.0, ui.add(crate::units::Num::new(&mut val).range(1.0..=1000.0).speed(0.2).max_decimals(1).suffix(if now_auto { " %" } else { " pt" })))) {
+                Some(crate::presetfield::LeadingPick::Auto) if !was_auto => {
+                    auto = true;
+                    val = 120.0;
+                }
+                Some(crate::presetfield::LeadingPick::Percent(p)) => {
+                    auto = true;
+                    val = p;
+                }
+                Some(crate::presetfield::LeadingPick::Points(p)) => {
+                    auto = false;
+                    val = p;
+                }
+                _ => {}
+            }
             if crate::theme::checkbox(ui, &mut auto, "auto").changed() {
                 val = if auto { 120.0 } else { 14.0 };
             }
@@ -457,7 +508,7 @@ impl App {
                 if let Some(r) = rule {
                     row(ui, "Grosor · color", |ui| {
                         num(ui, &mut r.weight, 0.1..=50.0, " pt");
-                        crate::colorui::edit(ui, &mut r.color);
+                        crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut r.color));
                     });
                     row(ui, "Desplazamiento", |ui| {
                         num(ui, &mut r.offset, -100.0..=200.0, " pt");
@@ -491,7 +542,7 @@ impl App {
             }
             if let Some(b) = &mut v.border {
                 row(ui, "Color", |ui| {
-                    crate::colorui::edit(ui, &mut b.color);
+                    crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut b.color));
                 });
                 row(ui, "Grosor", |ui| {
                     for k in 0..4 {

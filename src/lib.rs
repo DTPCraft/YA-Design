@@ -44,6 +44,7 @@ mod keyclip;
 mod pasteext;
 #[cfg(target_os = "macos")]
 mod macbundle;
+mod macopen;
 mod fillgizmo;
 mod gradedit;
 mod guides;
@@ -101,6 +102,7 @@ mod contour;
 mod blends;
 mod pagemove;
 mod pennodes;
+mod charnodes;
 mod pressure;
 mod dims;
 mod deck;
@@ -133,6 +135,8 @@ mod icons;
 mod interact;
 mod interact2;
 mod menus;
+mod movewin;
+mod colortest;
 mod model;
 mod model_ext;
 mod ops;
@@ -181,6 +185,8 @@ mod nestedtest;
 mod shapes2;
 mod shapebuilder;
 mod shapelib;
+mod selbox;
+mod seltest;
 mod snapping;
 mod spell;
 mod spot;
@@ -197,6 +203,10 @@ mod pulidotest;
 mod trace;
 mod traceui;
 mod widths;
+mod presetfield;
+mod richedit;
+mod richruns;
+mod richtest;
 mod topbar;
 mod vectorimport;
 mod vfx;
@@ -253,22 +263,9 @@ pub fn run() -> eframe::Result<()> {
     }
     warm_up();
     let screenshot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
-    // Documents given on the command line (or by the Finder) open at start.
-    let mut open: Vec<PathBuf> = vec![];
-    let mut skip = false;
-    for a in args.iter().skip(1) {
-        if skip {
-            skip = false;
-            continue;
-        }
-        if a == "--screenshot" || a == "--studio" {
-            skip = true;
-            continue;
-        }
-        if !a.starts_with("--") && !a.starts_with("-psn") {
-            open.push(PathBuf::from(a));
-        }
-    }
+    // Documents given on the command line open at start (on the Mac, those the Finder, the Dock
+    // icon or `open` ask for come as requests of the system, which each frame reads: src/macopen.rs).
+    let open: Vec<PathBuf> = macopen::files_from_args(&args);
     // --studio: its sample is made on another thread while the window opens.
     if open.is_empty() {
         if let Some(name) = args.iter().position(|a| a == "--studio").and_then(|i| args.get(i + 1)) {

@@ -1471,12 +1471,34 @@ pub fn drop_idle_pen(st: &mut StrokeStyle) {
     }
 }
 
+/// Whether a line's motif follows the document's motif named `name`: it has that name and isn't
+/// a copy of its own, changed for that line alone.
+pub fn follows(m: &Motif, name: &str) -> bool {
+    m.name == name && !m.own
+}
+
+/// `m` as a line's own copy: the changes made to the document's motif of that name don't reach it.
+pub fn own_copy(m: &Motif) -> Motif {
+    Motif { own: true, ..m.clone() }
+}
+
+/// A copy of `m` for the document's list: named «<nombre> copia» (with a number after it when that
+/// name is taken), never a line's own copy.
+pub fn copy_of(m: &Motif, taken: &[String]) -> Motif {
+    let name = if m.name.trim().is_empty() { kind_of(m).name().to_string() } else { m.name.trim().to_string() };
+    let base = format!("{name} copia");
+    let name = if taken.contains(&base) { (2..).map(|i| format!("{base} {i}")).find(|n| !taken.contains(n)).unwrap_or_else(|| base.clone()) } else { base };
+    Motif { name, own: false, ..m.clone() }
+}
+
 /// Every line of the document drawn with the motif named `name` takes `m` instead (its pen too,
-/// for Caligrafía): shapes', texts' and their added strokes. How many changed.
+/// for Caligrafía): shapes', texts' and their added strokes. Those with a copy of their own,
+/// changed for that line alone, keep it. How many changed.
 pub fn replace_motif(doc: &mut Document, name: &str, m: &Motif) -> usize {
     let mut count = 0;
+    let m = Motif { own: false, ..m.clone() };
     let mut fix = |st: &mut StrokeStyle| {
-        if st.motif.as_ref().is_some_and(|x| x.name == name) {
+        if st.motif.as_ref().is_some_and(|x| follows(x, name)) {
             put_motif(st, Some(m.clone()));
             count += 1;
         }

@@ -392,6 +392,14 @@ impl Chart {
         }
         self.fmts.retain(|(_, f)| !f.is_empty());
         self.looks.retain(|(_, l)| !l.is_plain());
+        // The words of the pieces it covers (itself too) let go of what it sets by parts.
+        let keys: Vec<String> = serde_json::to_value(ch).ok().and_then(|v| v.as_object().map(|m| m.keys().cloned().collect())).unwrap_or_default();
+        for (q, r) in self.rich.iter_mut() {
+            if p.is_none_or(|p| p.covers(*q)) {
+                r.forget(&keys, &[]);
+            }
+        }
+        self.rich.retain(|(_, r)| !r.is_empty());
         match p {
             Some(p) => self.own_fmt_mut(p).merge(ch),
             None => {
@@ -422,6 +430,7 @@ impl Chart {
     /// stay).
     pub fn reset_fmt(&mut self, p: Part) {
         self.fmts.retain(|(q, _)| !p.covers(*q));
+        self.rich.retain(|(q, _)| !p.covers(*q));
         for (q, l) in self.looks.iter_mut() {
             if p.covers(*q) {
                 l.size = None;
@@ -433,7 +442,58 @@ impl Chart {
     }
     /// Whether a piece (or one it holds) has a format of its own.
     pub fn has_own_fmt(&self, p: Part) -> bool {
-        self.fmts.iter().any(|(q, _)| p.covers(*q)) || self.looks.iter().any(|(q, l)| p.covers(*q) && (l.size.is_some() || l.color.is_some() || l.bold.is_some()))
+        self.fmts.iter().any(|(q, _)| p.covers(*q)) || self.rich.iter().any(|(q, r)| p.covers(*q) && !r.is_empty()) || self.looks.iter().any(|(q, l)| p.covers(*q) && (l.size.is_some() || l.color.is_some() || l.bold.is_some()))
+    }
+    /// The formats by parts of a piece's words (src/richruns.rs), when it has them.
+    pub fn rich_of(&self, p: Part) -> Option<&crate::richruns::Rich> {
+        self.rich.iter().find(|(q, r)| *q == p && !r.is_empty()).map(|(_, r)| r)
+    }
+    /// Puts the formats by parts of a piece's words (none: its words in one format).
+    pub fn set_rich(&mut self, p: Part, r: crate::richruns::Rich) {
+        self.rich.retain(|(q, _)| *q != p);
+        if !r.is_empty() {
+            self.rich.push((p, r));
+        }
+    }
+}
+
+/// Whether a piece's words are typed in on the Lienzo and formatted by parts: the titles,
+/// the axes' titles and the notes.
+pub fn typed_part(p: Part) -> bool {
+    matches!(p, Part::Title | Part::Subtitle | Part::XTitle | Part::YTitle | Part::Y2Title | Part::Note(_))
+}
+
+/// A line of a piece's words as it was set (src/richedit.rs puts the caret on it): the piece,
+/// where its first letter is in the piece's words and how many it shows, from its baseline's left
+/// end (`xf`: x along it, y down) in chart units, its runs of one format (letters of the line,
+/// each run's format) and how far its letters reach above and below the baseline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextSpot {
+    pub part: Part,
+    pub from: usize,
+    pub len: usize,
+    pub xf: Affine,
+    pub runs: Vec<(usize, usize, Arc<CharFmt>)>,
+    pub ascent: f64,
+    pub descent: f64,
+}
+
+impl TextSpot {
+    /// Where the caret goes across the line before each of its letters and after the last (from
+    /// its left end), set as the chart sets it.
+    pub fn carets(&self, fonts: &FontDb, text: &[char]) -> Vec<f64> {
+        let mut out = vec![0.0];
+        let mut x = 0.0;
+        for (a, b, f) in &self.runs {
+            let run: Vec<char> = text.get(*a..*b).map(|s| s.to_vec()).unwrap_or_default();
+            for k in 1..=run.len() {
+                let s: String = run[..k].iter().collect();
+                out.push(x + lay(fonts, f, &s).width);
+            }
+            x += lay(fonts, f, &run.iter().collect::<String>()).width;
+        }
+        out.resize(self.len + 1, x);
+        out
     }
 }
 
@@ -451,6 +511,15 @@ impl B<'_> {
         let lead = self.c.lead_of(Some(part), self.psize(part, size));
         let (left, right, first) = self.c.indents_of(Some(part));
         let lines: Vec<&str> = s.split('\n').map(|l| l.trim_end()).collect();
+        // Where each line starts in the piece's words (they may have been trimmed).
+        let words = crate::chartplus::part_words(self.c, part).unwrap_or_default();
+        let lead_in = words.find(s).map(|b| words[..b].chars().count()).unwrap_or(0);
+        let mut starts = vec![];
+        let mut at_char = lead_in;
+        for raw in s.split('\n') {
+            starts.push(at_char);
+            at_char += raw.chars().count() + 1;
+        }
         let turn = Affine::rotate(angle);
         for (i, line) in lines.iter().enumerate() {
             let lft = left + if i == 0 { first } else { 0.0 };
@@ -460,9 +529,62 @@ impl B<'_> {
                 None => line.to_string(),
             };
             let off = (turn * Point::new(dx, i as f64 * lead)).to_vec2();
+            self.line_from = starts.get(i).copied();
             self.ptext(part, &t, at + off, size, color, bold, align, angle);
+            self.line_from = None;
         }
         lines.len().saturating_sub(1) as f64 * lead
+    }
+
+    /// A line `s` of a piece's words typed on the Lienzo, starting at letter `from` of them: set a
+    /// run a format (its formats by parts over the piece's own, `fmt`, or its size, colour and
+    /// weight), aligned as `align` says on `at`, turned `angle`; where it is kept to pick it and
+    /// for the caret. None when the line isn't the words as they are (cut to fit): it is set as
+    /// any other text.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn typed_line(&mut self, part: Part, s: &str, from: usize, at: Point, size: f64, ink: Rgba, bold: bool, align: f64, angle: f64, fmt: &Option<Arc<CharFmt>>) -> Option<f64> {
+        let words: Vec<char> = crate::chartplus::part_words(self.c, part)?.chars().collect();
+        let line: Vec<char> = s.chars().collect();
+        if words.get(from..from + line.len()) != Some(&line[..]) {
+            return None;
+        }
+        let base = fmt.as_deref().cloned().unwrap_or_else(|| CharFmt { family: self.c.font.clone(), style: if bold { "Bold".into() } else { "Regular".into() }, size, color: ink, ..CharFmt::default() });
+        // Its runs: the letters of one format by parts.
+        let letters = self.c.rich_of(part).map(|r| r.letters(&words.iter().collect::<String>()));
+        let mut runs: Vec<(usize, usize, crate::richruns::Patch)> = vec![];
+        for k in 0..line.len() {
+            let p = letters.as_ref().and_then(|l| l.get(from + k)).cloned().unwrap_or_default();
+            match runs.last_mut() {
+                Some(r) if r.2 == p => r.1 = k + 1,
+                _ => runs.push((k, k + 1, p)),
+            }
+        }
+        let parts = runs.iter().any(|r| !r.2.is_empty());
+        let runs: Vec<(usize, usize, Arc<CharFmt>)> = runs.into_iter().map(|(a, b, p)| (a, b, Arc::new(crate::richruns::char_on(&base, &p)))).collect();
+        let tallest = runs.iter().map(|r| r.2.size).fold(size, f64::max);
+        let turn = Affine::translate(at.to_vec2()) * Affine::rotate(angle);
+        let w = if parts {
+            // A run a format, one after another, the whole line aligned.
+            let widths: Vec<f64> = runs.iter().map(|(a, b, f)| lay(self.db, f, &line[*a..*b].iter().collect::<String>()).width).collect();
+            let total: f64 = widths.iter().sum();
+            let mut x = -align * total;
+            for ((a, b, f), w) in runs.iter().zip(&widths) {
+                let text: String = line[*a..*b].iter().collect();
+                if !text.trim().is_empty() {
+                    let p = turn * Point::new(x, 0.0);
+                    self.prims.push(Prim::Text(TextPrim { text, at: p, size: f.size, color: f.color, bold: style_bold(&f.style), align: 0.0, angle, width: *w, fmt: Some(f.clone()) }));
+                }
+                x += w;
+            }
+            total
+        } else {
+            self.text_in(s, at, size, ink, bold, align, angle, fmt.clone())
+        };
+        let x0 = -align * w;
+        let r = Rect::new(x0, -tallest * 0.85, x0 + w, tallest * 0.3);
+        self.regions.push(Region { part, rect: turn.transform_rect_bbox(r), index: None });
+        self.spots.push(TextSpot { part, from, len: line.len(), xf: turn * Affine::translate((x0, 0.0)), runs, ascent: tallest * 0.92, descent: tallest * 0.28 });
+        Some(w)
     }
 }
 

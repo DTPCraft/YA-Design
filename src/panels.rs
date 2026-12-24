@@ -325,7 +325,7 @@ impl App {
                     if fi.determinant().abs() < 1e-12 {
                         return None;
                     }
-                    let gbi = if fi != kurbo::Affine::IDENTITY { n.local_bounds().map(|lb| n.vfx.warped_box(lb)).unwrap_or(bi) } else { n.geom_page_bounds().unwrap_or(bi) };
+                    let gbi = if fi != kurbo::Affine::IDENTITY { n.geom_box().unwrap_or(bi) } else { n.geom_page_bounds().unwrap_or(bi) };
                     Some((n.id, moved * fi * crate::tools::outline_resize(gbi, bi, round_ref(bi)) * fi.inverse()))
                 })
                 .collect();
@@ -339,7 +339,7 @@ impl App {
             return;
         }
         let gb = if sel.len() == 1 && f != kurbo::Affine::IDENTITY {
-            sel[0].local_bounds().map(|lb| sel[0].vfx.warped_box(lb)).unwrap_or(b)
+            sel[0].geom_box().unwrap_or(b)
         } else {
             sel.iter().filter_map(|n| n.geom_page_bounds()).reduce(|a, c| a.union(c)).unwrap_or(b)
         };
@@ -376,20 +376,41 @@ impl App {
 
     /// The fill and stroke chips (click picks which one the Color panel edits).
     pub fn paint_chips(&mut self, ui: &mut egui::Ui, size: f32) {
+        self.paint_chips_for(ui, size, None);
+    }
+
+    /// The chips of the Color palette. `field`: a colour field chosen to edit (its colour now and
+    /// whether it's a Trazado's): its chip, Relleno's or Trazado's, in front with that colour; a
+    /// click on the other one goes back to the colour of the selection itself.
+    pub(crate) fn paint_chips_for(&mut self, ui: &mut egui::Ui, size: f32, field: Option<(Paint, bool)>) {
         let pal = self.pal;
-        // The chosen object's fill and stroke when there is one, else the ones new objects get.
-        let (shown_fill, shown_stroke) = self
-            .tab()
-            .and_then(|t| t.first_selected())
+        // The chosen object's fill and stroke when there is one, else the ones new objects get;
+        // a text's (or the characters') fill is its colour.
+        let first = self.tab().and_then(|t| t.first_selected());
+        let (mut shown_fill, mut shown_stroke) = first
             .and_then(|n| match &n.kind {
                 Kind::Shape(s) => Some((s.fill.clone(), s.stroke.clone())),
                 _ => None,
             })
             .unwrap_or_else(|| (self.fill.clone(), self.stroke.clone()));
+        if let Some(c) = self.typed_color().or_else(|| first.filter(|n| matches!(n.kind, Kind::Text(_))).and_then(|_| self.selection_uniform_colors()).and_then(|(f, _)| f)) {
+            shown_fill = Paint::Solid(c);
+        }
+        let front_fill = match &field {
+            Some((p, stroke)) => {
+                if *stroke {
+                    shown_stroke.paint = p.clone();
+                } else {
+                    shown_fill = p.clone();
+                }
+                !*stroke
+            }
+            None => self.color_target == ColorTarget::Fill,
+        };
         let (rect, _) = ui.allocate_exact_size(Vec2::new(size * 1.7, size * 1.25), Sense::hover());
         let fill_r = Rect::from_min_size(rect.min, Vec2::splat(size));
         let stroke_r = Rect::from_min_size(rect.min + Vec2::new(size * 0.7, size * 0.25), Vec2::splat(size));
-        let order = if self.color_target == ColorTarget::Fill { [(stroke_r, false), (fill_r, true)] } else { [(fill_r, true), (stroke_r, false)] };
+        let order = if front_fill { [(stroke_r, false), (fill_r, true)] } else { [(fill_r, true), (stroke_r, false)] };
         for (r, is_fill) in order {
             let resp = ui.interact(r, ui.scope_id().with(("chip", is_fill)), Sense::click_and_drag()).tip(if is_fill { "Relleno (arrástralo a un objeto para aplicarlo)" } else { "Trazo (arrástralo a un objeto para aplicarlo)" });
             // Dragged onto any object of the canvas, it gives it this fill or stroke.
@@ -405,6 +426,10 @@ impl App {
             // The one being edited is the one in front (no border round it).
             if resp.clicked() {
                 self.color_target = if is_fill { ColorTarget::Fill } else { ColorTarget::Stroke };
+                // The one behind, with a field chosen: the palette lets the field go.
+                if field.is_some() && is_fill != front_fill {
+                    crate::colorui::unbind(ui.ctx());
+                }
                 self.show_panel(0);
             }
         }

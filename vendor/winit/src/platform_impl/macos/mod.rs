@@ -11,6 +11,8 @@ mod ffi;
 mod menu;
 mod monitor;
 mod observer;
+// YA! Design: the documents the system asks the app to open (Finder, Dock icon, `open`).
+mod openfiles;
 // YA! Design: a graphics tablet's pressure and tilt.
 mod tablet;
 mod view;
@@ -25,6 +27,7 @@ pub(crate) use self::event_loop::{
     PlatformSpecificEventLoopAttributes,
 };
 pub(crate) use self::monitor::{MonitorHandle, VideoModeHandle};
+pub use self::openfiles::{set_opened_files_waker, take_opened_files};
 pub use self::tablet::take_tablet_samples;
 pub(crate) use self::window::WindowId;
 pub(crate) use self::window_delegate::PlatformSpecificWindowAttributes;

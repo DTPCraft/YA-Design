@@ -335,7 +335,7 @@ impl App {
         let preview_w = (width - left_w - 30.0).clamp(220.0, 340.0);
         let body_h = (screen.height() - 190.0).clamp(260.0, 480.0);
         let list = issues(&self.docs[tab_i], st);
-        egui::Modal::new(egui::Id::unique("yadesign-print")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(18)).corner_radius(14)).show(ctx, |ui| {
+        crate::movewin::show(ctx, egui::Id::unique("yadesign-print"), "print", egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(18)).corner_radius(14), |ui| {
             ui.set_width(width);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Imprimir").font(crate::theme::semibold(16.0)).color(pal.ink));

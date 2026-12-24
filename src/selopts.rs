@@ -146,17 +146,13 @@ impl App {
                     }
                 }
             });
-            ui.horizontal(|ui| {
-                if icon_button(ui, &pal, "align-horizontal-distribute-center", 28.0, false, "Distribuir horizontalmente").clicked() {
-                    act = Some(AlignTo::DistH);
-                }
-                if icon_button(ui, &pal, "align-vertical-distribute-center", 28.0, false, "Distribuir verticalmente").clicked() {
-                    act = Some(AlignTo::DistV);
-                }
-                ui.label(RichText::new("Distribuir").size(11.0).color(pal.muted));
-            });
+            // Distribuir: the centres, the edges and the space between (src/selbox.rs).
+            let spread = crate::selbox::spread_rows(ui, &pal, &mut act);
             if let Some(a) = act {
                 self.action(Action::AlignObjects(a), &ctx);
+            }
+            if let Some(s) = spread {
+                self.spread_objects(s);
             }
         }
         // The nodes chosen in node editing.

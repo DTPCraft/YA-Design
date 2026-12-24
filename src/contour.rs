@@ -261,7 +261,7 @@ impl App {
                 crate::colorui::edit(ui, &mut c.fill);
                 ui.end_row();
                 ui.label("Último trazo");
-                crate::colorui::edit(ui, &mut c.stroke);
+                crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut c.stroke));
                 ui.end_row();
             });
             ui.label(RichText::new("Esquinas").size(11.5).color(pal.muted));

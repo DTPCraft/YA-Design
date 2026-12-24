@@ -293,6 +293,12 @@ impl TextBlock {
     pub fn origin(&self, area_mid_x: f64, top: f64) -> Point {
         Point::new(area_mid_x - self.width / 2.0, top - self.ink.y0)
     }
+    /// Each line for a caret (src/richedit.rs): its paragraph, its first and last character,
+    /// where the caret goes across before each of its characters and after the last, its top and
+    /// bottom (frame coordinates).
+    pub fn caret_lines(&self) -> Vec<(usize, usize, usize, Vec<f64>, f64, f64)> {
+        self.lines.iter().map(|l| (l.para, l.start, l.end, l.carets.clone(), l.top, l.bottom)).collect()
+    }
     /// Each line: its paragraph, its first and last character, its left end and right end, its
     /// top and bottom (frame coordinates).
     pub fn line_spans(&self) -> Vec<(usize, usize, usize, f64, f64, f64, f64)> {
@@ -544,6 +550,8 @@ pub(super) fn node_paras(fonts: &FontDb, d: &Diagram, n: &GNode, depth: u32, ink
     let head = heading(d, n, depth);
     // A Gantt's names start at the left of their column.
     let left = d.kind == DiagramKind::Gantt || super::smart::left_text(d, depth);
+    // (A paragraph a line: the formats by parts go on letter by letter, below.)
+    let spans = crate::richruns::para_spans(text);
     for (i, line) in text.split('\n').enumerate() {
         let mut cf = mine.clone();
         if i == 0 {
@@ -561,16 +569,26 @@ pub(super) fn node_paras(fonts: &FontDb, d: &Diagram, n: &GNode, depth: u32, ink
         out.push(para(line, cf, pf));
         meta.push(ParaMeta { left, ..ParaMeta::default() });
     }
+    // Its formats by parts, over what the kind, the diagram and the node set.
+    n.rich.apply(text, &mut out, &spans);
     (out, meta)
 }
 
+/// Whether a node's text is a paragraph a line as it was written (then it is typed in on the
+/// Lienzo and formatted by parts): not an entity's or a class's, whose lines are sorted.
+pub fn lines_as_written(d: &Diagram) -> bool {
+    !matches!(d.kind, DiagramKind::Er | DiagramKind::Uml)
+}
+
 /// A line label's paragraph: in the diagram's type, a little smaller, dark (it sits on a white
-/// pill), then the diagram's labels' format and its own.
-pub(super) fn label_paras(d: &Diagram, text: &str, own: &TextPatch) -> Vec<Para> {
+/// pill), then the diagram's labels' format, its own, and its own by parts.
+pub(super) fn label_paras(d: &Diagram, text: &str, own: &TextPatch, rich: &crate::richruns::Rich) -> Vec<Para> {
     let base = CharFmt { family: d.font.clone(), style: "Regular".into(), size: (d.size * 0.85).clamp(2.0, 400.0), color: hex(INK), ..CharFmt::default() };
     let cf = own.char_on(&d.label_fmt.char_on(&base));
     let pf = own.para_on(&d.label_fmt.para_on(&base_para()));
-    text.split('\n').map(|l| para(l, cf.clone(), pf.clone())).collect()
+    let mut out: Vec<Para> = text.split('\n').map(|l| para(l, cf.clone(), pf.clone())).collect();
+    rich.apply(text, &mut out, &crate::richruns::para_spans(text));
+    out
 }
 
 /// The lines of a block as the layout knows them (their text, width, size, weight and slant, and
@@ -631,13 +649,47 @@ pub fn formats_of(fonts: &FontDb, d: &Diagram, of: TextOf) -> (CharFmt, ParaFmt)
             (diagram_char(d, d.size, ink), d.fmt.para_on(&base_para()))
         }
         TextOf::Link(i) => {
-            let (text, own) = d.links.get(i).map(|l| (l.label.as_str(), &l.label_fmt)).unwrap_or(("", &d.label_fmt));
-            first_formats(&label_paras(d, text, own))
+            let plain = crate::richruns::Rich::default();
+            let (text, own, rich) = d.links.get(i).map(|l| (l.label.as_str(), &l.label_fmt, &l.label_rich)).unwrap_or(("", &d.label_fmt, &plain));
+            first_formats(&label_paras(d, text, own, rich))
         }
         TextOf::Child(c) => {
-            let (text, own) = d.node(c).map(|n| (n.label.as_str(), &n.label_fmt)).unwrap_or(("", &d.label_fmt));
-            first_formats(&label_paras(d, text, own))
+            let plain = crate::richruns::Rich::default();
+            let (text, own, rich) = d.node(c).map(|n| (n.label.as_str(), &n.label_fmt, &n.label_rich)).unwrap_or(("", &d.label_fmt, &plain));
+            first_formats(&label_paras(d, text, own, rich))
         }
+    }
+}
+
+/// The paragraphs of a text of the diagram as they're set (a node's, a line label's), formats
+/// by parts included: what the Lienzo's typing shows Carácter and Párrafo of.
+pub fn paras_of(fonts: &FontDb, d: &Diagram, of: TextOf) -> Vec<Para> {
+    let laid_ink = |id: u32| d.laid.as_ref().and_then(|l| l.node(id)).map(|l| l.ink);
+    let plain = crate::richruns::Rich::default();
+    match of {
+        TextOf::Node(id) => match d.node(id) {
+            Some(n) => node_paras(fonts, d, n, d.depth(id), laid_ink(id).unwrap_or(hex(INK)), None).0,
+            None => vec![],
+        },
+        TextOf::All => vec![],
+        TextOf::Link(i) => {
+            let (text, own, rich) = d.links.get(i).map(|l| (l.label.as_str(), &l.label_fmt, &l.label_rich)).unwrap_or(("", &d.label_fmt, &plain));
+            label_paras(d, text, own, rich)
+        }
+        TextOf::Child(c) => {
+            let (text, own, rich) = d.node(c).map(|n| (n.label.as_str(), &n.label_fmt, &n.label_rich)).unwrap_or(("", &d.label_fmt, &plain));
+            label_paras(d, text, own, rich)
+        }
+    }
+}
+
+/// The formats by parts of a text of the diagram, mutable (none for the whole diagram).
+pub fn rich_mut(d: &mut Diagram, of: TextOf) -> Option<&mut crate::richruns::Rich> {
+    match of {
+        TextOf::Node(id) => d.node_mut(id).map(|n| &mut n.rich),
+        TextOf::All => None,
+        TextOf::Link(i) => d.links.get_mut(i).map(|l| &mut l.label_rich),
+        TextOf::Child(c) => d.node_mut(c).map(|n| &mut n.label_rich),
     }
 }
 
@@ -654,7 +706,9 @@ pub fn set_formats(d: &mut Diagram, of: TextOf, (ca, cb): (&CharFmt, &CharFmt), 
         TextOf::Node(id) => {
             let Some(n) = d.node_mut(id) else { return };
             let ck = n.fmt.take_char(ca, cb);
-            n.fmt.take_para(pa, pb);
+            let pk = n.fmt.take_para(pa, pb);
+            // Given to the whole node: its parts let go of what they had of it.
+            n.rich.forget(&ck, &pk);
             // What the node now keeps in its own format, older fields let go.
             for k in &ck {
                 match k.as_str() {
@@ -693,6 +747,7 @@ pub fn set_formats(d: &mut Diagram, of: TextOf, (ca, cb): (&CharFmt, &CharFmt), 
             ck.retain(|k| k != "char_style");
             for n in &mut d.nodes {
                 n.fmt.forget(&ck, &pk);
+                n.rich.forget(&ck, &pk);
                 for k in &ck {
                     match k.as_str() {
                         "family" => n.font = None,
@@ -712,14 +767,16 @@ pub fn set_formats(d: &mut Diagram, of: TextOf, (ca, cb): (&CharFmt, &CharFmt), 
         }
         TextOf::Link(i) => {
             if let Some(l) = d.links.get_mut(i) {
-                l.label_fmt.take_char(ca, cb);
-                l.label_fmt.take_para(pa, pb);
+                let ck = l.label_fmt.take_char(ca, cb);
+                let pk = l.label_fmt.take_para(pa, pb);
+                l.label_rich.forget(&ck, &pk);
             }
         }
         TextOf::Child(c) => {
             if let Some(n) = d.node_mut(c) {
-                n.label_fmt.take_char(ca, cb);
-                n.label_fmt.take_para(pa, pb);
+                let ck = n.label_fmt.take_char(ca, cb);
+                let pk = n.label_fmt.take_para(pa, pb);
+                n.label_rich.forget(&ck, &pk);
             }
         }
     }
@@ -728,10 +785,10 @@ pub fn set_formats(d: &mut Diagram, of: TextOf, (ca, cb): (&CharFmt, &CharFmt), 
 /// Whether a text of the diagram has a format of its own.
 pub fn has_own(d: &Diagram, of: TextOf) -> bool {
     match of {
-        TextOf::Node(id) => d.node(id).is_some_and(|n| !n.fmt.is_empty() || n.font.is_some() || n.font_size.is_some() || n.bold.is_some() || n.italic || n.ink.is_some() || n.align != 0),
+        TextOf::Node(id) => d.node(id).is_some_and(|n| !n.fmt.is_empty() || !n.rich.is_empty() || n.font.is_some() || n.font_size.is_some() || n.bold.is_some() || n.italic || n.ink.is_some() || n.align != 0),
         TextOf::All => !d.fmt.is_empty(),
-        TextOf::Link(i) => d.links.get(i).is_some_and(|l| !l.label_fmt.is_empty()),
-        TextOf::Child(c) => d.node(c).is_some_and(|n| !n.label_fmt.is_empty()),
+        TextOf::Link(i) => d.links.get(i).is_some_and(|l| !l.label_fmt.is_empty() || !l.label_rich.is_empty()),
+        TextOf::Child(c) => d.node(c).is_some_and(|n| !n.label_fmt.is_empty() || !n.label_rich.is_empty()),
     }
 }
 
@@ -742,6 +799,7 @@ pub fn clear_own(d: &mut Diagram, of: TextOf) {
         TextOf::Node(id) => {
             if let Some(n) = d.node_mut(id) {
                 n.fmt = TextPatch::default();
+                n.rich = crate::richruns::Rich::default();
                 n.font = None;
                 n.font_size = None;
                 n.bold = None;
@@ -754,11 +812,13 @@ pub fn clear_own(d: &mut Diagram, of: TextOf) {
         TextOf::Link(i) => {
             if let Some(l) = d.links.get_mut(i) {
                 l.label_fmt = TextPatch::default();
+                l.label_rich = crate::richruns::Rich::default();
             }
         }
         TextOf::Child(c) => {
             if let Some(n) = d.node_mut(c) {
                 n.label_fmt = TextPatch::default();
+                n.label_rich = crate::richruns::Rich::default();
             }
         }
     }

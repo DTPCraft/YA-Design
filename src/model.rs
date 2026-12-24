@@ -1709,6 +1709,11 @@ pub struct CharFmt {
     /// stroke.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<Box<TextStroke>>,
+    /// The character moved, scaled, turned and slanted on its own (its node in node editing): an
+    /// affine [a, b, c, d, e, f] about where it's set (its baseline's start), points; none: where
+    /// the text sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<[f64; 6]>,
 }
 
 /// A stroke round letters: the line itself (its colour or gradient, width, dashes, ends,
@@ -1782,6 +1787,7 @@ impl Default for CharFmt {
             strike_opts: LineOpts::default(),
             link: None,
             stroke: None,
+            place: None,
         }
     }
 }
@@ -2175,13 +2181,12 @@ impl Para {
         }
         &self.runs.last().expect("a paragraph always keeps one run").fmt
     }
-    /// The format typing at `i` gets: the character before it, else the first.
+    /// The format typing at `i` gets: the character before it, else the first (where the text
+    /// sets it, not moved or turned as that one may be).
     pub fn typing_fmt(&self, i: usize) -> CharFmt {
-        if i == 0 {
-            self.fmt_at(0).clone()
-        } else {
-            self.fmt_at(i - 1).clone()
-        }
+        let mut f = if i == 0 { self.fmt_at(0).clone() } else { self.fmt_at(i - 1).clone() };
+        f.place = None;
+        f
     }
     pub fn normalize(&mut self) {
         let total = self.len();
@@ -2482,6 +2487,9 @@ pub struct FrameOpts {
     /// its text overflows, and drops the empty ones it added at its end.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
+    /// Artistic text: where its letters were drawn when last laid out (src/selbox.rs; never saved).
+    #[serde(skip)]
+    pub ink: crate::selbox::Ink,
 }
 
 /// Text along a path: the letters follow the path from its start bracket to its end bracket.
@@ -3657,8 +3665,12 @@ impl Node {
     /// Its box with its outline: out to the outline's outer edge (a centred 6 pt outline adds
     /// 3 pt all round), mitred corners, caps and arrowheads included (its own units).
     pub fn outline_bounds(&self) -> Option<Rect> {
+        // Artistic text: round its letters as they are drawn (src/selbox.rs).
+        if let Some(r) = crate::selbox::text_outline(self) {
+            return Some(r);
+        }
         let own = match &self.kind {
-            Kind::Shape(s) if s.stroke.visible() && !matches!(s.geom, Geom::Table(_)) => Some(crate::strokes::stroke_bounds(&s.geom.to_bez(), &s.stroke)),
+            Kind::Shape(s) if s.stroke.visible() && !matches!(s.geom, Geom::Table(_)) => Some(crate::selbox::outline_box(&s.geom.to_bez(), &s.stroke)),
             Kind::Text(t) if t.stroke.visible() => Some(crate::strokes::stroke_bounds(&kurbo::Shape::to_path(&Rect::new(0.0, 0.0, t.w, t.h), 0.1), &t.stroke)),
             _ => self.local_bounds(),
         }?;
@@ -3669,7 +3681,7 @@ impl Node {
             for a in &self.appearance {
                 if let Appearance::Stroke(st) = a {
                     if st.visible() && !matches!(s.geom, Geom::Table(_)) {
-                        b = b.union(crate::strokes::stroke_bounds(&s.geom.to_bez(), st));
+                        b = b.union(crate::selbox::outline_box(&s.geom.to_bez(), st));
                     }
                 }
             }
@@ -3685,8 +3697,8 @@ impl Node {
             Kind::Group => self.children.iter().filter_map(|c| c.geom_page_bounds()).reduce(|a, b| a.union(b)),
             Kind::Adjust(_) => None,
             _ => {
-                let lb = self.local_bounds()?;
-                Some(self.xf()?.transform_rect_bbox(self.vfx.warped_box(lb)))
+                let lb = self.geom_box()?;
+                Some(crate::selbox::geom_page_box(self, self.xf()?, lb))
             }
         }
     }
@@ -3713,7 +3725,7 @@ impl Node {
             Kind::Adjust(_) => None,
             _ => {
                 let (a, r) = self.own_box()?;
-                Some(a.transform_rect_bbox(r))
+                Some(crate::selbox::page_box(self, a, r))
             }
         }
     }
@@ -3735,7 +3747,7 @@ impl Node {
                 let lb = self.outline_bounds()?;
                 let xf = self.xf()?;
                 // Envelopes and perspective move the outline; an extrusion adds its sides.
-                let mut b = xf.transform_rect_bbox(self.vfx.warped_box(lb));
+                let mut b = crate::selbox::page_box(self, xf, self.vfx.warped_box(lb));
                 if let Some(e) = &self.vfx.extrude {
                     let (s, c) = e.angle.to_radians().sin_cos();
                     b = b.union(b + kurbo::Vec2::new(c * e.depth, s * e.depth));

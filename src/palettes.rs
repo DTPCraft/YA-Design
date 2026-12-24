@@ -69,12 +69,12 @@ impl NodeOp {
         (NodeOp::Cusp, "Cúspide", "Los manejadores se mueven por separado"),
         (NodeOp::Smooth, "Suavizado", "Manejadores alineados, cada uno con su largo"),
         (NodeOp::Symmetric, "Simétrico", "Manejadores alineados y del mismo largo"),
-        (NodeOp::ToLine, "A línea", "El tramo que sale del nodo pasa a ser recto"),
-        (NodeOp::ToCurve, "A curva", "El tramo que sale del nodo pasa a ser curvo"),
-        (NodeOp::Add, "Añadir nodo", "Un nodo nuevo en medio del tramo que sale del nodo"),
-        (NodeOp::Delete, "Borrar nodo", "Quita el nodo"),
+        (NodeOp::ToLine, "A línea", "El tramo que sale del nodo (o los que van entre nodos elegidos) pasa a ser recto"),
+        (NodeOp::ToCurve, "A curva", "El tramo que sale del nodo (o los que van entre nodos elegidos) pasa a ser curvo"),
+        (NodeOp::Add, "Añadir nodo", "Un nodo nuevo en medio del tramo que sale del nodo (o de cada tramo entre nodos elegidos)"),
+        (NodeOp::Delete, "Borrar nodo", "Quita los nodos elegidos"),
         (NodeOp::Join, "Unir", "Une los dos extremos del trayecto en un nodo"),
-        (NodeOp::Break, "Separar", "Abre el trayecto en el nodo"),
+        (NodeOp::Break, "Separar", "Abre el trayecto en cada nodo elegido"),
         (NodeOp::Close, "Cerrar", "Une los extremos con un tramo recto"),
         (NodeOp::Reverse, "Invertir dirección", "El trayecto empieza por el otro extremo (las flechas muestran su dirección)"),
         (NodeOp::SetStart, "Punto inicial", "El trayecto empieza en el nodo elegido (si está cerrado) o por ese extremo (si está abierto)"),
@@ -975,7 +975,8 @@ impl App {
     pub(crate) fn panel_outline(&mut self, ui: &mut egui::Ui) {
         // Stroke lengths show in the document's stroke unit.
         let unit = self.tab().map(|t| t.doc.units.stroke).unwrap_or(crate::model::Unit::Pt);
-        crate::units::scope(unit, || self.panel_outline_body(ui))
+        // Its colour fields are a Trazado's: the Color palette shows that chip in front for them.
+        crate::units::scope(unit, || crate::colorui::stroke_fields(true, || self.panel_outline_body(ui)))
     }
 
     fn panel_outline_body(&mut self, ui: &mut egui::Ui) {
@@ -1720,24 +1721,10 @@ impl App {
             op = None;
         }
         if let Some(o) = op {
-            let many = chosen.len() > 1 && matches!(o, NodeOp::Cusp | NodeOp::Smooth | NodeOp::Symmetric | NodeOp::ToLine | NodeOp::ToCurve | NodeOp::Delete);
+            let many = chosen.len() > 1 && matches!(o, NodeOp::Cusp | NodeOp::Smooth | NodeOp::Symmetric | NodeOp::ToLine | NodeOp::ToCurve | NodeOp::Add | NodeOp::Delete | NodeOp::Break);
             if many {
-                // The same change on every node chosen, in each path (from the last, so deleting
-                // keeps the others where they are).
-                let mut list = chosen.clone();
-                list.sort();
-                list.reverse();
-                self.edit("Editar nodos", |t| {
-                    for (oid, s, i) in list {
-                        if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = t.doc.get_mut(oid) {
-                            node_op(p, s, Some(i), o);
-                        }
-                    }
-                });
-                if o == NodeOp::Delete {
-                    self.node_sel = None;
-                    self.node_more.clear();
-                }
+                // The same change at every node chosen, in each path (src/pennodes.rs).
+                self.nodes_op(o);
             } else {
                 let (s, i) = sel.map(|(_, s, i)| (s, Some(i))).unwrap_or((0, None));
                 let mut keep = None;
@@ -2209,14 +2196,12 @@ impl App {
                         section(ui, &pal, "Párrafo", None, |ui| self.panel_paragraph(ui));
                     }
                 }
-                // The letters' own stroke: open when they have one.
+                // The letters' own stroke: open when they have one. It's the look of the next text
+                // only: with a text chosen (or typed in) the card isn't shown, the Trazado tool
+                // has the letters' stroke.
                 let stroked = self.letters_stroke().style.visible();
-                // YADESIGN_TEST=trazotexto: the card brought up into view.
-                if std::env::var("YADESIGN_TEST").is_ok_and(|t| t == "trazotexto") {
-                    ui.scroll_to_cursor(Some(egui::Align::TOP));
-                }
                 // A chart's, a diagram's, a table's or a formula's text has no letters' stroke.
-                if self.text_host().is_none() {
+                if self.text_host().is_none() && !self.texts_chosen() {
                     fold_section(ui, &pal, "prop-letters-stroke", "Trazado", stroked, |ui| self.letters_stroke_card(ui));
                 }
             }

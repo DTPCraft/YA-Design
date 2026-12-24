@@ -606,6 +606,12 @@ impl App {
     /// Draw's Carácter on a chart's piece (None: the whole chart), every field acting: what
     /// changes becomes that piece's own (src/charttext.rs).
     pub(crate) fn chart_character(&mut self, ui: &mut egui::Ui, id: u64, part: Option<Part>) {
+        // Its words typed in on the Lienzo: what is chosen of them (src/richedit.rs).
+        if let Some(p) = part {
+            if self.rich_fields(ui, crate::richedit::Target::Chart(id, p), false) {
+                return;
+            }
+        }
         let Some((c, _, _)) = self.chart_of(id) else { return };
         let mut cf = c.char_fmt(part);
         cf.style = self.family_style(&cf.family, &cf.style);

@@ -73,6 +73,10 @@ impl App {
 
     /// Draw's Carácter or Párrafo fields on a text of the diagram `did`.
     pub(crate) fn graph_text_of_fields(&mut self, ui: &mut egui::Ui, did: u64, of: TextOf, para: bool) {
+        // Typed in on the Lienzo: what is chosen of it (src/richedit.rs).
+        if self.rich_fields(ui, crate::richedit::Target::Graph(did, of), para) {
+            return;
+        }
         let Some(d) = self.graph_diagram(did) else { return };
         let (cf, pf) = graph::formats_of(&self.fonts, d, of);
         let unit = self.tab().map(|t| t.doc.units.text).unwrap_or(Unit::Pt);

@@ -4,11 +4,15 @@ use std::rc::Weak;
 use std::time::Instant;
 
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSRunningApplication,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
+    NSApplicationDelegateReply, NSRunningApplication,
 };
-use objc2_foundation::{MainThreadMarker, NSNotification, NSObject, NSObjectProtocol};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSString,
+};
 
 use super::event_handler::EventHandler;
 use super::event_loop::{notify_windows_of_exit, stop_app_immediately, ActiveEventLoop, PanicInfo};
@@ -69,6 +73,24 @@ declare_class!(
         #[method(applicationWillTerminate:)]
         fn app_will_terminate(&self, notification: &NSNotification) {
             self.will_terminate(notification)
+        }
+
+        // YA! Design: the documents the system asks the app to open (a double click in the
+        // Finder, a drop on the Dock icon, `open -a`), also at launch before the window exists;
+        // their paths wait in src/platform_impl/macos/openfiles.rs for the app to read them.
+        // macOS calls the first when the delegate has it, else the second.
+        #[method(application:openURLs:)]
+        fn app_open_urls(&self, _application: &NSApplication, urls: &NSArray<AnyObject>) {
+            trace_scope!("application:openURLs:");
+            super::openfiles::push("openURLs:", super::openfiles::paths_from_urls(urls));
+        }
+
+        #[method(application:openFiles:)]
+        fn app_open_files(&self, application: &NSApplication, filenames: &NSArray<NSString>) {
+            trace_scope!("application:openFiles:");
+            super::openfiles::push("openFiles:", super::openfiles::paths_from_names(filenames));
+            // The system waits for the answer to its «open these» request.
+            unsafe { application.replyToOpenOrPrint(NSApplicationDelegateReply::Success) };
         }
     }
 );

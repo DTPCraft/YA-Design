@@ -471,10 +471,26 @@ impl App {
                 c
             }
         };
-        let resp = egui::Area::new(egui::Id::unique("grad-stop-card")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
+        // The card moves by its title: where the person puts it is kept, from the place it takes
+        // beside the object (and inside the screen).
+        let off_id = egui::Id::unique("grad-stop-card-off");
+        let screen = ctx.content_rect();
+        let lo = screen.min - pos;
+        let hi = (screen.max - pos - egui::vec2(card_w, card_h.min(screen.height()))).max(lo);
+        let mut off = ctx.data(|d| d.get_temp::<egui::Vec2>(off_id)).unwrap_or(egui::Vec2::ZERO).clamp(lo, hi);
+        let resp = egui::Area::new(egui::Id::unique("grad-stop-card")).order(egui::Order::Foreground).fixed_pos(pos + off).constrain(true).show(ctx, |ui| {
             egui::Frame::new().fill(pal.card).stroke(Stroke::new(1.0, pal.line)).corner_radius(12).inner_margin(12).shadow(ui.style().visuals.popup_shadow).show(ui, |ui| {
                 ui.set_width(card_w - 24.0);
                 ui.horizontal(|ui| {
+                    // The title's strip first, so its own button answers before it does.
+                    let head = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 22.0));
+                    let grip = ui.interact(head, egui::Id::unique("grad-stop-card-grip"), egui::Sense::drag());
+                    if grip.dragged() {
+                        off += grip.drag_delta();
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    } else if grip.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                    }
                     ui.label(egui::RichText::new(format!("Color {} de {}", k + 1, stops.len())).font(crate::theme::semibold(12.5)).color(pal.ink));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if crate::theme::icon_button(ui, &pal, "x", 18.0, false, "Cerrar").clicked() {
@@ -532,7 +548,10 @@ impl App {
                 }
             });
         });
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("grad-stop-card-h"), resp.response.rect.height()));
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::unique("grad-stop-card-h"), resp.response.rect.height());
+            d.insert_temp(off_id, off);
+        });
         if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.grad_stop = None;
         }

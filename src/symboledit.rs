@@ -303,9 +303,9 @@ impl App {
         let w = (screen.width() - 60.0).clamp(640.0, 1010.0);
         let body_h = (screen.height() - 190.0).clamp(300.0, 560.0);
         let (mut close, mut save) = (false, false);
-        let modal = egui::Modal::new(egui::Id::unique("yadesign-symbol-edit")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(16)).corner_radius(14));
+        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(16)).corner_radius(14);
         self.symbol_enter(ed);
-        modal.show(ctx, |ui| {
+        crate::movewin::show(ctx, egui::Id::unique("yadesign-symbol-edit"), "symbol", frame, |ui| {
             ui.set_width(w);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Editar símbolo").font(crate::theme::semibold(16.0)).color(pal.ink));

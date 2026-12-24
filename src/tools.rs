@@ -422,7 +422,7 @@ pub fn group_of(p: Persona, t: Tool) -> Option<&'static Group> {
 pub fn tool_hint(t: Tool) -> &'static str {
     match t {
         Tool::Move => "Clic elige un objeto; arrástralo para moverlo. Junto a una esquina gira y en el centro de un lado inclina. Doble clic edita sus nodos o su texto. ⇧ añade a la selección y ⌥ duplica al arrastrar.",
-        Tool::Node => "Arrastra nodos y manejadores; ⇧ clic o un recuadro eligen varios. Doble clic en un nodo cambia su tipo y en un tramo añade un nodo; ⌫ lo borra. Esc o un clic fuera vuelven a la Selección.",
+        Tool::Node => "Arrastra nodos y manejadores (⇧: en pasos de 5°); ⇧ clic o un recuadro eligen varios. Doble clic en un nodo cambia su tipo y en un tramo añade un nodo; ⌫ lo borra. Doble clic fuera (o Esc) vuelve a la Selección.",
         Tool::Hand => "Arrastra para desplazar la vista. Con cualquier herramienta, mantén la barra espaciadora.",
         Tool::Zoom => "Clic para acercar, ⌥ clic para alejar, arrastra un rectángulo para encuadrar.",
         Tool::Eyedropper => "Clic para tomar un color del documento (⌥ para el trazo o el color secundario).",
@@ -1099,7 +1099,7 @@ fn node_hit_once(n: &Node, pt: Point, tol: f64) -> bool {
         }
         Kind::Text(t) => {
             let lp = t.xf.a().inverse() * pt;
-            kurbo::Rect::new(0.0, 0.0, t.w, t.h).inflate(tol, tol).contains(lp)
+            crate::selbox::text_hit_box(n, t).inflate(tol, tol).contains(lp)
         }
         Kind::Pixel(p) => {
             let lp = p.xf.a().inverse() * pt;

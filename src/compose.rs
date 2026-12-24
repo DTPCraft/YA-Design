@@ -373,6 +373,20 @@ struct Proto {
     sy: f64,
     skew: f64,
     stroke: Option<Arc<TextStroke>>,
+    /// Its character moved, scaled, turned and slanted on its own (`CharFmt::place`).
+    place: Option<[f64; 6]>,
+}
+
+/// A letter of the character set at `origin` (its baseline's start), moved, scaled, turned and
+/// slanted about there when the character is (`CharFmt::place`, src/charnodes.rs).
+fn placed(mut g: LGlyph, place: Option<[f64; 6]>, origin: (f64, f64)) -> LGlyph {
+    if let Some(m) = place {
+        let (dx, dy) = (g.x - origin.0, g.y - origin.1);
+        g.x = origin.0 + m[0] * dx + m[2] * dy + m[4];
+        g.y = origin.1 + m[1] * dx + m[3] * dy + m[5];
+        g.turn = [m[0], m[1], m[2], m[3]];
+    }
+    g
 }
 
 /// Per-character widths of a paragraph and the glyphs that draw it.
@@ -545,7 +559,7 @@ fn shape_para(fonts: &FontDb, p: &Para, marks: &Marks) -> ShapedPara {
             for g in shaped.iter() {
                 let ci = a + g.cluster.min(b - a - 1);
                 let off: f64 = sp.glyphs[ci].iter().map(|(_, w)| *w).sum();
-                sp.glyphs[ci].push((Proto { font: font.clone(), gid: g.gid, dx: g.dx * size_k * sx + off, dy: -g.dy * size_k - shift, size: size_k, color: f.color, sx, sy, skew, stroke: stroke.clone() }, g.adv * size_k * sx));
+                sp.glyphs[ci].push((Proto { font: font.clone(), gid: g.gid, dx: g.dx * size_k * sx + off, dy: -g.dy * size_k - shift, size: size_k, color: f.color, sx, sy, skew, stroke: stroke.clone(), place: f.place }, g.adv * size_k * sx));
                 sp.adv[ci] += g.adv * size_k * sx;
             }
         }
@@ -560,7 +574,7 @@ fn shape_para(fonts: &FontDb, p: &Para, marks: &Marks) -> ShapedPara {
                 sp.adv[ci] = 0.0;
                 for g in font.shape(&shown).iter() {
                     let off: f64 = sp.glyphs[ci].iter().map(|(_, w)| *w).sum();
-                    sp.glyphs[ci].push((Proto { font: font.clone(), gid: g.gid, dx: g.dx * size * k * sx + off, dy: -g.dy * size * k - shift - lift, size: size * k, color: f.color, sx, sy, skew, stroke: stroke.clone() }, g.adv * size * k * sx));
+                    sp.glyphs[ci].push((Proto { font: font.clone(), gid: g.gid, dx: g.dx * size * k * sx + off, dy: -g.dy * size * k - shift - lift, size: size * k, color: f.color, sx, sy, skew, stroke: stroke.clone(), place: f.place }, g.adv * size * k * sx));
                     sp.adv[ci] += g.adv * size * k * sx;
                 }
                 continue;
@@ -575,13 +589,13 @@ fn shape_para(fonts: &FontDb, p: &Para, marks: &Marks) -> ShapedPara {
             sp.adv[ci] = 0.0;
             for g in glyphs.iter() {
                 let off: f64 = sp.glyphs[ci].iter().map(|(_, w)| *w).sum();
-                sp.glyphs[ci].push((Proto { font: fb.clone(), gid: g.gid, dx: g.dx * size * sx + off, dy: -g.dy * size - shift, size, color: f.color, sx, sy, skew, stroke: stroke.clone() }, g.adv * size * sx));
+                sp.glyphs[ci].push((Proto { font: fb.clone(), gid: g.gid, dx: g.dx * size * sx + off, dy: -g.dy * size - shift, size, color: f.color, sx, sy, skew, stroke: stroke.clone(), place: f.place }, g.adv * size * sx));
                 sp.adv[ci] += g.adv * size * sx;
             }
         }
         // The hyphen this run would end a line with.
         let hy = font.shape("-");
-        let hyphen_glyphs: Vec<Proto> = hy.iter().map(|g| Proto { font: font.clone(), gid: g.gid, dx: g.dx * size * sx, dy: -g.dy * size - shift, size, color: f.color, sx, sy, skew, stroke: stroke.clone() }).collect();
+        let hyphen_glyphs: Vec<Proto> = hy.iter().map(|g| Proto { font: font.clone(), gid: g.gid, dx: g.dx * size * sx, dy: -g.dy * size - shift, size, color: f.color, sx, sy, skew, stroke: stroke.clone(), place: None }).collect();
         let hyphen_w: f64 = hy.iter().map(|g| g.adv * size * sx).sum();
         for ci in start..end {
             sp.adv[ci] += track;
@@ -2369,7 +2383,7 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
                 if visible {
                     a *= glyph_k;
                     for (g, _) in &sp.glyphs[k] {
-                        cur.glyphs.push(LGlyph { font: g.font.clone(), gid: g.gid, x: pen + g.dx * glyph_k, y: baseline + g.dy, size: g.size, color: g.color, sx: g.sx * glyph_k, sy: g.sy, skew: g.skew, turn: NO_TURN, stroke: g.stroke.clone() });
+                        cur.glyphs.push(placed(LGlyph { font: g.font.clone(), gid: g.gid, x: pen + g.dx * glyph_k, y: baseline + g.dy, size: g.size, color: g.color, sx: g.sx * glyph_k, sy: g.sy, skew: g.skew, turn: NO_TURN, stroke: g.stroke.clone() }, g.place, (pen, baseline)));
                     }
                 }
                 if is_space(c) && k < trail {

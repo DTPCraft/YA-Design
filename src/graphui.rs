@@ -183,6 +183,11 @@ impl App {
         }
         self.graph_choose(did, Some(nid));
         self.graph.typing = Some(Typing { diagram: did, node: nid, label: None, before, buffer, focus: 3, select_all });
+        // Typed in on the Lienzo itself: a caret, a sweep chooses letters, Carácter acts on them
+        // (src/richedit.rs). An entity's or a class's lines are sorted: the field over it.
+        if self.diagram_of(did).is_some_and(|(d, _, _)| graph::lines_as_written(d)) {
+            self.rich_begin(crate::richedit::Target::Graph(did, graph::TextOf::Node(nid)), select_all);
+        }
     }
 
     /// Starts typing a line's label.
@@ -197,6 +202,11 @@ impl App {
             t.snapshot("Etiqueta de la línea");
         }
         self.graph.typing = Some(Typing { diagram: did, node, label: Some(of), buffer: before.clone(), before, focus: 3, select_all: true });
+        let text = match of {
+            LabelOf::Link(i) => graph::TextOf::Link(i),
+            LabelOf::Child(c) => graph::TextOf::Child(c),
+        };
+        self.rich_begin(crate::richedit::Target::Graph(did, text), true);
     }
 
     /// Ends typing, keeping what was typed.
@@ -206,13 +216,25 @@ impl App {
     }
 
     /// Ends typing, putting the text back as it was.
-    fn graph_cancel(&mut self) {
+    pub(crate) fn graph_cancel(&mut self) {
         let Some(ty) = self.graph.typing.take() else { return };
         self.graph_write(&ty, ty.before.clone());
     }
 
     fn graph_write(&mut self, ty: &Typing, text: String) {
         let (did, nid, label) = (ty.diagram, ty.node, ty.label);
+        let of = match label {
+            None => graph::TextOf::Node(nid),
+            Some(LabelOf::Link(i)) => graph::TextOf::Link(i),
+            Some(LabelOf::Child(c)) => graph::TextOf::Child(c),
+        };
+        let typed = text.clone();
+        self.graph_write_text(did, nid, label, text);
+        // Its formats by parts go with it (src/richedit.rs).
+        self.rich_graph_done(did, of, &typed);
+    }
+
+    fn graph_write_text(&mut self, did: u64, nid: u32, label: Option<LabelOf>, text: String) {
         if let Some(t) = self.tab_mut() {
             if let Some(d) = diag_mut(t, did) {
                 match label {
@@ -1380,6 +1402,10 @@ impl App {
 
     /// The text being typed into a node: a field over the node that grows with it.
     pub(crate) fn graph_editor(&mut self, ctx: &egui::Context) {
+        // Typed in on the Lienzo itself (src/richedit.rs).
+        if crate::richedit::active() {
+            return;
+        }
         let Some(ty) = self.graph.typing.as_ref() else { return };
         let (did, nid, label) = (ty.diagram, ty.node, ty.label);
         let Some((d, xf, page)) = self.diagram_of(did) else {
@@ -1630,7 +1656,7 @@ impl App {
                         scheme = Some(s.colors.clone());
                     }
                 }
-                if ui.small_button("Rueda de colores…").tip("Armonías de color: guárdalas como esquema y úsalas aquí").clicked() {
+                if ui.small_button("Rueda de colores…").tip("Abre la paleta Color con las armonías: guárdalas como esquema y úsalas aquí").clicked() {
                     let ctx = ui.ctx().clone();
                     self.open_harmony(&ctx);
                 }
@@ -1756,6 +1782,40 @@ impl App {
                             }
                         });
                     }
+                    // A symbol of the document above its text, as a chart's series take one;
+                    // «Sin fondo»: only the symbol (and the text under it) shows, without the box.
+                    let syms: Vec<(u64, String)> = self.tab().map(|t| t.doc.symbols.iter().map(|x| (x.id, x.name.clone())).collect()).unwrap_or_default();
+                    let mut symbol = n.symbol;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Símbolo").size(12.0)).tip("Un símbolo del documento sobre el texto del nodo (se crea con objetos elegidos, en el panel Símbolos)");
+                        let cur = symbol.and_then(|id| syms.iter().find(|x| x.0 == id)).map(|x| x.1.clone()).unwrap_or_else(|| "Ninguno".into());
+                        crate::theme::combo("graph-node-symbol").width((ui.available_width() - 4.0).max(110.0)).selected_text(cur).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut symbol, None, "Ninguno");
+                            for (sid, name) in &syms {
+                                ui.selectable_value(&mut symbol, Some(*sid), name);
+                            }
+                        });
+                    });
+                    if symbol != n.symbol {
+                        self.graph_edit(did, "Símbolo del nodo", |dg| {
+                            if let Some(m) = dg.node_mut(nid) {
+                                m.symbol = symbol;
+                                if symbol.is_none() {
+                                    m.no_box = false;
+                                }
+                            }
+                        });
+                    }
+                    if n.symbol.is_some() {
+                        let mut bare = n.no_box;
+                        if crate::theme::checkbox(ui, &mut bare, "Sin fondo").tip("Solo se ve el símbolo (y el texto debajo), sin la caja del nodo").changed() {
+                            self.graph_edit(did, "Nodo sin fondo", |dg| {
+                                if let Some(m) = dg.node_mut(nid) {
+                                    m.no_box = bare;
+                                }
+                            });
+                        }
+                    }
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Color").size(12.0));
                         let mut c = n.fill.unwrap_or(Rgba::CLEAR);
@@ -1820,7 +1880,7 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Color").size(12.0));
                             let mut c = st.paint.main_color().unwrap_or(Rgba::BLACK);
-                            if crate::colorui::edit(ui, &mut c) {
+                            if crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut c)) {
                                 st.paint = Paint::Solid(c);
                             }
                             ui.label(RichText::new("Grosor").size(12.0));
@@ -2004,7 +2064,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Color").size(12.0));
                         let mut c = v.color.unwrap_or(Rgba::CLEAR);
-                        if crate::colorui::edit_or_none(ui, &mut c) {
+                        if crate::colorui::stroke_fields(true, || crate::colorui::edit_or_none(ui, &mut c)) {
                             v.color = (c.a > 0.0).then_some(c);
                             changed = true;
                         }
@@ -2296,17 +2356,27 @@ impl App {
                     NodeShape::Plain if !own => (Paint::None, StrokeStyle::default()),
                     _ => (n.paint.clone().unwrap_or(Paint::Solid(n.fill)), n.outline.clone().unwrap_or_else(|| StrokeStyle::solid(n.stroke, 1.0))),
                 };
-                if n.shape != NodeShape::Plain || own {
+                // (A node with only its symbol has no box.)
+                if (n.shape != NodeShape::Plain || own) && !n.bare {
                     node_group.children.push(Node::new(nid, "Forma del nodo", Kind::Shape(shape(outline, fill, stroke))));
                 }
                 // An entity's name band and the rules between compartments.
-                if let Some((band, c)) = graph::node_band(n) {
+                if let Some((band, c)) = graph::node_band(n).filter(|_| !n.bare) {
                     let bid = t.doc.new_id();
                     node_group.children.push(Node::new(bid, "Banda del nombre", Kind::Shape(shape(turned(band), Paint::Solid(c), StrokeStyle::default()))));
                 }
-                for rule in graph::node_rules(n) {
+                for rule in graph::node_rules(n).into_iter().filter(|_| !n.bare) {
                     let rid = t.doc.new_id();
                     node_group.children.push(Node::new(rid, "Separador", Kind::Shape(shape(turned(rule), Paint::None, StrokeStyle::solid(n.stroke, 1.0)))));
+                }
+                // Its symbol: an instance of it where it was drawn.
+                if let (Some(sym), Some(area), None) = (n.symbol, n.symbol_area, n.text_xf) {
+                    if let Some(s) = t.doc.symbols.iter().find(|x| x.id == sym).cloned() {
+                        if let Some(k) = graph::symbol_xf(area, s.w, s.h) {
+                            let inst = crate::styles::make_instance(&mut t.doc, &s, xf * turn * k);
+                            node_group.children.push(inst);
+                        }
+                    }
                 }
                 // Its text in a frame of its own exactly where it was: the paragraphs Draw's engine
                 // set it from, as wide as they were set.

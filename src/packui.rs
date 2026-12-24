@@ -411,10 +411,10 @@ impl App {
             let mut p = p0.clone();
             egui::Grid::new("pack-lines-grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                 ui.label("Corte");
-                crate::colorui::edit(ui, &mut p.cut);
+                crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut p.cut));
                 ui.end_row();
                 ui.label("Hendido");
-                crate::colorui::edit(ui, &mut p.crease);
+                crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut p.crease));
                 ui.end_row();
                 ui.label("Grosor de línea");
                 crate::theme::num_field!(ui, &mut p.line_w, 0.1..=4.0, ui.add(crate::units::Num::new(&mut p.line_w).range(0.1..=4.0).speed(0.02).max_decimals(2).suffix(" pt")));

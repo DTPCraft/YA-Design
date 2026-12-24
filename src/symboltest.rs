@@ -11,6 +11,10 @@
 //!   and redone, what it makes printed.
 //! - `sinfondo` / `confondo` (`--studio chart`): the first series filled with a symbol, without
 //!   or with the faint bar behind it.
+//! - `nodo` / `nodosinfondo` (`--studio graph`): a symbol on the first three nodes of the
+//!   diagram, the second and third without their box in `nodosinfondo`; the second chosen.
+//!   `nodoexportar` is `nodosinfondo` followed by the `exportar` checks (how many times the
+//!   star is in the SVG, in the converted one and in a PDF).
 //! - `exportar` (`--studio graph` or `chart`): «Máxima compatibilidad» on an EPS and an SVG of
 //!   the Lienzo, what changes printed.
 
@@ -200,7 +204,30 @@ impl App {
                 }
                 tag(&format!("serie con símbolo {sid}, sin fondo {bare}"));
             }
-            ("exportar", 60) => {
+            ("nodo" | "nodosinfondo" | "nodoexportar", 40) => {
+                // A star as a symbol on the first three nodes of the chosen diagram; with
+                // `nodosinfondo` the second and third show only the star (no box). The second
+                // stays chosen, the Graph options showing its «Símbolo» and «Sin fondo».
+                let Some(id) = self.tab().and_then(|t| t.sel.first().copied()) else { return };
+                let star = crate::sample::shape_node(&mut self.docs[self.active].doc, "Estrella", Geom::Polygon { w: 30.0, h: 30.0, sides: 5, star: true, inner: 0.45, round: 0.0, twist: 0.0 }, 10.0, 10.0, Paint::Solid(Rgba { r: 0.95, g: 0.6, b: 0.1, a: 1.0 }), StrokeStyle::solid(Rgba { r: 0.5, g: 0.2, b: 0.0, a: 1.0 }, 1.0));
+                let sid = self.docs[self.active].doc.new_id();
+                self.docs[self.active].doc.symbols.push(Symbol { id: sid, name: "Estrella".into(), nodes: vec![star], w: 30.0, h: 30.0 });
+                let bare = what != "nodo";
+                let ids: Vec<u32> = self.graph_diagram(id).map(|d| d.nodes.iter().take(3).map(|n| n.id).collect()).unwrap_or_default();
+                self.graph_change(id, "Símbolo en los nodos", false, |d| {
+                    for (i, nid) in ids.iter().enumerate() {
+                        if let Some(m) = d.node_mut(*nid) {
+                            m.symbol = Some(sid);
+                            m.no_box = bare && i > 0;
+                        }
+                    }
+                });
+                self.set_tool(crate::tools::Tool::Move);
+                self.graph.sel = ids.get(1).map(|n| (id, *n));
+                self.graph.line = None;
+                tag(&format!("nodos {ids:?} con el símbolo {sid}, sin fondo {bare}"));
+            }
+            ("exportar" | "nodoexportar", 60) => {
                 let Some(tab) = self.tab() else { return };
                 let mut st = ExportState::new(tab);
                 st.kind = ExportKind::Eps;
@@ -214,6 +241,10 @@ impl App {
                 let after = c.doc.pages[0].layers.iter().flat_map(|l| l.children.iter()).map(kinds).fold((0, 0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3 + b.3));
                 let svg1 = crate::export::svg_page(&c, 0);
                 tag(&format!("SVG con compatibilidad: {} trazados, {} textos; objetos {after:?}", svg1.matches("<path").count(), svg1.matches("<text").count()));
+                // The star (orange F2991A) of a diagram's symbols, in the SVG as it is, in the one
+                // with compatibility and in a PDF.
+                let pdf = crate::pdfwrite::vector_pdf(self.tab().unwrap_or(&c), &self.fonts, &[0], None, None);
+                tag(&format!("la estrella de los símbolos: {} veces en el SVG, {} con compatibilidad; PDF de {} bytes", svg0.matches("F2991A").count(), svg1.matches("F2991A").count(), pdf.len()));
                 let dir = std::path::Path::new("/tmp/simbolos");
                 let _ = std::fs::create_dir_all(dir);
                 let mut sv = st.clone();

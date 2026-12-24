@@ -199,7 +199,7 @@ pub enum Action {
     Wrap(WrapMode),
     Unthread,
     ShowTab(u8, u8),
-    /// The colour wheel: harmonies of a colour.
+    /// The Color palette with its «Armonías» (the colour wheel): harmonies of a colour.
     ColorHarmony,
     Group,
     Ungroup,
@@ -1004,7 +1004,7 @@ impl App {
         }
         // The menus' shortcuts. With the system's menu bar (macOS) a shortcut it takes never
         // reaches here; any that does (no menu bar, or one the menu let through) runs the same.
-        let typing = ctx.text_edit_focused() || self.tab().is_some_and(|t| t.text.is_some()) || self.math_edit.is_some();
+        let typing = ctx.text_edit_focused() || self.tab().is_some_and(|t| t.text.is_some()) || self.math_edit.is_some() || crate::richedit::active();
         if !ctx.text_edit_focused() {
             let model = self.menu_model();
             let mut hits = vec![];
@@ -1229,8 +1229,16 @@ impl App {
                 return;
             }
         }
+        // A text of Graph or Chart typed in on the Lienzo: undo ends the typing first, then undoes
+        // it (src/richedit.rs).
+        if crate::richedit::active() && matches!(act, Action::Undo | Action::Redo) {
+            match crate::richedit::target() {
+                Some(crate::richedit::Target::Graph(..)) => self.graph_commit(),
+                _ => self.rich_finish(true),
+            }
+        }
         // Text on the canvas: copy, cut, paste and select all work on it.
-        if self.tab().map(|t| t.text.is_some()).unwrap_or(false) {
+        if self.tab().map(|t| t.text.is_some()).unwrap_or(false) || crate::richedit::active() {
             let ev = match act {
                 Action::Copy => Some(egui::Event::Copy),
                 Action::Cut => Some(egui::Event::Cut),

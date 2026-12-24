@@ -550,6 +550,7 @@ impl App {
                 let p = self.to_page(page, pos);
                 let tab = &self.docs[ai];
                 let tol = 6.0 / tab.zoom;
+                let mut shown = None;
                 let new = if cur.inclined() {
                     // Parallel to itself, through the point it was taken by (snapped as the rulers'
                     // zero is).
@@ -560,8 +561,12 @@ impl App {
                     let (xs, ys) = crate::tools::snap_lines(tab, page, &[]);
                     let raw = if cur.vertical { p.x } else { p.y };
                     let pos = (if cur.vertical { xs } else { ys }).into_iter().filter(|c| (c - cur.pos).abs() > 1e-9 && (c - raw).abs() <= tol).min_by(|a, b| (a - raw).abs().total_cmp(&(b - raw).abs())).unwrap_or(raw);
+                    // Artistic text's box edges and baselines too, shown (src/selbox.rs).
+                    let (pos, hit) = crate::selbox::guide_onto_text(tab, page, cur.vertical, raw, pos, tol);
+                    shown = hit;
                     Guide { pos, ..cur }
                 };
+                self.show_snap(page, shown.as_ref());
                 let mut moved = moved;
                 let mut grab = grab;
                 let mut cur = cur;

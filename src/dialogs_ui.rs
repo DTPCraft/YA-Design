@@ -93,8 +93,9 @@ impl App {
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let title = d.title();
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("yadesign-dialog")).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(20)).corner_radius(14));
-        modal.show(ctx, |ui| {
+        // Its top strip moves it (src/movewin.rs); each window keeps its own place.
+        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(20)).corner_radius(14);
+        crate::movewin::show(ctx, egui::Id::unique("yadesign-dialog"), &title, frame, |ui| {
             ui.set_max_width(580.0);
             if !title.is_empty() {
                 ui.label(RichText::new(&title).font(crate::theme::semibold(16.0)).color(pal.ink));

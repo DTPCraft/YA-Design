@@ -1263,7 +1263,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.label(RichText::new("Anchura").size(12.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    crate::colorui::edit(ui, &mut nl.color);
+                    crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut nl.color));
                     let mut wv = nl.width;
                     let fw = ui.available_width().min(80.0);
                     if crate::theme::fit_num(ui, fw, |ui| crate::theme::num_field!(ui, &mut wv, 0.05..=9.0, ui.add(crate::units::Num::new(&mut wv).range(0.05..=9.0).speed(0.02).max_decimals(2).suffix(" pt")))).tip("El grosor de la línea").changed() {

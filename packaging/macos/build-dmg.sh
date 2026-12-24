@@ -36,34 +36,17 @@ lipo -create -output "$BUNDLE/Contents/MacOS/YADesign" "$ARM" "$INTEL"
 echo "Programa universal: $(lipo -archs "$BUNDLE/Contents/MacOS/YADesign")"
 
 # The icon, drawn by YA! Design itself at every size the Mac uses (it writes the .icns too:
-# `iconutil` refuses every icon set on macOS 26).
+# `iconutil` refuses every icon set on macOS 26), and the icon the Finder shows for its documents.
 ICONS="$WORK/icons"
 "$BUNDLE/Contents/MacOS/YADesign" --write-icons "$ICONS"
 cp "$ICONS/yadesign.icns" "$BUNDLE/Contents/Resources/YADesign.icns"
+cp "$ICONS/yadesign-document.icns" "$BUNDLE/Contents/Resources/YADesignDocument.icns"
 
-cat > "$BUNDLE/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key><string>app.yadesign</string>
-  <key>CFBundleName</key><string>YA! Design</string>
-  <key>CFBundleDisplayName</key><string>YA! Design</string>
-  <key>CFBundleExecutable</key><string>YADesign</string>
-  <key>CFBundleIconFile</key><string>YADesign</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
-  <key>CFBundleDevelopmentRegion</key><string>es</string>
-  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
-  <key>LSMinimumSystemVersion</key><string>10.15</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-</dict>
-</plist>
-PLIST
+# The Info.plist is assets/macos-Info.plist, the same text the program writes into the bundle it
+# makes beside itself (src/macbundle.rs): it names YA! Design as the app for its own documents
+# (.presscraft, «Documento de YA! Design») and, as other choices of «Abrir con», for PDF, SVG, EPS,
+# AI and pictures, so the Finder opens them with it and shows their kind and icon.
+sed "s/@VERSION@/$VERSION/g" "$APP/assets/macos-Info.plist" > "$BUNDLE/Contents/Info.plist"
 plutil -lint "$BUNDLE/Contents/Info.plist" >/dev/null
 
 if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then

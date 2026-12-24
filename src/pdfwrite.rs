@@ -1531,11 +1531,13 @@ impl<'a> Em<'a> {
             }
             return;
         }
-        self.extrusion(out, &letters, None, false, colour, opaque, e, fx);
+        // (Its letters' strokes in the outline it follows.)
+        let ex = crate::textfx::extruded_letters(fl, n, rect, (0.1 / avg_scale(fx)).max(0.01));
+        self.extrusion(out, &ex, None, false, colour, opaque, e, fx);
         if !front {
             return;
         }
-        if let Some(f) = crate::vfx::extrusion_far(&letters, None, e, (0.1 / avg_scale(fx)).max(0.01)) {
+        if let Some(f) = crate::vfx::extrusion_far(&ex, None, e, (0.1 / avg_scale(fx)).max(0.01)) {
             let far = fx * f;
             if n.vfx.warps() {
                 for g in &fl.glyphs {
@@ -1632,6 +1634,8 @@ impl<'a> Em<'a> {
             // Turned round its middle as it says.
             let na = if n.rotate.abs() > 0.01 { a * Affine::rotate_about(n.rotate.to_radians(), n.rect.center()) } else { a };
             match n.shape {
+                // (A node with only its symbol has no box.)
+                _ if n.bare => {}
                 NodeShape::Underline if n.path.is_none() => self.plain_line(out, &outline, n.accent, n.accent_w, Cap::Round, Join::Miter, &[], na),
                 NodeShape::Plain if n.path.is_none() => {}
                 _ => {
@@ -1657,6 +1661,17 @@ impl<'a> Em<'a> {
                         Some(st) => self.stroke(out, &outline, st, n.rect, na, true),
                         None => self.plain_line(out, &outline, n.stroke, 1.0, Cap::Butt, Join::Miter, &[], na),
                     }
+                }
+            }
+            // A symbol of the document, above its text.
+            if let (Some(sym), Some(area), None) = (n.symbol, n.symbol_area, n.text_xf) {
+                let found = self.doc.symbols.iter().find(|x| x.id == sym).cloned();
+                if let Some((s, k)) = found.and_then(|s| crate::graph::symbol_xf(area, s.w, s.h).map(|k| (s, k))) {
+                    let mut holder = Node::new(0, "", Kind::Group);
+                    holder.children = s.nodes;
+                    let m = na * k;
+                    let mut sc = Scope { root: Root::Node(&holder, Container::Group), path: vec![], m };
+                    self.children(&holder.children, m, out, &mut sc);
                 }
             }
             // Its text as Draw's engine set it (its letters, their strokes, underlines, fills).

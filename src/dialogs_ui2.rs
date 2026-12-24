@@ -261,7 +261,7 @@ impl App {
                         }
                         if let Some((w, c)) = &mut opts.col_rule {
                             crate::theme::num_field!(ui, w, 0.1..=20.0, ui.add(crate::units::Num::new(w).range(0.1..=20.0).speed(0.1).suffix(" pt")));
-                            crate::colorui::edit(ui, c);
+                            crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, c));
                         }
                     });
                     ui.end_row();

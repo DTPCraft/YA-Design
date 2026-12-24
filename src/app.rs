@@ -596,6 +596,7 @@ impl DocTab {
         // objects on a path their copies.
         crate::blends::rebuild_doc(&mut self.doc, &self.layouts);
         crate::onpath::rebuild_doc(&mut self.doc, &self.layouts);
+        crate::selbox::set_ink(&mut self.doc, &self.layouts); // artistic text's box round its letters
         self.layout_rev = self.rev;
     }
     pub fn title(&self) -> String {
@@ -1685,7 +1686,7 @@ impl eframe::App for App {
         // are taken here, before egui uses Tab to move the keyboard focus: that would leave a
         // control (or the canvas) focused, and while anything is focused the one-key shortcuts
         // (Space, the tools' letters, Tab itself) do nothing. Dialogs and text being typed keep Tab.
-        let typing = ctx.text_edit_focused() || self.tab().map(|t| t.text.is_some()).unwrap_or(false) || self.math_edit.is_some();
+        let typing = ctx.text_edit_focused() || self.tab().map(|t| t.text.is_some()).unwrap_or(false) || self.math_edit.is_some() || crate::richedit::active();
         if self.dialog.is_none() && !typing {
             let taken = take_tab_keys(&mut raw.events);
             self.tab_keys.extend(taken);
@@ -1714,6 +1715,8 @@ impl eframe::App for App {
         // document in front exactly as typed, and its own ones are known again when it opens.
         crate::inks::sync_frame(self.docs.get_mut(self.active).map(|t| &mut t.doc));
         self.inks_test_step();
+        // Documents the system asks to open (macOS: Finder, Dock icon, `open`), each in a new tab.
+        self.open_requested_files(&ctx);
         // Files dropped on the window: a picture or an SVG goes on the Lienzo in front, as with
         // «Colocar»; anything else (or any file, with no document open) opens.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_file()).collect());
@@ -1754,13 +1757,19 @@ impl eframe::App for App {
         self.builder_test();
         self.text_stroke_test();
         self.page_drag_test();
+        self.sel_test(&ctx); // YADESIGN_TEST=seleccion:… (src/seltest.rs)
+        self.rich_test(); // YADESIGN_TEST=rico:… (src/richtest.rs)
+        self.char_nodes_frame(); // an artistic text's character nodes (src/charnodes.rs)
         self.pen_test_step();
         // The pen's pressure read for this frame's tools (and YADESIGN_TEST=pluma:presion…).
         crate::pressure::frame(self, &ctx);
         self.overflow_test_step(&ctx);
         self.opciones_test_step(&ctx);
+        self.presets_step(&ctx); // the lists' Esc, and YADESIGN_LISTA=… (src/presetfield.rs)
         self.keyclip_test(&ctx); // YADESIGN_TECLADO=… (src/keyclip.rs)
         self.pulido_test(&ctx);
+        self.movewin_test(&ctx); // YADESIGN_MOVEWIN=1 (src/movewin.rs)
+        self.color_test(&ctx); // YADESIGN_COLOR=<scene> (src/colortest.rs)
         self.unify_test(&ctx);
         // Graph, Board, Code, Math and Trace's later additions: file windows and YADESIGN_TEST=m1:…
         self.modulos1_test(&ctx);

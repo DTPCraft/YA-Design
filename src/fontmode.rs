@@ -835,7 +835,7 @@ impl App {
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut go = false;
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(20)).corner_radius(14);
-        egui::Modal::new(egui::Id::unique("font-family-modal")).frame(frame).show(ctx, |ui| {
+        crate::movewin::show(ctx, egui::Id::unique("font-family-modal"), "family", frame, |ui| {
             ui.set_width(620.0);
             ui.label(RichText::new("Exportar familia").font(crate::theme::semibold(16.0)).color(pal.ink));
             ui.add_space(10.0);

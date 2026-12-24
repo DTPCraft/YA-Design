@@ -11,6 +11,9 @@ use std::collections::HashMap;
 include!(concat!(env!("OUT_DIR"), "/icons_table.rs"));
 
 pub const APP_ICON_SVG: &str = include_str!("../assets/yadesign-icon.svg");
+/// The drawing of the document icon (a page with a folded corner); `@APP_ICON@` stands where the
+/// app's own icon goes (see `document_icon_svg`).
+const DOCUMENT_ICON_SVG: &str = include_str!("../assets/yadesign-document-icon.svg");
 
 thread_local! {
     static CACHE: RefCell<HashMap<(String, u32), Option<TextureHandle>>> = RefCell::new(HashMap::new());
@@ -302,6 +305,41 @@ fn icon_png(px: u32) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// The document icon's drawing: a page with a folded corner carrying the app's own icon (the
+/// drawing of yadesign-icon.svg, put in place of `@APP_ICON@`).
+pub fn document_icon_svg() -> String {
+    let inner = APP_ICON_SVG.split_once('>').map(|(_, rest)| rest).unwrap_or("");
+    let inner = inner.rsplit_once("</svg>").map(|(body, _)| body).unwrap_or(inner);
+    DOCUMENT_ICON_SVG.replace("@APP_ICON@", inner)
+}
+
+/// The document icon as PNG bytes, `px` wide.
+fn document_icon_png(px: u32) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder as _;
+    let pm = rasterize(&document_icon_svg(), px).ok_or("no se pudo dibujar el icono de los documentos")?;
+    let rgba = pm.take_demultiplied();
+    let mut out = vec![];
+    image::codecs::png::PngEncoder::new(&mut out).write_image(&rgba, px, px, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// The Mac's .icns, written here because `iconutil` refuses every icon set on macOS 26: one PNG
+/// (made by `png` for a width in pixels) per size, each under the code the Mac reads it by (16 to
+/// 512 points at 1× and 2×).
+fn icns_of(png: impl Fn(u32) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+    let mut entries = vec![];
+    for (code, px) in [(b"icp4", 16u32), (b"icp5", 32), (b"ic11", 32), (b"ic12", 64), (b"ic07", 128), (b"ic13", 256), (b"ic08", 256), (b"ic14", 512), (b"ic09", 512), (b"ic10", 1024)] {
+        let png = png(px)?;
+        entries.extend(code);
+        entries.extend((png.len() as u32 + 8).to_be_bytes());
+        entries.extend(png);
+    }
+    let mut icns = b"icns".to_vec();
+    icns.extend((entries.len() as u32 + 8).to_be_bytes());
+    icns.extend(entries);
+    Ok(icns)
+}
+
 /// The icon for iPhone and iPad: the same drawing filling the whole square, because iOS rounds
 /// the corners itself and shows transparent pixels as black.
 fn ios_icon_svg() -> String {
@@ -317,7 +355,8 @@ fn ios_icon_rgb(px: u32) -> Result<Vec<u8>, String> {
 /// The app's icon at every size the installers use (`--write-icons <folder>`):
 /// `yadesign-<n>.png` from 16 to 1024 pixels (Linux's icon theme), `yadesign.icns` (the Mac),
 /// `yadesign.ico` from 16 to 256 (Windows: the small sizes as 32-bit bitmaps, which every
-/// Windows tool reads, and 256 as PNG) and `yadesign-ios-1024.png` (iPhone and iPad: kept as
+/// Windows tool reads, and 256 as PNG), `yadesign-document.icns` (the Mac's icon for YA! Design's
+/// documents) and `yadesign-ios-1024.png` (iPhone and iPad: kept as
 /// packaging/ipados/AppIcon-1024.png, since GitHub's iOS build has no YA! Design to draw it).
 pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     use image::ImageEncoder as _;
@@ -375,19 +414,9 @@ pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
         ico.extend(data);
     }
     std::fs::write(dir.join("yadesign.ico"), ico).map_err(|e| e.to_string())?;
-    // The Mac's .icns, written here because `iconutil` refuses every icon set on macOS 26: one PNG
-    // per size, each under the code the Mac reads it by (16 to 512 points at 1× and 2×).
-    let mut entries = vec![];
-    for (code, px) in [(b"icp4", 16u32), (b"icp5", 32), (b"ic11", 32), (b"ic12", 64), (b"ic07", 128), (b"ic13", 256), (b"ic08", 256), (b"ic14", 512), (b"ic09", 512), (b"ic10", 1024)] {
-        let png = icon_png(px)?;
-        entries.extend(code);
-        entries.extend((png.len() as u32 + 8).to_be_bytes());
-        entries.extend(png);
-    }
-    let mut icns = b"icns".to_vec();
-    icns.extend((entries.len() as u32 + 8).to_be_bytes());
-    icns.extend(entries);
-    std::fs::write(dir.join("yadesign.icns"), icns).map_err(|e| e.to_string())
+    // The Mac's .icns (the app's, and the one the Finder shows for its documents).
+    std::fs::write(dir.join("yadesign.icns"), icns_of(icon_png)?).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("yadesign-document.icns"), icns_of(document_icon_png)?).map_err(|e| e.to_string())
 }
 
 /// The window icon (straight RGBA).

@@ -551,3 +551,20 @@ pub struct TabletSample {
 pub fn take_tablet_samples() -> Vec<TabletSample> {
     crate::platform_impl::take_tablet_samples()
 }
+
+/// YA! Design: the paths of the documents the system asked the app to open since the last call,
+/// oldest first: files double-clicked in the Finder, dropped on the Dock icon or sent by
+/// `open -a`, including those that came at launch before the window existed. They come to the
+/// application delegate as `application:openURLs:` (or `application:openFiles:`), which winit
+/// has no event for; the system only sends them to an app bundle that declares the document
+/// types in its Info.plist.
+pub fn take_opened_files() -> Vec<std::path::PathBuf> {
+    crate::platform_impl::take_opened_files()
+}
+
+/// YA! Design: `wake` runs (on the main thread, right after the paths are kept for
+/// [`take_opened_files`]) whenever the system asks the app to open files, so an idle window can
+/// draw a frame and read them.
+pub fn set_opened_files_waker(wake: impl Fn() + Send + Sync + 'static) {
+    crate::platform_impl::set_opened_files_waker(wake)
+}

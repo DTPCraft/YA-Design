@@ -626,9 +626,11 @@ fn svg_text_extrusion(n: &Node, fl: &crate::text::FrameLayout, rect: kurbo::Rect
     let tol = (0.1 / scale).max(0.01);
     let at = affine_attr(xf);
     if e.front == front {
-        svg_extrusion_faces(crate::vfx::extrusion_faces(&letters, None, false, colour, opaque, e, tol), xf, out, defs, next);
+        // (Its letters' strokes in the outline it follows.)
+        let ex = crate::textfx::extruded_letters(fl, n, rect, tol);
+        svg_extrusion_faces(crate::vfx::extrusion_faces(&ex, None, false, colour, opaque, e, tol), xf, out, defs, next);
         // In front: the letters again where it ends, with their strokes and fills.
-        if let Some(far) = crate::vfx::extrusion_far(&letters, None, e, tol).filter(|_| front) {
+        if let Some(far) = crate::vfx::extrusion_far(&ex, None, e, tol).filter(|_| front) {
             let fx = xf * far;
             let bend = n.vfx.warps().then_some((&n.vfx, rect));
             for g in &fl.glyphs {
@@ -695,7 +697,7 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
             out.push_str("</g>");
         }
         // A diagram (Graph): its lines, shapes and text, as it is laid out.
-        Kind::Shape(ShapeData { geom: Geom::Diagram(d), xf, .. }) => svg_diagram(d, xf.a(), &style, out),
+        Kind::Shape(ShapeData { geom: Geom::Diagram(d), xf, .. }) => svg_diagram(tab, d, xf.a(), &style, out, defs, next),
         Kind::Shape(s) => {
             let bbox = s.local_bounds();
             let fill = paint_attr(&s.fill, bbox, defs, next, "fill");
@@ -850,7 +852,7 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
 
 /// A diagram as SVG: its lines (with arrowheads and labels), its nodes' shapes and their text
 /// (real text, in the diagram's type), placed by the object's transform.
-fn svg_diagram(d: &crate::graph::Diagram, xf: Affine, style: &str, out: &mut String) {
+fn svg_diagram(tab: &DocTab, d: &crate::graph::Diagram, xf: Affine, style: &str, out: &mut String, defs: &mut String, next: &mut usize) {
     let Some(l) = d.laid.as_ref() else { return };
     let colour = |c: Rgba| {
         let (h, a) = svg_color(c);
@@ -892,6 +894,8 @@ fn svg_diagram(d: &crate::graph::Diagram, xf: Affine, style: &str, out: &mut Str
         let line_c = n.outline.as_ref().and_then(|s| s.paint.main_color()).unwrap_or(n.stroke);
         let line_w = n.outline.as_ref().map(|s| s.width).unwrap_or(1.0);
         match n.shape {
+            // (A node with only its symbol has no box.)
+            _ if n.bare => {}
             crate::graph::NodeShape::Underline if n.path.is_none() => out.push_str(&format!("<path d=\"{}\" fill=\"none\" stroke={} stroke-width=\"{:.2}\" stroke-linecap=\"round\"/>", bez_d(&path), colour(n.accent), n.accent_w)),
             crate::graph::NodeShape::Plain if n.path.is_none() => {}
             _ => {
@@ -903,6 +907,18 @@ fn svg_diagram(d: &crate::graph::Diagram, xf: Affine, style: &str, out: &mut Str
                     out.push_str(&format!("<path d=\"{}\" fill=\"none\" stroke={} stroke-width=\"1\"/>", bez_d(&rule), colour(line_c)));
                 }
                 out.push_str(&format!("<path d=\"{}\" fill=\"none\" stroke={} stroke-width=\"{line_w:.2}\"/>", bez_d(&path), colour(line_c)));
+            }
+        }
+        // A symbol of the document, above its text.
+        if let (Some(sym), Some(area), None) = (n.symbol, n.symbol_area, n.text_xf) {
+            if let Some(s) = tab.doc.symbols.iter().find(|x| x.id == sym) {
+                if let Some(k) = crate::graph::symbol_xf(area, s.w, s.h) {
+                    out.push_str(&format!("<g transform=\"{}\">", affine_attr(k)));
+                    for sn in &s.nodes {
+                        svg_node(tab, sn, out, defs, next);
+                    }
+                    out.push_str("</g>");
+                }
             }
         }
         // Its text as Draw's engine set it (the letters' outlines, as text frames are written).

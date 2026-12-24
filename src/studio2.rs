@@ -461,7 +461,7 @@ impl App {
                     }
                     if let Some((c, w)) = &mut fx.outline {
                         ui.horizontal(|ui| {
-                            crate::colorui::edit(ui, c);
+                            crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, c));
                             crate::theme::num_field!(ui, w, 0.5..=50.0, ui.add(crate::units::Num::new(w).range(0.5..=50.0).suffix(" pt")));
                         });
                     }
@@ -496,27 +496,9 @@ impl App {
             crate::theme::empty_state(ui, &pal, "Sin selección", "Selecciona un objeto para ver su posición y tamaño.");
             return;
         };
-        let Some(tab) = self.tab() else { return };
-        let u = format!(" {}", tab.doc.unit.short());
-        let (mut x, mut y, mut w, mut h) = (was[0], was[1], was[2], was[3]);
-        let mut changed = false;
-        // The four fields share the card's width (labels in a narrow column), so the card never
-        // grows past the sidebar.
-        let (lw, gap) = (20.0, 6.0);
-        let fw = ((ui.available_width() - 2.0 * lw - 3.0 * gap) / 2.0).max(56.0);
-        egui::Grid::new("xf").num_columns(4).spacing([gap, 6.0]).min_col_width(0.0).show(ui, |ui| {
-            let mut row = |ui: &mut egui::Ui, a: &str, va: &mut f64, b: &str, vb: &mut f64| {
-                ui.add_sized([lw, 20.0], egui::Label::new(a));
-                changed |= ui.add_sized([fw, 20.0], crate::units::Num::new(va).speed(0.5).max_decimals(2).suffix(u.clone())).changed();
-                ui.add_sized([lw, 20.0], egui::Label::new(b));
-                changed |= ui.add_sized([fw, 20.0], crate::units::Num::new(vb).speed(0.5).max_decimals(2).suffix(u.clone())).changed();
-                ui.end_row();
-            };
-            row(ui, "X", &mut x, "Y", &mut y);
-            row(ui, "An", &mut w, "Al", &mut h);
-        });
-        if changed {
-            self.set_box_fields(was, [x, y, w, h]);
+        // X, Y, An and Al, with «Bloquear aspecto» between An and Al (src/selbox.rs).
+        if let Some(now) = self.box_grid(ui, was) {
+            self.set_box_fields(was, now);
         }
         // The reference point (a proxy of the box): the corner, side or
         // centre the fields measure from and that turning, flipping and scaling go round.
@@ -704,6 +686,8 @@ impl App {
         // The two pickers share the row's width; the family list is as tall as the window allows.
         let row = ui.available_width() - ui.spacing().item_spacing.x - 8.0;
         let (fw, sw) = ((row * 0.6).max(100.0), (row * 0.4).max(70.0));
+        // The family's chevron, at the field's right, takes its room from the field's.
+        let fw = fw - crate::presetfield::CHEVRON_W - crate::presetfield::TIGHT;
         let tall = (ui.ctx().content_rect().height() - 220.0).clamp(200.0, 560.0);
         let id = ui.scope_id().with("font-field");
         let (typed_id, open_id, hi_id, rect_id, orig_id) = (id.with("typed"), id.with("open"), id.with("hi"), id.with("list-rect"), id.with("orig"));
@@ -717,7 +701,11 @@ impl App {
         let base = if open { orig.unwrap_or_else(|| cf.family.clone()) } else { cf.family.clone() };
         let shown = if self.fonts.has_family(&base) { base.clone() } else { format!("{base} (falta)") };
         let mut text = typed.clone().unwrap_or_else(|| shown.clone());
-        let resp = ui.add(egui::TextEdit::singleline(&mut text).id(id).desired_width(fw).hint_text("Fuente"));
+        let (resp, chev) = crate::presetfield::family_field(ui, open, |ui| ui.add(egui::TextEdit::singleline(&mut text).id(id).desired_width(fw).hint_text("Fuente")));
+        // A capture asked for this list (YADESIGN_LISTA=Fuente): the field takes the keyboard.
+        if crate::presetfield::take_request(ui.ctx(), "Fuente") {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         let mut just_opened = false;
         if resp.gained_focus() {
             // The whole name chosen: typing replaces it.
@@ -744,6 +732,8 @@ impl App {
             hi = hi.min(found.len() - 1);
         }
         let (down, up, enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+        // Esc with the list open is taken before the shortcuts see it (presetfield::frame).
+        let esc = esc || crate::presetfield::esc_taken(ui.ctx());
         let mut moved_by_keys = false;
         if open && (resp.has_focus() || resp.lost_focus()) {
             if down && hi + 1 < found.len() {
@@ -766,6 +756,15 @@ impl App {
         }
         if open && esc {
             close = true;
+        }
+        // The chevron: a closed list opens (the field takes the keyboard, which opens it at the
+        // family in use), an open one closes.
+        if chev.clicked() {
+            if open {
+                close = true;
+            } else {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
         }
         let mut hovered: Option<String> = None;
         if open && !found.is_empty() {
@@ -825,7 +824,7 @@ impl App {
             // (The list's place is read first: asking egui for it while reading the pointer locked
             // it up — clicking a font froze YA! Design.)
             let list_rect: Option<egui::Rect> = ui.data(|d| d.get_temp(rect_id));
-            let outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().map(|p| !resp.rect.contains(p) && !list_rect.map(|r| r.contains(p)).unwrap_or(false)).unwrap_or(false));
+            let outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().map(|p| !resp.rect.contains(p) && !chev.rect.contains(p) && !list_rect.map(|r| r.contains(p)).unwrap_or(false)).unwrap_or(false));
             if outside && pick.is_none() {
                 close = true;
             }
@@ -852,6 +851,9 @@ impl App {
             ui.data_mut(|d| d.remove::<String>(orig_id));
             ui.memory_mut(|m| m.surrender_focus(id));
         }
+        if open {
+            crate::presetfield::mark_open(ui.ctx(), None);
+        }
         ui.data_mut(|d| {
             d.insert_temp(open_id, open);
             d.insert_temp(hi_id, hi);
@@ -877,7 +879,8 @@ impl App {
         }
         let mut entries: Vec<(egui::Id, String)> = vec![];
         // A mode's object without styles of its own (a formula) has the list dimmed (unify.rs).
-        ui.add_enabled_ui(crate::unify::takes("Estilo"), |ui| crate::theme::combo("font-style").width(sw).selected_text(&cf.style).show_ui(ui, |ui| {
+        // Its pop-up button has a single chevron (src/presetfield.rs).
+        let styled = ui.add_enabled_ui(crate::unify::takes("Estilo"), |ui| crate::presetfield::style_combo("font-style").width(sw).selected_text(&cf.style).show_ui(ui, |ui| {
             for s in styles {
                 let r = ui.selectable_label(s == cf.style, &s);
                 entries.push((r.id, s.clone()));
@@ -886,6 +889,7 @@ impl App {
                 }
             }
         }));
+        crate::presetfield::after_combo(ui.ctx(), "Estilo", &styled.inner);
         if !entries.is_empty() {
             ui.data_mut(|d| d.insert_temp(ids_key, entries));
         }
@@ -903,7 +907,18 @@ impl App {
             });
         }
         let mut size = cf.size;
-        if crate::theme::num_field!(ui, &mut size, 1.0..=1296.0, ui.add(crate::units::Num::new(&mut size).range(1.0..=1296.0).speed(0.2).suffix(" pt"))).changed() {
+        // The chevron after the field lists the usual sizes (src/presetfield.rs).
+        let mut changed = false;
+        let usual = crate::presetfield::sizes(ui, size, |ui| {
+            let r = crate::theme::num_field!(ui, &mut size, 1.0..=1296.0, ui.add(crate::units::Num::new(&mut size).range(1.0..=1296.0).speed(0.2).suffix(" pt")));
+            changed = r.changed();
+            r
+        });
+        if let Some(x) = usual {
+            size = x;
+            changed = true;
+        }
+        if changed {
             self.format_text("Tamaño", &move |f| f.size = size);
         }
         let mut col = cf.color;

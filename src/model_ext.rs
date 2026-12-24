@@ -1756,11 +1756,16 @@ pub struct Motif {
     /// kind's settings (src/motifkinds.rs); None for older motifs, laid out as above.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kit: Option<crate::motifkinds::MotifKit>,
+    /// A line's own copy, changed for that line alone (the motif editor with the line chosen):
+    /// changes to the document's motif of the same name don't reach it. Motifs in the list never
+    /// have it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 impl Default for Motif {
     fn default() -> Self {
-        Motif { name: String::new(), shapes: vec![], image: None, w: 1.0, h: 1.0, mode: MotifMode::Repeat, size: 1.0, spacing: 0.1, rotate: true, scatter: 0.0, jitter: 0.0, seed: 3, keep_line: false, tint: true, keep_ends: None, kit: None }
+        Motif { name: String::new(), shapes: vec![], image: None, w: 1.0, h: 1.0, mode: MotifMode::Repeat, size: 1.0, spacing: 0.1, rotate: true, scatter: 0.0, jitter: 0.0, seed: 3, keep_line: false, tint: true, keep_ends: None, kit: None, own: false }
     }
 }
 

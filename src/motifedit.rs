@@ -7,8 +7,12 @@
 //! guides to drag; direction, flips, colours, corners), Pincel (shape and bristles) and Mosaico
 //! (its five tiles chosen among the objects, scale, spacing, flips, fit and colours). A preview
 //! on a sample curve with corners shows it as it changes, and the chosen lines show it too
-//! («Previsualizar»). OK keeps it in the document and every line drawn with it follows; Cancel
-//! puts everything back.
+//! («Previsualizar»). OK with lines chosen changes those lines alone: each keeps its own copy of
+//! the motif in its stroke, and neither the document's motif nor the other lines change. OK with
+//! none chosen changes the document's motif (a built-in one becomes the document's own copy; the
+//! other documents and the app's built-ins stay as they are) and every line that follows it with
+//! it, except the lines with a copy of their own. Cancel puts everything back. «Copiar motivo»
+//! keeps a copy of the motif chosen in the list, or of the chosen line's, in the document.
 
 use crate::app::App;
 use crate::model::*;
@@ -40,11 +44,15 @@ pub struct MotifEdit {
     pub keep_line: bool,
     /// Mosaico: the tiles to choose from (the motif's own and the objects chosen on the Lienzo).
     pub choices: Vec<Tile>,
-    /// The lines chosen: they show the motif as it is edited.
+    /// The lines chosen: they show the motif as it is edited, and OK changes them alone.
     pub targets: Vec<u64>,
+    /// The extra stroke of Apariencia chosen (object, entry): it takes the place of the lines.
+    pub extra: Option<(u64, usize)>,
+    /// The letters' own stroke is the one being edited.
+    pub letters: bool,
     pub preview: bool,
     /// Their strokes before, to put back.
-    before: Option<Vec<(u64, StrokeStyle)>>,
+    before: Option<Vec<(Slot, StrokeStyle)>>,
     /// The colour of the lines (the preview's).
     pub ink: Rgba,
     /// The name made up for a new motif (changes with its kind until typed over).
@@ -76,6 +84,8 @@ impl MotifEdit {
             size: m.size,
             keep_line: m.keep_line,
             targets,
+            extra: None,
+            letters: false,
             preview: true,
             before: None,
             ink,
@@ -118,6 +128,8 @@ impl MotifEdit {
             size: 4.0,
             keep_line: false,
             targets: vec![],
+            extra: None,
+            letters: false,
             preview: false,
             before: None,
             ink,
@@ -139,10 +151,37 @@ impl MotifEdit {
         }
     }
 
+    /// Where the changes go: the strokes of the lines chosen, and the extra stroke chosen.
+    fn slots(&self) -> Vec<Slot> {
+        self.targets.iter().map(|id| Slot::Own(*id)).chain(self.extra.map(|(id, k)| Slot::Extra(id, k))).collect()
+    }
+
+    /// Whether the changes are for the chosen lines alone (their strokes, an extra stroke or the
+    /// letters' own) and not for the document's motif.
+    pub fn on_lines(&self) -> bool {
+        !self.create && (!self.targets.is_empty() || self.extra.is_some() || self.letters)
+    }
+
+    /// The name the motif has: the one typed, or its kind's.
+    fn final_name(&self) -> String {
+        if self.name.trim().is_empty() {
+            self.kind.name().to_string()
+        } else {
+            self.name.trim().to_string()
+        }
+    }
+
+    /// Whether it was given another name: it is then a new motif, and the first one stays as it was.
+    fn renamed(&self) -> bool {
+        self.orig.as_ref().is_some_and(|o| !o.name.is_empty() && o.name != self.final_name())
+    }
+
     /// The motif as the editor has it.
     pub fn motif(&self) -> Motif {
         let mut m = self.art.clone();
-        m.name = if self.name.trim().is_empty() { self.kind.name().to_string() } else { self.name.trim().to_string() };
+        m.name = self.final_name();
+        // Whether it is a line's own copy is for OK to say.
+        m.own = false;
         m.tint = false;
         m.keep_line = self.keep_line && matches!(self.kind, MotifKind::Scatter | MotifKind::Art | MotifKind::Tiles);
         m.keep_ends = None;
@@ -182,6 +221,96 @@ impl MotifEdit {
 /// `base` and the first number free among `taken` («Arte 1», «Arte 2»...).
 fn free_name(base: &str, taken: &[String]) -> String {
     (1..).map(|i| format!("{base} {i}")).find(|n| !taken.contains(n)).unwrap_or_else(|| base.to_string())
+}
+
+/// What OK did to the document.
+pub struct Applied {
+    /// The motif's name (a new motif gets a name of its own).
+    pub name: String,
+    /// The strokes that took the motif as their own copy (or, with a new motif, took the new one).
+    pub lines: usize,
+    /// The lines that follow the document's motif and took its change.
+    pub followed: usize,
+}
+
+/// OK on the document (the motif editor's work, apart from the window, so the checks run it too):
+/// - lines chosen (`ed.on_lines()`): their strokes alone take `m` as a copy of their own, and the
+///   document's motifs, the built-in ones and the other lines stay as they were;
+/// - none chosen: the document's motif (the one the editor was opened on) becomes `m` in the
+///   document's list (a built-in one is kept there as the document's own copy), and the lines
+///   that follow it take it too, those with a copy of their own excepted;
+/// - a new motif (made, or edited under another name): added to the list under a name that is
+///   free, the first one stays; the lines chosen use it.
+pub fn apply_edit(doc: &mut Document, ed: &MotifEdit, mut m: Motif) -> Applied {
+    let slots = ed.slots();
+    let fresh = ed.create || ed.renamed();
+    if ed.on_lines() && !fresh {
+        let own = own_copy(&m);
+        let mut lines = 0;
+        for s in &slots {
+            if let Some(st) = stroke_in(doc, *s) {
+                put_motif(st, Some(own.clone()));
+                lines += 1;
+            }
+        }
+        return Applied { name: m.name, lines, followed: 0 };
+    }
+    let orig = ed.orig.as_ref().map(|o| o.name.clone()).filter(|_| !fresh);
+    // A name of its own: never another motif's.
+    let taken: Vec<String> = all_motifs(&doc.library).into_iter().map(|x| x.name).filter(|n| Some(n) != orig.as_ref()).collect();
+    if taken.contains(&m.name) {
+        m.name = free_name(&m.name, &taken);
+    }
+    m.own = false;
+    let lib = &mut doc.library.motifs;
+    match orig.as_ref().and_then(|n| lib.iter().position(|x| &x.name == n)).or_else(|| lib.iter().position(|x| x.name == m.name)) {
+        Some(i) => lib[i] = m.clone(),
+        None => lib.push(m.clone()),
+    }
+    let followed = orig.as_ref().map_or(0, |n| replace_motif(doc, n, &m));
+    let mut lines = 0;
+    for s in &slots {
+        if let Some(st) = stroke_in(doc, *s) {
+            put_motif(st, Some(m.clone()));
+            lines += 1;
+        }
+    }
+    Applied { name: m.name, lines, followed }
+}
+
+/// «Copiar motivo» on the document's list: `m` kept as a new motif named «<nombre> copia» (with a
+/// number after it when that name is taken), never as a line's own copy. Its name.
+pub fn keep_copy(lib: &mut StrokeLibrary, m: &Motif) -> String {
+    let taken: Vec<String> = all_motifs(lib).into_iter().map(|x| x.name).collect();
+    let copy = copy_of(m, &taken);
+    let name = copy.name.clone();
+    lib.motifs.push(copy);
+    name
+}
+
+/// What the notice says after OK.
+fn commit_message(ed: &MotifEdit, name: &str, fresh: bool, applied: Option<&Applied>) -> String {
+    if fresh {
+        return format!("«{name}» guardado en el documento: elígelo en Trazado ▸ Motivo a lo largo del trazado.");
+    }
+    if ed.on_lines() {
+        let lines = applied.map_or(0, |a| a.lines);
+        let whom = if ed.letters {
+            "el trazado de las letras elegidas".to_string()
+        } else if ed.targets.is_empty() {
+            "el trazado elegido".to_string()
+        } else if lines > 1 {
+            format!("las {lines} líneas elegidas")
+        } else {
+            "la línea elegida".to_string()
+        };
+        return format!("«{name}» cambiado solo en {whom}.");
+    }
+    match applied.map_or(0, |a| a.followed) {
+        0 => format!("«{name}» cambiado en el documento."),
+        1 => format!("«{name}» cambiado en el documento y en la línea que lo usa."),
+        n => format!("«{name}» cambiado en el documento y en las {n} líneas que lo usan."),
+    }
 }
 
 /// Shapes moved so their box starts at (0, 0).
@@ -370,6 +499,24 @@ fn stroke_of(n: Option<&mut Node>) -> Option<&mut StrokeStyle> {
     }
 }
 
+/// A stroke the editor changes: an object's own, or one of its extra strokes (Apariencia).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Slot {
+    Own(u64),
+    Extra(u64, usize),
+}
+
+/// The stroke at `slot`.
+pub fn stroke_in(doc: &mut Document, slot: Slot) -> Option<&mut StrokeStyle> {
+    match slot {
+        Slot::Own(id) => stroke_of(doc.get_mut(id)),
+        Slot::Extra(id, k) => match doc.get_mut(id)?.appearance.get_mut(k)? {
+            Appearance::Stroke(st) => Some(st),
+            _ => None,
+        },
+    }
+}
+
 /// The width of a row's share in the options column.
 const COL: f32 = 296.0;
 
@@ -415,15 +562,43 @@ fn field(ui: &mut egui::Ui, w: f32, v: &mut f64, range: std::ops::RangeInclusive
 }
 
 impl App {
+    /// Whether lines are chosen: shapes or texts on the Lienzo, an extra stroke of Apariencia, or
+    /// the letters' own stroke. Then the motif's changes are for them alone.
+    pub(crate) fn motif_lines_chosen(&self) -> bool {
+        crate::textstroke::on_letters() || self.look_target(false).is_some() || self.tab().is_some_and(|t| t.selected().iter().any(|n| matches!(n.kind, Kind::Shape(_) | Kind::Text(_))))
+    }
+
+    /// The document's motif called like `m`, as the list shows it (the original one, not a line's
+    /// copy), or `m` itself when the list hasn't one.
+    fn listed_motif(&self, m: &Motif) -> Motif {
+        self.tab().and_then(|t| all_motifs(&t.doc.library).into_iter().find(|x| x.name == m.name)).unwrap_or_else(|| m.clone())
+    }
+
+    /// The motif «Copiar motivo» duplicates for a line style `st`: the chosen line's own motif, or
+    /// with none chosen the document's motif the list shows by that name.
+    pub(crate) fn motif_to_copy(&self, st: &StrokeStyle) -> Option<Motif> {
+        let m = shown_motif(st)?;
+        Some(if st.motif.is_none() || self.motif_lines_chosen() { m } else { self.listed_motif(&m) })
+    }
+
     /// Opens the motif editor on `m` (the motif chosen in the list, or the line's own); `targets`:
-    /// the lines chosen, which show it as it changes.
+    /// the lines chosen, which show it as it changes and which OK changes alone. With none
+    /// chosen, it edits the document's motif.
     pub(crate) fn open_motif_editor(&mut self, m: Motif, targets: Vec<u64>) {
         let (_, st) = self.current_stroke();
-        // An extra stroke of Apariencia, or the letters' own, isn't the lines' own stroke: no
-        // preview on them (the lines using the motif still follow what's kept).
-        let targets = if self.look_target(false).is_some() || crate::textstroke::on_letters() { vec![] } else { targets };
+        // The letters' own stroke, or an extra stroke of Apariencia, isn't the lines' own stroke:
+        // it is the one changed (the letters' without showing it as it changes).
+        let letters = crate::textstroke::on_letters();
+        let extra = if letters { None } else { self.look_target(false).map(|(id, k, _)| (id, k)) };
+        let targets = if letters || extra.is_some() { vec![] } else { targets };
+        // Nothing chosen: the original motif of the document's list, not a copy of it.
+        let chosen = letters || extra.is_some() || !targets.is_empty();
+        let m = if chosen || st.motif.is_none() { m } else { self.listed_motif(&m) };
         let ink = st.paint.main_color().filter(|c| c.a > 0.05).unwrap_or(Rgba::hex(0x1D1D1F));
-        self.dialog = Some(crate::dialogs::Dialog::Motif(Box::new(MotifEdit::edit(&m, targets, ink, st.nib))));
+        let mut ed = MotifEdit::edit(&m, targets, ink, st.nib);
+        ed.extra = extra;
+        ed.letters = letters;
+        self.dialog = Some(crate::dialogs::Dialog::Motif(Box::new(ed)));
     }
 
     /// «Crear motivo»: the editor for a new motif made from the objects chosen on the Lienzo.
@@ -436,27 +611,28 @@ impl App {
 
     /// The chosen lines with the motif as the editor has it (`show`), or as they were.
     fn motif_on_lines(&mut self, ed: &mut MotifEdit, show: bool) {
-        if ed.targets.is_empty() {
+        let slots = ed.slots();
+        if slots.is_empty() {
             return;
         }
         let want = (show && ed.preview && ed.ready()).then(|| ed.motif());
         let Some(tab) = self.tab_mut() else { return };
         if ed.before.is_none() {
             let mut v = vec![];
-            for id in &ed.targets {
-                if let Some(st) = stroke_of(tab.doc.get_mut(*id)) {
-                    v.push((*id, st.clone()));
+            for s in &slots {
+                if let Some(st) = stroke_in(&mut tab.doc, *s) {
+                    v.push((*s, st.clone()));
                 }
             }
             ed.before = Some(v);
         }
         let mut changed = false;
-        for (id, before) in ed.before.iter().flatten() {
+        for (s, before) in ed.before.iter().flatten() {
             let mut st = before.clone();
             if let Some(m) = &want {
                 put_motif(&mut st, Some(m.clone()));
             }
-            if let Some(cur) = stroke_of(tab.doc.get_mut(*id)) {
+            if let Some(cur) = stroke_in(&mut tab.doc, *s) {
                 if *cur != st {
                     *cur = st;
                     changed = true;
@@ -468,54 +644,57 @@ impl App {
         }
     }
 
-    /// OK: the motif kept in the document (a built-in one changed is kept as the document's own),
-    /// on the chosen lines, and every line drawn with it takes the change. One undo step. Edited
-    /// under another name, it is a new motif (the first one stays as it was).
+    /// OK. With lines chosen, the change is theirs alone: each keeps its own copy of the motif in
+    /// its stroke, and neither the document's motif nor the other lines change. With none chosen,
+    /// the document's motif changes (a built-in one is kept as the document's own copy) and every
+    /// line that follows it takes the change, except the lines with a copy of their own. Edited
+    /// under another name, it is a new motif of the document (the first one stays as it was).
+    /// One undo step.
     fn motif_commit(&mut self, ed: &mut MotifEdit, now: f64) {
         self.motif_on_lines(ed, false);
-        let mut m = ed.motif();
-        let copy = ed.orig.as_ref().is_some_and(|o| !o.name.is_empty() && o.name != m.name);
-        if !ed.create && !copy && ed.start.as_ref() == Some(&m) {
+        let m = ed.motif();
+        let renamed = ed.renamed();
+        if !ed.create && !renamed && ed.start.as_ref() == Some(&m) {
             return;
         }
-        let fresh = ed.create || copy;
-        let orig = ed.orig.as_ref().map(|o| o.name.clone()).filter(|_| !copy);
-        let Some(tab) = self.tab() else { return };
-        // A name of its own: never another motif's.
-        let taken: Vec<String> = all_motifs(&tab.doc.library).into_iter().map(|x| x.name).filter(|n| Some(n) != orig.as_ref()).collect();
-        if taken.contains(&m.name) {
-            m.name = free_name(&m.name, &taken);
+        let fresh = ed.create || renamed;
+        // The letters' own stroke is part of the text's format: it changes there, in a step of its
+        // own (the document's list changes too only when the motif is new).
+        let letters_alone = ed.letters && !fresh;
+        let mut applied = None;
+        if !letters_alone {
+            let label = if fresh { "Crear motivo" } else { "Editar motivo" };
+            self.edit(label, |t| applied = Some(apply_edit(&mut t.doc, ed, m.clone())));
         }
-        let targets = ed.targets.clone();
-        let label = if fresh { "Crear motivo" } else { "Editar motivo" };
-        let mut followed = 0;
-        self.edit(label, |t| {
-            let lib = &mut t.doc.library.motifs;
-            match orig.as_ref().and_then(|n| lib.iter().position(|x| &x.name == n)).or_else(|| lib.iter().position(|x| x.name == m.name)) {
-                Some(i) => lib[i] = m.clone(),
-                None => lib.push(m.clone()),
-            }
-            if let Some(n) = &orig {
-                followed = replace_motif(&mut t.doc, n, &m);
-            }
-            for id in &targets {
-                if let Some(st) = stroke_of(t.doc.get_mut(*id)) {
-                    put_motif(st, Some(m.clone()));
+        let name = applied.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| m.name.clone());
+        if ed.letters {
+            let shown = if fresh { Motif { name: name.clone(), own: false, ..m.clone() } } else { own_copy(&m) };
+            let cur = self.letters_stroke();
+            let mut style = cur.style.clone();
+            put_motif(&mut style, Some(shown));
+            self.set_letters_stroke(style, cur.mix);
+        }
+        // What's drawn next with the same motif takes the document's motif's change too.
+        if !fresh && !ed.on_lines() {
+            if let Some(n) = ed.orig.as_ref().map(|o| o.name.clone()) {
+                if self.stroke.motif.as_ref().is_some_and(|x| follows(x, &n)) {
+                    put_motif(&mut self.stroke, Some(Motif { name: name.clone(), ..m.clone() }));
                 }
             }
-        });
-        // What's drawn next with the same motif takes it too.
-        if orig.as_ref().is_some_and(|n| self.stroke.motif.as_ref().is_some_and(|x| &x.name == n)) {
-            put_motif(&mut self.stroke, Some(m.clone()));
         }
-        let msg = if fresh {
-            format!("«{}» guardado en el documento: elígelo en Trazado ▸ Motivo a lo largo del trazado.", m.name)
-        } else if followed > 1 {
-            format!("«{}» cambiado en las {followed} líneas que lo usan.", m.name)
-        } else {
-            format!("«{}» guardado en el documento.", m.name)
-        };
+        let msg = commit_message(ed, &name, fresh, applied.as_ref());
         self.notify(msg, now);
+    }
+
+    /// «Copiar motivo»: `m` (the motif chosen in the list, or the chosen line's) kept in the
+    /// document as a new motif, «<nombre> copia». One undo step. The new name.
+    pub(crate) fn copy_motif(&mut self, m: &Motif, now: f64) -> Option<String> {
+        let mut name = None;
+        self.tab()?;
+        self.edit("Copiar motivo", |t| name = Some(keep_copy(&mut t.doc.library, m)));
+        let name = name?;
+        self.notify(format!("«{name}» guardado en el documento: elígelo en Trazado ▸ Motivo a lo largo del trazado."), now);
+        Some(name)
     }
 
     /// The motif editor's window; true when it closes.
@@ -560,7 +739,7 @@ impl App {
                 ui.add_space(10.0);
             }
             ui.label("Nombre");
-            let tip = if ed.create { "El nombre del motivo en la lista" } else { "Con otro nombre se guarda como un motivo nuevo y el actual no cambia" };
+            let tip = if ed.create { "El nombre del motivo en la lista" } else { "Con otro nombre se guarda como un motivo nuevo en el documento y el actual no cambia" };
             if ui.add(egui::TextEdit::singleline(&mut ed.name).desired_width(240.0)).tip(tip).changed() {
                 ed.auto_name = false;
             }
@@ -592,13 +771,19 @@ impl App {
         });
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            if !ed.targets.is_empty() {
+            if !ed.slots().is_empty() {
                 crate::theme::checkbox(ui, &mut ed.preview, RichText::new("Previsualizar").size(12.0)).tip("Las líneas elegidas muestran el motivo mientras lo cambias");
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ready = ed.ready();
-                let renamed = ed.orig.as_ref().is_some_and(|o| !o.name.is_empty() && o.name != ed.name.trim());
-                let tip = if ed.create || renamed { "Guarda el motivo nuevo en el documento" } else { "Guarda los cambios: las líneas con este motivo cambian" };
+                let renamed = ed.renamed();
+                let tip = if ed.create || renamed {
+                    "Guarda el motivo nuevo en el documento"
+                } else if ed.on_lines() {
+                    "Guarda los cambios solo en las líneas elegidas: el motivo del documento y las demás líneas no cambian"
+                } else {
+                    "Guarda los cambios en el motivo del documento: las líneas que lo siguen cambian, las que tienen cambios propios no"
+                };
                 let r = ui.add_enabled_ui(ready, |ui| crate::dialogs_ui::primary_tip(ui, &pal, "OK", tip)).inner;
                 if r {
                     ok = true;
@@ -942,6 +1127,7 @@ impl App {
         let current = shown_motif(st);
         let ink = st.paint.main_color().filter(|c| c.a > 0.05).unwrap_or(Rgba::hex(0x1D1D1F));
         let full = ui.available_width();
+        let lines_chosen = self.motif_lines_chosen();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let (pr, _) = ui.allocate_exact_size(Vec2::new(46.0, 22.0), Sense::hover());
@@ -981,16 +1167,31 @@ impl App {
             // Where the list is (YADESIGN_TEST=motivoslista opens it with a click).
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("motif-list-rect"), list_resp.response.rect));
             let can = current.is_some();
-            if ui.add_enabled_ui(can, |ui| crate::theme::icon_button(ui, &pal, "square-pen", 22.0, false, "Editor de motivos: cambia el motivo de la línea")).inner.clicked() {
+            let tip = if lines_chosen { "Editor de motivos: cambia el motivo solo en las líneas elegidas" } else { "Editor de motivos: cambia el motivo del documento" };
+            if ui.add_enabled_ui(can, |ui| crate::theme::icon_button(ui, &pal, "square-pen", 22.0, false, tip)).inner.clicked() {
                 if let Some(m) = &current {
                     ask = Some(StrokeAsk::EditMotif(Box::new(m.clone())));
                 }
             }
         });
-        // A new motif from the objects chosen on the Lienzo (dimmed without any to make one of).
+        // A new motif from the objects chosen on the Lienzo (dimmed without any to make one of),
+        // and right after it a copy of the motif chosen in the list or on the chosen line (dimmed
+        // without either).
         let can = self.motif_source_ok();
-        if ui.add_enabled(can, egui::Button::new("Crear motivo…")).tip("Un motivo nuevo con los objetos elegidos: Difusión, Arte o Mosaico (también Caligrafía o Pincel)").on_disabled_hover_text("Elige en el Lienzo formas, trazados o grupos para hacer el motivo").clicked() {
-            ask = Some(StrokeAsk::NewMotif);
+        let mut copy = false;
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(can, egui::Button::new("Crear motivo…")).tip("Un motivo nuevo con los objetos elegidos: Difusión, Arte o Mosaico (también Caligrafía o Pincel)").on_disabled_hover_text("Elige en el Lienzo formas, trazados o grupos para hacer el motivo").clicked() {
+                ask = Some(StrokeAsk::NewMotif);
+            }
+            if ui.add_enabled(current.is_some(), egui::Button::new("Copiar motivo")).tip("Guarda en el documento una copia del motivo elegido en la lista, o del que tiene la línea elegida, con el nombre «… copia»").on_disabled_hover_text("Elige un motivo en la lista o una línea que tenga motivo").clicked() {
+                copy = true;
+            }
+        });
+        if copy {
+            let now = ui.ctx().input(|i| i.time);
+            if let Some(m) = self.motif_to_copy(st) {
+                self.copy_motif(&m, now);
+            }
         }
         // Its own colours, each one editable on this line (they change in every part of it).
         if let Some(m) = st.motif.as_mut() {
@@ -1046,6 +1247,8 @@ fn motif_colours(ui: &mut egui::Ui, pal: &crate::theme::Pal, m: &mut Motif) {
                     }
                 }
             }
+            // The colours are this line's own: the document's motif no longer changes it.
+            m.own = true;
         }
     }
 }
@@ -1115,6 +1318,44 @@ fn varied_lines(tab: &mut crate::app::DocTab) -> Vec<u64> {
     ]
 }
 
+/// Three lines of the same shape drawn with the same motif (YADESIGN_TEST=motivossolo, =motivosdoc
+/// and =motivosprobar): one is edited alone, and then the document's motif.
+fn same_lines(tab: &mut crate::app::DocTab, m: &Motif) -> Vec<u64> {
+    let wave = "M0 60 C70 -10 150 -10 220 50 S360 130 430 40";
+    [("Línea 1", 70.0), ("Línea 2", 250.0), ("Línea 3", 430.0)].into_iter().map(|(name, y)| sample_line_node(tab, name, wave, (80.0, y), 5.0, 0x8C5A2B, Some(m.clone()))).collect()
+}
+
+/// A line's own stroke's motif.
+fn motif_of(tab: &crate::app::DocTab, id: u64) -> Option<Motif> {
+    match tab.doc.get(id).map(|n| &n.kind) {
+        Some(Kind::Shape(sd)) => sd.stroke.motif.clone(),
+        _ => None,
+    }
+}
+
+/// The motif of an object's first extra stroke (Apariencia).
+fn extra_of(tab: &crate::app::DocTab, id: u64) -> Option<Motif> {
+    match tab.doc.get(id).and_then(|n| n.appearance.first()) {
+        Some(Appearance::Stroke(st)) => st.motif.clone(),
+        _ => None,
+    }
+}
+
+/// The object called `name` on the first page.
+fn find_line(tab: &crate::app::DocTab, name: &str) -> Option<u64> {
+    let mut found = None;
+    for pg in &tab.doc.pages {
+        for l in &pg.layers {
+            l.walk(&mut |n| {
+                if n.name == name {
+                    found = Some(n.id);
+                }
+            });
+        }
+    }
+    found
+}
+
 impl App {
     /// YADESIGN_TEST=motivos[:<kind>]: lines drawn with a motif of each kind (Caligrafía, Difusión,
     /// Arte, Pincel and Mosaico on an open and a closed line), the first (or the kind: caligrafia,
@@ -1123,7 +1364,11 @@ impl App {
     /// that line; =motivoscrear: four objects chosen (a group counts as one) and «Crear motivo»
     /// (=motivoscrear:lista, with the lateral tile's list open); =motivoscambiar[:deshacer]: the
     /// Mosaico changed and OK (and undone); =motivosvarios: other settings and closed lines;
-    /// =motivosexportar: the lines written as PDF and SVG in /tmp/motivos-shots.
+    /// =motivosexportar: the lines written as PDF and SVG in /tmp/motivos-shots; =motivossolo:
+    /// three lines with the same motif, the first one edited alone; =motivosdoc: the same, then the
+    /// document's motif edited with none chosen; =motivoscopiar: «Copiar motivo» on the first
+    /// line's motif, the list open; =motivosnada: nothing chosen (the list's buttons dimmed);
+    /// =motivosprobar: the rules run through the app itself, the results written to stderr.
     pub(crate) fn motif_test(&mut self, ctx: &egui::Context) {
         let Some(test) = std::env::var("YADESIGN_TEST").ok().filter(|t| t.starts_with("motivos")) else { return };
         let f = self.frame_no;
@@ -1135,6 +1380,8 @@ impl App {
             let wave = "M0 60 C70 -10 150 -10 220 50 S360 130 430 40";
             let ids = if test == "motivosvarios" {
                 varied_lines(&mut tab)
+            } else if matches!(test.as_str(), "motivossolo" | "motivosdoc" | "motivoscopiar" | "motivosprobar") {
+                same_lines(&mut tab, &s[4])
             } else {
                 vec![
                     sample_line_node(&mut tab, "Caligrafía", wave, (80.0, 60.0), 7.0, 0x1D3557, Some(s[0].clone())),
@@ -1148,6 +1395,9 @@ impl App {
             let kinds = ["caligrafia", "difusion", "arte", "pincel", "mosaico"];
             let which = if test.starts_with("motivoscambiar") { 4 } else { kinds.iter().position(|x| *x == kind).unwrap_or(0) };
             tab.sel = vec![ids[which.min(ids.len() - 1)]];
+            if test == "motivosnada" {
+                tab.sel.clear();
+            }
             if test.starts_with("motivoscrear") {
                 // Four objects to make tiles of: a group of two, a star, a square and a circle.
                 let shape = |tab: &mut crate::app::DocTab, name: &str, geom: Geom, at: (f64, f64), fill: u32| -> Node {
@@ -1177,7 +1427,7 @@ impl App {
             self.set_tool(crate::tools::Tool::Outline);
         }
         if f == 40 {
-            if test.starts_with("motivoseditor:") || test.starts_with("motivoscambiar") {
+            if test.starts_with("motivoseditor:") || test.starts_with("motivoscambiar") || matches!(test.as_str(), "motivossolo" | "motivosdoc") {
                 let (ids, st) = self.current_stroke();
                 if let Some(m) = shown_motif(&st) {
                     self.open_motif_editor(m, ids);
@@ -1191,12 +1441,19 @@ impl App {
             }
         }
         // The Trazado options scrolled down to «Motivo a lo largo del trazado».
-        if f == 50 && (test.starts_with("motivos:") || test == "motivos" || test.starts_with("motivoslista")) {
+        if f == 50 && (test.starts_with("motivos:") || matches!(test.as_str(), "motivos" | "motivossolo" | "motivosdoc" | "motivoscopiar" | "motivosnada") || test.starts_with("motivoslista")) {
             self.pending_events.push(egui::Event::PointerMoved(egui::pos2(200.0, 500.0)));
             self.pending_events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -420.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: egui::Modifiers::NONE });
         }
+        // «Copiar motivo» on the chosen line's motif.
+        if test == "motivoscopiar" && f == 80 {
+            let (_, st) = self.current_stroke();
+            if let Some(m) = self.motif_to_copy(&st) {
+                self.copy_motif(&m, 0.0);
+            }
+        }
         // A list opened with a click: the motifs' (the pointer then away) or a Mosaico slot's.
-        let list = if test.starts_with("motivoslista") { Some("motif-list-rect") } else if test == "motivoscrear:lista" { Some("motif-slot-rect") } else { None };
+        let list = if test.starts_with("motivoslista") || test == "motivoscopiar" { Some("motif-list-rect") } else if test == "motivoscrear:lista" { Some("motif-slot-rect") } else { None };
         if let Some(key) = list.filter(|_| f == 120 || f == 122) {
             if let Some(r) = ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique(key))) {
                 self.pending_events.push(egui::Event::PointerMoved(r.center()));
@@ -1218,6 +1475,39 @@ impl App {
                 t.undo();
             }
         }
+        // The first of three lines edited alone: bigger, spaced out and flipped; OK.
+        if matches!(test.as_str(), "motivossolo" | "motivosdoc") && f == 60 {
+            if let Some(crate::dialogs::Dialog::Motif(mut ed)) = self.dialog.take() {
+                ed.tiles.flip_across = true;
+                ed.tiles.fit = TileFit::AddSpace;
+                ed.tiles.spacing = 40.0;
+                ed.size = 9.0;
+                self.motif_commit(&mut ed, 0.0);
+            }
+        }
+        // Then none chosen: the document's motif (the list's) changed, smaller; the line with its
+        // own copy keeps it and the other two follow.
+        if test == "motivosdoc" && f == 80 {
+            let m = self.tab().and_then(|t| find_line(t, "Línea 2").and_then(|id| motif_of(t, id)));
+            if let Some(m) = m {
+                if let Some(t) = self.tab_mut() {
+                    t.sel.clear();
+                }
+                // As if picked from the list with nothing chosen.
+                put_motif(&mut self.stroke, Some(m.clone()));
+                self.open_motif_editor(m, vec![]);
+            }
+        }
+        if test == "motivosdoc" && f == 100 {
+            if let Some(crate::dialogs::Dialog::Motif(mut ed)) = self.dialog.take() {
+                ed.size = 3.0;
+                ed.tiles.flip_along = true;
+                self.motif_commit(&mut ed, 0.0);
+            }
+        }
+        if test == "motivosprobar" && f == 60 {
+            self.motif_probe();
+        }
         // The lines written as PDF and SVG.
         if test == "motivosexportar" && f == 60 {
             if let Some(tab) = self.tab() {
@@ -1225,6 +1515,105 @@ impl App {
                 let _ = std::fs::write("/tmp/motivos-shots/motivos.svg", crate::export::svg_page(tab, 0));
             }
         }
+    }
+}
+
+impl App {
+    /// YADESIGN_TEST=motivosprobar: the editor's rules run through the app itself (what the list
+    /// calls, the window's OK, «Copiar motivo» and undo) on three lines with the same motif; each
+    /// result goes to stderr.
+    fn motif_probe(&mut self) {
+        let say = |what: &str, ok: bool| eprintln!("motivos-probar: {what}: {}", if ok { "bien" } else { "MAL" });
+        let Some(tab) = self.tab() else { return };
+        let (Some(l1), Some(l2), Some(l3)) = (find_line(tab, "Línea 1"), find_line(tab, "Línea 2"), find_line(tab, "Línea 3")) else { return };
+        let Some(start) = motif_of(tab, l1) else { return };
+        let lib0 = tab.doc.library.clone();
+        let list0 = all_motifs(&lib0);
+        // An extra stroke on the third line, with the same motif.
+        if let Some(n) = self.tab_mut().and_then(|t| t.doc.get_mut(l3)) {
+            n.appearance.push(Appearance::Stroke(StrokeStyle { paint: Paint::Solid(Rgba::hex(0xC03030)), width: 3.0, motif: Some(start.clone()), ..StrokeStyle::default() }));
+        }
+        // 1. The first line chosen: the editor works on it alone.
+        if let Some(t) = self.tab_mut() {
+            t.sel = vec![l1];
+        }
+        let (ids, st) = self.current_stroke();
+        let Some(m) = shown_motif(&st) else { return };
+        self.open_motif_editor(m, ids);
+        let Some(crate::dialogs::Dialog::Motif(mut ed)) = self.dialog.take() else { return say("el editor se abre", false) };
+        let lines_scope = ed.on_lines() && ed.targets == vec![l1];
+        ed.size = 9.0;
+        ed.tiles.flip_across = true;
+        let mine = ed.motif();
+        self.motif_commit(&mut ed, 0.0);
+        let Some(tab) = self.tab() else { return };
+        say("con la línea 1 elegida el editor trabaja y cambia solo en ella", lines_scope && motif_of(tab, l1) == Some(own_copy(&mine)) && motif_of(tab, l2).as_ref() == Some(&start) && motif_of(tab, l3).as_ref() == Some(&start));
+        say("el motivo del documento y los de la app no cambian", tab.doc.library == lib0 && all_motifs(&tab.doc.library) == list0 && more_builtins()[4] == start);
+        // 2. None chosen: the document's motif, and the lines that follow it.
+        if let Some(t) = self.tab_mut() {
+            t.sel.clear();
+        }
+        put_motif(&mut self.stroke, Some(start.clone()));
+        self.open_motif_editor(start.clone(), vec![]);
+        let Some(crate::dialogs::Dialog::Motif(mut ed)) = self.dialog.take() else { return say("el editor se abre sin nada elegido", false) };
+        let doc_scope = !ed.on_lines();
+        ed.size = 3.0;
+        let whole = ed.motif();
+        self.motif_commit(&mut ed, 0.0);
+        let Some(tab) = self.tab() else { return };
+        let listed = all_motifs(&tab.doc.library).into_iter().find(|m| m.name == start.name);
+        say("sin nada elegido el editor cambia el motivo del documento (el de la app, una copia suya)", doc_scope && listed.as_ref() == Some(&whole) && tab.doc.library.motifs.len() == 1 && more_builtins()[4] == start);
+        say("y las líneas que lo siguen, no la que tiene su copia", motif_of(tab, l2).as_ref() == Some(&whole) && extra_of(tab, l3).is_some_and(|m| m == whole) && motif_of(tab, l1) == Some(own_copy(&mine)));
+        say("y lo que se dibuje después con ese motivo lo toma también", self.stroke.motif.as_ref() == Some(&whole));
+        // 3. «Copiar motivo»: with none chosen, the list's motif; with a line chosen, its own.
+        let (_, st) = self.current_stroke();
+        let from_list = self.motif_to_copy(&st);
+        let n1 = from_list.as_ref().and_then(|m| self.copy_motif(m, 0.0));
+        if let Some(t) = self.tab_mut() {
+            t.sel = vec![l1];
+        }
+        let (_, st) = self.current_stroke();
+        let from_line = self.motif_to_copy(&st);
+        let n2 = from_line.as_ref().and_then(|m| self.copy_motif(m, 0.0));
+        let Some(tab) = self.tab() else { return };
+        let lib = &tab.doc.library.motifs;
+        say("copiar motivo con nada elegido copia el motivo del documento", n1.as_deref() == Some("Marco de cuentas copia") && lib.iter().any(|c| c.name == "Marco de cuentas copia" && c.kit == whole.kit && !c.own));
+        say("copiar motivo con una línea elegida copia el motivo de esa línea", n2.as_deref() == Some("Marco de cuentas copia 2") && lib.iter().any(|c| c.name == "Marco de cuentas copia 2" && c.kit == mine.kit && !c.own) && motif_of(tab, l1) == Some(own_copy(&mine)));
+        if let Some(t) = self.tab_mut() {
+            t.undo();
+        }
+        say("copiar motivo se deshace de una vez", self.tab().is_some_and(|t| t.doc.library.motifs.len() == 2 && t.doc.library.motifs.iter().all(|c| c.name != "Marco de cuentas copia 2")));
+        // 4. An extra stroke of Apariencia chosen: it alone changes.
+        if let Some(t) = self.tab_mut() {
+            t.sel = vec![l3];
+        }
+        self.look_sel = Some((l3, crate::palettes::LookPick::Extra(0)));
+        let (ids, st) = self.current_stroke();
+        let Some(m) = shown_motif(&st) else { return };
+        self.open_motif_editor(m, ids);
+        let Some(crate::dialogs::Dialog::Motif(mut ed)) = self.dialog.take() else { return say("el editor se abre en un trazado de Apariencia", false) };
+        let extra_scope = ed.on_lines() && ed.extra == Some((l3, 0)) && ed.targets.is_empty();
+        ed.size = 6.0;
+        let xm = ed.motif();
+        self.motif_commit(&mut ed, 0.0);
+        self.look_sel = None;
+        let Some(tab) = self.tab() else { return };
+        say("con un trazado de Apariencia elegido cambia solo ese trazado", extra_scope && extra_of(tab, l3) == Some(own_copy(&xm)) && motif_of(tab, l3).as_ref() == Some(&whole) && motif_of(tab, l2).as_ref() == Some(&whole));
+        // 5. The letters' own stroke: it alone changes.
+        if let Some(t) = self.tab_mut() {
+            t.sel.clear();
+        }
+        let lib_now = self.tab().map(|t| t.doc.library.clone());
+        crate::textstroke::letters_scope(true, || self.open_motif_editor(whole.clone(), vec![]));
+        let Some(crate::dialogs::Dialog::Motif(mut ed)) = self.dialog.take() else { return say("el editor se abre en el trazado de las letras", false) };
+        let letters_scope = ed.on_lines() && ed.letters;
+        ed.size = 2.0;
+        let lm = ed.motif();
+        self.motif_commit(&mut ed, 0.0);
+        let on_letters = self.letters_stroke().style.motif;
+        let Some(tab) = self.tab() else { return };
+        say("con las letras elegidas cambia solo su trazado", letters_scope && on_letters == Some(own_copy(&lm)) && Some(&tab.doc.library) == lib_now.as_ref() && motif_of(tab, l2).as_ref() == Some(&whole));
+        eprintln!("motivos-probar: fin");
     }
 }
 
@@ -1400,5 +1789,170 @@ pub fn selftest_checks(fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
     let pdf = crate::pdfwrite::vector_pdf(&tab, fonts, &[0], None, None).len() > 2000;
     let svg = crate::export::svg_page(&tab, 0).matches("<path").count() > 40;
     out.push((format!("motivos del editor en el Lienzo ({painted}), en PDF ({pdf}) y en SVG ({svg})"), painted && pdf && svg));
+    out.extend(own_checks());
+    out
+}
+
+/// The rules of editing a motif along a line: with lines chosen, the editor changes only those
+/// lines' own copy (the document's motif and the other lines stay); with none chosen, it changes
+/// the document's motif (a built-in one becomes the document's own copy, the other documents and
+/// the app's built-ins stay) and the lines that follow it, not those with a copy of their own;
+/// «Copiar motivo» keeps a copy as «<nombre> copia».
+fn own_checks() -> Vec<(String, bool)> {
+    let mut out = vec![];
+    let nd = crate::sample::NewDoc { title: "Motivos".into(), kind: DocKind::Vector, w: 595.0, h: 842.0, pages: 1, facing: false, margins: 36.0, columns: 1, gutter: 12.0, bleed: 0.0, dpi: 300.0, unit: Unit::Mm, color: ColorMode::Rgb, profile: None, transparent: false };
+    let new_tab = || crate::app::DocTab::new(crate::sample::new_document(&nd), None);
+    let pick = |name: &str| builtin_motifs().into_iter().find(|m| m.name == name).unwrap_or_default();
+    let (hojas, cadena) = (pick("Hojas"), pick("Cadena"));
+    let path = "M0 0 L200 0 L200 100";
+    let mut tab = new_tab();
+    let a = sample_line_node(&mut tab, "A", path, (60.0, 100.0), 4.0, 0x204080, Some(hojas.clone()));
+    let b = sample_line_node(&mut tab, "B", path, (60.0, 300.0), 4.0, 0x204080, Some(hojas.clone()));
+    let c = sample_line_node(&mut tab, "C", path, (60.0, 500.0), 4.0, 0x204080, Some(hojas.clone()));
+    let d = sample_line_node(&mut tab, "D", path, (300.0, 100.0), 4.0, 0x204080, Some(cadena.clone()));
+    let e = sample_line_node(&mut tab, "E", path, (300.0, 300.0), 4.0, 0x204080, Some(hojas.clone()));
+    if let Some(n) = tab.doc.get_mut(e) {
+        n.appearance.push(Appearance::Stroke(StrokeStyle { paint: Paint::Solid(Rgba::hex(0xC03030)), width: 3.0, motif: Some(hojas.clone()), ..StrokeStyle::default() }));
+    }
+    let lib0 = tab.doc.library.clone();
+    let list0 = all_motifs(&lib0);
+    let untouched = |tab: &crate::app::DocTab, ids: &[u64]| ids.iter().all(|id| motif_of(tab, *id).as_ref() == Some(if *id == d { &cadena } else { &hojas }));
+
+    // Lines chosen: only their strokes change, each one keeping its own copy of the motif.
+    let mut ed = MotifEdit::edit(&hojas, vec![a], Rgba::BLACK, None);
+    ed.tiles.flip_across = true;
+    ed.size = 7.0;
+    let mine = ed.motif();
+    let done = apply_edit(&mut tab.doc, &ed, mine.clone());
+    let a_ok = motif_of(&tab, a) == Some(own_copy(&mine)) && mine != hojas && kind_of(&mine) == MotifKind::Tiles;
+    let others = untouched(&tab, &[b, c, d, e]) && extra_of(&tab, e).as_ref() == Some(&hojas);
+    let doc_same = tab.doc.library == lib0 && all_motifs(&tab.doc.library) == list0 && pick("Hojas") == hojas;
+    out.push((format!("con una línea elegida, el editor cambia solo esa línea ({a_ok}, {} cambiada), las demás con el mismo motivo no ({others}) y el motivo del documento tampoco ({doc_same})", done.lines), ed.on_lines() && done.lines == 1 && done.followed == 0 && a_ok && others && doc_same));
+    // Another line edited apart: each keeps its own settings.
+    let mut ed_b = MotifEdit::edit(&hojas, vec![b], Rgba::BLACK, None);
+    ed_b.tiles.fit = TileFit::AddSpace;
+    ed_b.tiles.spacing = 60.0;
+    let theirs = ed_b.motif();
+    apply_edit(&mut tab.doc, &ed_b, theirs.clone());
+    let apart = motif_of(&tab, a) == Some(own_copy(&mine)) && motif_of(&tab, b) == Some(own_copy(&theirs)) && motif_of(&tab, a) != motif_of(&tab, b) && untouched(&tab, &[c, d, e]) && tab.doc.library == lib0;
+    out.push((format!("cada línea elegida guarda su propia copia del motivo en su trazado ({apart})"), apart));
+    // Several lines chosen at once: all of them, and only them.
+    let mut ed_many = MotifEdit::edit(&hojas, vec![c, d], Rgba::BLACK, None);
+    ed_many.size = 5.0;
+    let many = ed_many.motif();
+    let done_many = apply_edit(&mut tab.doc, &ed_many, many.clone());
+    let both = done_many.lines == 2 && motif_of(&tab, c) == Some(own_copy(&many)) && motif_of(&tab, d) == Some(own_copy(&many)) && motif_of(&tab, a) == Some(own_copy(&mine));
+    // Put C and D back as they were for the next checks.
+    if let Some(st) = stroke_in(&mut tab.doc, Slot::Own(c)) {
+        put_motif(st, Some(hojas.clone()));
+    }
+    if let Some(st) = stroke_in(&mut tab.doc, Slot::Own(d)) {
+        put_motif(st, Some(cadena.clone()));
+    }
+    out.push((format!("con varias líneas elegidas cambian todas ellas y solo ellas ({both})"), both));
+    // An extra stroke of Apariencia chosen: it alone changes (not the object's own stroke).
+    let mut ed_x = MotifEdit::edit(&hojas, vec![], Rgba::BLACK, None);
+    ed_x.extra = Some((e, 0));
+    ed_x.size = 6.0;
+    let xm = ed_x.motif();
+    let done_x = apply_edit(&mut tab.doc, &ed_x, xm.clone());
+    let x_ok = ed_x.on_lines() && done_x.lines == 1 && extra_of(&tab, e) == Some(own_copy(&xm)) && motif_of(&tab, e).as_ref() == Some(&hojas) && tab.doc.library == lib0;
+    out.push((format!("con un trazado de Apariencia elegido cambia solo ese trazado ({x_ok})"), x_ok));
+
+    // Nothing chosen: the document's motif (a built-in one becomes the document's copy) and the
+    // lines that follow it, not those with a copy of their own.
+    let mut other = new_tab();
+    let o1 = sample_line_node(&mut other, "O", path, (60.0, 100.0), 4.0, 0x204080, Some(hojas.clone()));
+    let mut ed_doc = MotifEdit::edit(&hojas, vec![], Rgba::BLACK, None);
+    ed_doc.tiles.flip_along = true;
+    ed_doc.size = 9.0;
+    let whole = ed_doc.motif();
+    let done_doc = apply_edit(&mut tab.doc, &ed_doc, whole.clone());
+    let listed = all_motifs(&tab.doc.library).into_iter().find(|m| m.name == "Hojas");
+    let kept = tab.doc.library.motifs.len() == 1 && listed.as_ref() == Some(&whole) && !whole.own;
+    let follow = done_doc.followed == 2 && motif_of(&tab, c).as_ref() == Some(&whole) && motif_of(&tab, e).as_ref() == Some(&whole);
+    let own_kept = motif_of(&tab, a) == Some(own_copy(&mine)) && motif_of(&tab, b) == Some(own_copy(&theirs)) && extra_of(&tab, e) == Some(own_copy(&xm)) && motif_of(&tab, d).as_ref() == Some(&cadena);
+    let apart_docs = other.doc.library == lib0 && all_motifs(&other.doc.library) == list0 && motif_of(&other, o1).as_ref() == Some(&hojas) && pick("Hojas") == hojas;
+    out.push((format!("sin ninguna elegida, el editor cambia el motivo del documento ({kept}) y las líneas que lo siguen ({follow}), no las que tienen su propia copia ({own_kept})"), !ed_doc.on_lines() && kept && follow && own_kept));
+    out.push((format!("el motivo del documento cambia solo en el documento activo: otro documento ({apart_docs}) y los motivos de la app siguen como eran"), apart_docs));
+    // A second change replaces the document's copy (it isn't kept twice) and still skips the own copies.
+    let mut ed_again = MotifEdit::edit(&whole, vec![], Rgba::BLACK, None);
+    ed_again.size = 3.0;
+    let again = ed_again.motif();
+    let done_again = apply_edit(&mut tab.doc, &ed_again, again.clone());
+    let twice = tab.doc.library.motifs.len() == 1 && done_again.followed == 2 && motif_of(&tab, c).as_ref() == Some(&again) && motif_of(&tab, a) == Some(own_copy(&mine)) && motif_of(&tab, b) == Some(own_copy(&theirs));
+    out.push((format!("un segundo cambio del motivo del documento lo reemplaza (no queda dos veces) y respeta las copias propias ({twice})"), twice));
+    // Another name: a new motif of the document, the first one stays; with lines chosen they use it.
+    let before_names: Vec<String> = all_motifs(&tab.doc.library).into_iter().map(|m| m.name).collect();
+    let mut ed_new = MotifEdit::edit(&again, vec![], Rgba::BLACK, None);
+    ed_new.name = "Hojas nuevas".into();
+    let fresh = ed_new.motif();
+    let done_new = apply_edit(&mut tab.doc, &ed_new, fresh.clone());
+    let after_names: Vec<String> = all_motifs(&tab.doc.library).into_iter().map(|m| m.name).collect();
+    let new_ok = ed_new.renamed() && after_names.len() == before_names.len() + 1 && after_names.contains(&"Hojas nuevas".to_string()) && all_motifs(&tab.doc.library).into_iter().any(|m| m.name == "Hojas" && m == again) && done_new.followed == 0 && motif_of(&tab, c).as_ref() == Some(&again);
+    let mut ed_new_line = MotifEdit::edit(&again, vec![c], Rgba::BLACK, None);
+    ed_new_line.name = "Hojas de c".into();
+    let line_new = ed_new_line.motif();
+    let done_new_line = apply_edit(&mut tab.doc, &ed_new_line, line_new.clone());
+    let c_new = done_new_line.lines == 1 && motif_of(&tab, c).is_some_and(|m| m.name == "Hojas de c" && !m.own) && all_motifs(&tab.doc.library).iter().any(|m| m.name == "Hojas de c") && motif_of(&tab, b) == Some(own_copy(&theirs));
+    out.push((format!("con otro nombre se guarda un motivo nuevo y el primero no cambia ({new_ok}); las líneas elegidas usan el nuevo ({c_new})"), new_ok && c_new));
+
+    // Copiar motivo: «<nombre> copia» in the document, from the list's motif or the line's.
+    let mut lib = StrokeLibrary::default();
+    let first = keep_copy(&mut lib, &hojas);
+    let second = keep_copy(&mut lib, &hojas);
+    let copy = lib.motifs.first().cloned();
+    let copies = first == "Hojas copia" && second == "Hojas copia 2" && copy.as_ref().is_some_and(|c| c.name == first && Motif { name: "Hojas".into(), ..c.clone() } == hojas) && all_motifs(&lib).iter().any(|m| m.name == "Hojas" && *m == hojas);
+    let line_copy = keep_copy(&mut lib, &own_copy(&mine));
+    let from_line = lib.motifs.last().is_some_and(|c| c.name == line_copy && !c.own && c.kit == mine.kit && c.shapes == mine.shapes);
+    let on_pen = {
+        let st = StrokeStyle { nib: Some(Nib { angle: 30.0, thin: 0.2 }), ..StrokeStyle::default() };
+        shown_motif(&st).is_some_and(|m| keep_copy(&mut lib, &m) == "Caligrafía (Plumilla) copia")
+    };
+    let dimmed = shown_motif(&StrokeStyle::default()).is_none() && shown_motif(&StrokeStyle { motif: Some(hojas.clone()), ..StrokeStyle::default() }).is_some();
+    out.push((format!("copiar motivo guarda «<nombre> copia» ({copies}), copia también el motivo de una línea ({from_line}) y el de una plumilla ({on_pen}); sin motivo no hay qué copiar ({dimmed})"), copies && from_line && on_pen && dimmed));
+    // The copy changes nothing else: the lines, and what it was copied from.
+    let mut tab_c = new_tab();
+    let l1 = sample_line_node(&mut tab_c, "L", path, (60.0, 100.0), 4.0, 0x204080, Some(hojas.clone()));
+    let lib_before = tab_c.doc.library.clone();
+    tab_c.snapshot("Copiar motivo");
+    let name = keep_copy(&mut tab_c.doc.library, &hojas);
+    let intact = motif_of(&tab_c, l1).as_ref() == Some(&hojas) && all_motifs(&tab_c.doc.library).iter().any(|m| m.name == name);
+    tab_c.undo();
+    let undone = tab_c.doc.library == lib_before && motif_of(&tab_c, l1).as_ref() == Some(&hojas);
+    out.push((format!("la copia no cambia las líneas ({intact}) y se deshace de una vez ({undone})"), intact && undone));
+
+    // Everything undoes in one step.
+    let snap_e = motif_of(&tab, e);
+    let snap_lib = tab.doc.library.clone();
+    tab.snapshot("Editar motivo");
+    let mut ed_u = MotifEdit::edit(&again, vec![], Rgba::BLACK, None);
+    ed_u.size = 2.0;
+    apply_edit(&mut tab.doc, &ed_u, ed_u.motif());
+    let changed_e = motif_of(&tab, e) != snap_e && tab.doc.library != snap_lib;
+    tab.undo();
+    let back = changed_e && motif_of(&tab, e) == snap_e && tab.doc.library == snap_lib;
+    out.push((format!("lo editado se deshace de una vez ({back})"), back));
+
+    // Saved and opened: the lines keep their own copies, the document its motifs; documents from
+    // before open with every line following.
+    let json = serde_json::to_string(&tab.doc).unwrap_or_default();
+    let reopened = serde_json::from_str::<Document>(&json).ok();
+    let kept_own = reopened.as_ref().is_some_and(|doc| {
+        let tab2 = crate::app::DocTab::new(doc.clone(), None);
+        let (read, kept) = (serde_json::to_value(&tab2.doc.library), serde_json::to_value(&tab.doc.library));
+        motif_of(&tab2, a).is_some_and(|m| m.own) && motif_of(&tab2, b).is_some_and(|m| m.own) && motif_of(&tab2, c).is_some_and(|m| !m.own) && matches!((read, kept), (Ok(x), Ok(y)) if same_json(&x, &y))
+    });
+    let plain = serde_json::to_string(&mine).unwrap_or_default();
+    let flagged = serde_json::to_string(&own_copy(&mine)).unwrap_or_default();
+    let flag_ok = !plain.contains("\"own\"") && flagged.contains("\"own\":true") && serde_json::from_str::<Motif>(&flagged).is_ok_and(|m| m.own) && serde_json::from_str::<Motif>(&plain).is_ok_and(|m| !m.own);
+    let old_ok = serde_json::from_str::<Motif>(r#"{"name":"Viejo","shapes":[],"w":2.0,"h":1.0,"mode":"Scatter","size":3.0}"#).is_ok_and(|m| !m.own && follows(&m, "Viejo"));
+    out.push((format!("las copias propias se guardan y se leen ({kept_own}, {flag_ok}); los documentos anteriores abren con sus líneas siguiendo el motivo ({old_ok})"), kept_own && flag_ok && old_ok));
+    // The notices.
+    let msg_line = commit_message(&ed, "Hojas", false, Some(&done));
+    let msg_many = commit_message(&MotifEdit::edit(&hojas, vec![c, d], Rgba::BLACK, None), "Hojas", false, Some(&done_many));
+    let msg_doc = commit_message(&ed_doc, "Hojas", false, Some(&done_doc));
+    let msg_new = commit_message(&ed_new, "Hojas nuevas", true, Some(&done_new));
+    out.push((format!("los avisos dicen dónde cambió: {msg_line} / {msg_many} / {msg_doc} / {msg_new}"), msg_line.contains("solo en la línea elegida") && msg_many.contains("solo en las 2 líneas elegidas") && msg_doc.contains("en el documento y en las 2 líneas que lo usan") && msg_new.contains("guardado en el documento")));
     out
 }

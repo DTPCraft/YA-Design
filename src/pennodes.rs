@@ -625,6 +625,189 @@ impl App {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// The Nodos buttons on several chosen nodes: Cúspide, Suavizado and Simétrico give each its type,
+// Borrar nodo takes them all out, Añadir nodo, A línea and A curva act on the stretches between
+// chosen neighbours (and on the one leaving a chosen node with no chosen neighbour, as with one
+// node), Separar opens the path at each of them. «Unir» stays for two end nodes.
+
+/// The stretches (by their first node) of `sub` a stretch button acts on, its chosen nodes being
+/// `c`: each between two chosen neighbours and, from a chosen node with no chosen neighbour, the
+/// one that leaves it. In order.
+pub fn chosen_stretches(sub: &SubPath, c: &[usize]) -> Vec<usize> {
+    let n = sub.nodes.len();
+    let next = |k: usize| if k + 1 < n { Some(k + 1) } else if sub.closed && n > 1 { Some(0) } else { None };
+    let prev = |k: usize| if k > 0 { Some(k - 1) } else if sub.closed && n > 1 { Some(n - 1) } else { None };
+    let has = |k: Option<usize>| k.is_some_and(|k| c.contains(&k));
+    let mut out: Vec<usize> = c.iter().copied().filter(|&k| k < n && (has(next(k)) || (!has(prev(k)) && next(k).is_some()))).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// A run of nodes cut at `cuts` (inside it, in order): each cut node ends one piece (no handle
+/// out) and starts the next (no handle in).
+fn split_run(nodes: &[PNode], cuts: &[usize]) -> Vec<SubPath> {
+    let mut out = vec![];
+    let mut from = 0;
+    for &k in cuts {
+        if k <= from || k + 1 >= nodes.len() {
+            continue;
+        }
+        let mut piece = nodes[from..=k].to_vec();
+        if let Some(l) = piece.last_mut() {
+            l.cout = l.p;
+        }
+        if from > 0 {
+            piece[0].cin = piece[0].p;
+        }
+        out.push(SubPath { nodes: piece, closed: false });
+        from = k;
+    }
+    let mut last = nodes[from..].to_vec();
+    if from > 0 {
+        if let Some(f) = last.first_mut() {
+            f.cin = f.p;
+        }
+    }
+    out.push(SubPath { nodes: last, closed: false });
+    out
+}
+
+/// A Nodos button on nodes `chosen` ((part, node)) of `p`, all at once. Returns the nodes chosen
+/// after it: the same ones for the types and the stretches, the new ones for «Añadir nodo», the
+/// nodes where the path was opened for «Separar», none for «Borrar nodo».
+pub fn op_on_nodes(p: &mut VPath, chosen: &[(usize, usize)], op: crate::palettes::NodeOp) -> Vec<(usize, usize)> {
+    use crate::palettes::{node_op, NodeOp};
+    let mut parts: Vec<usize> = chosen.iter().map(|k| k.0).filter(|s| *s < p.subs.len()).collect();
+    parts.sort_unstable();
+    parts.dedup();
+    let mut keep: Vec<(usize, usize)> = vec![];
+    // From the last part back: a part opened in pieces leaves the ones before it where they are
+    // (and those after it, already done, move along).
+    for &s in parts.iter().rev() {
+        let n = p.subs[s].nodes.len();
+        let mut c: Vec<usize> = chosen.iter().filter(|k| k.0 == s && k.1 < n).map(|k| k.1).collect();
+        c.sort_unstable();
+        c.dedup();
+        if c.is_empty() {
+            continue;
+        }
+        match op {
+            NodeOp::Cusp | NodeOp::Smooth | NodeOp::Symmetric => {
+                for &k in &c {
+                    node_op(p, s, Some(k), op);
+                }
+                keep.extend(c.iter().map(|&k| (s, k)));
+            }
+            NodeOp::ToLine | NodeOp::ToCurve => {
+                let stretches = chosen_stretches(&p.subs[s], &c);
+                for &k in &stretches {
+                    node_op(p, s, Some(k), op);
+                }
+                // A node left between two straight stretches is a corner.
+                let sub = &mut p.subs[s];
+                for &k in &stretches {
+                    for i in [k, (k + 1) % n] {
+                        let nd = &mut sub.nodes[i];
+                        if nd.cin == nd.p && nd.cout == nd.p {
+                            nd.smooth = false;
+                            nd.sym = false;
+                            nd.connector = false;
+                        }
+                    }
+                }
+                keep.extend(c.iter().map(|&k| (s, k)));
+            }
+            NodeOp::Add => {
+                let stretches = chosen_stretches(&p.subs[s], &c);
+                for &k in stretches.iter().rev() {
+                    node_op(p, s, Some(k), NodeOp::Add);
+                }
+                // Each new node after its stretch's first node, past those added before it.
+                keep.extend(stretches.iter().enumerate().map(|(i, &k)| (s, k + 1 + i)));
+            }
+            NodeOp::Delete => {
+                for &k in c.iter().rev() {
+                    delete_node(&mut p.subs[s], k);
+                }
+            }
+            NodeOp::Break => {
+                let sub = p.subs[s].clone();
+                let (pieces, starts): (Vec<SubPath>, Vec<usize>) = if sub.closed {
+                    // The first chosen opens it (it starts and ends there); the others cut it.
+                    let k0 = c[0];
+                    let mut nodes = sub.nodes.clone();
+                    nodes.rotate_left(k0);
+                    let first = nodes[0];
+                    nodes.push(PNode { cout: first.p, ..first });
+                    nodes[0].cin = nodes[0].p;
+                    let cuts: Vec<usize> = c[1..].iter().map(|k| (k + n - k0) % n).collect();
+                    let pieces = split_run(&nodes, &cuts);
+                    let starts = (0..pieces.len()).collect();
+                    (pieces, starts)
+                } else {
+                    let cuts: Vec<usize> = c.iter().copied().filter(|&k| k > 0 && k + 1 < n).collect();
+                    let pieces = split_run(&sub.nodes, &cuts);
+                    let starts = (1..pieces.len()).collect();
+                    (pieces, starts)
+                };
+                // (An open part's ends alone: nothing to open, they stay chosen.)
+                if pieces.len() == 1 && !sub.closed {
+                    keep.extend(c.iter().map(|&k| (s, k)));
+                    continue;
+                }
+                let more = pieces.len().saturating_sub(1);
+                for k in &mut keep {
+                    if k.0 > s {
+                        k.0 += more;
+                    }
+                }
+                keep.extend(starts.into_iter().map(|i| (s + i, 0)));
+                p.subs.splice(s..=s, pieces);
+            }
+            _ => {
+                for &k in &c {
+                    node_op(p, s, Some(k), op);
+                }
+            }
+        }
+    }
+    keep.sort_unstable();
+    keep
+}
+
+impl App {
+    /// A Nodos button with two or more nodes chosen: the same change at every one of them, in
+    /// each path being edited (src/palettes.rs). One step to undo. True when it was done.
+    pub(crate) fn nodes_op(&mut self, op: crate::palettes::NodeOp) -> bool {
+        use crate::palettes::NodeOp;
+        let chosen = self.chosen_keys();
+        if chosen.len() < 2 {
+            return false;
+        }
+        let mut ids: Vec<u64> = chosen.iter().map(|k| k.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut keep: Vec<NodeKey> = vec![];
+        self.edit("Editar nodos", |t| {
+            for id in &ids {
+                if let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), .. }) = t.doc.get_mut(*id) {
+                    let mine: Vec<(usize, usize)> = chosen.iter().filter(|k| k.0 == *id).map(|k| (k.1, k.2)).collect();
+                    keep.extend(op_on_nodes(p, &mine, op).into_iter().map(|(s, i)| (*id, s, i)));
+                }
+            }
+        });
+        // The types and the stretches leave the nodes as they were chosen.
+        if !matches!(op, NodeOp::Cusp | NodeOp::Smooth | NodeOp::Symmetric | NodeOp::ToLine | NodeOp::ToCurve) {
+            self.node_sel = keep.first().copied();
+            self.node_more = keep.into_iter().skip(1).collect();
+        }
+        self.node_box = None;
+        true
+    }
+}
+
 /// The end nodes of object `id`'s path (ends of open parts) and where each is on the page.
 fn ends_of(tab: &DocTab, id: u64) -> Vec<(NodeKey, Point)> {
     let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), xf, .. }), .. }) = tab.doc.get(id) else { return vec![] };
@@ -852,10 +1035,31 @@ pub(crate) fn node_bounds(tab: &DocTab, keys: &[NodeKey], page: usize) -> Option
     r
 }
 
-/// The nodes of the paths being edited inside `r` (page units).
-pub(crate) fn nodes_in_box(tab: &DocTab, r: kurbo::Rect) -> Vec<NodeKey> {
+/// Whether any shape is chosen: node editing has paths to edit.
+pub(crate) fn editing_paths(tab: &DocTab) -> bool {
+    tab.sel.iter().any(|id| matches!(tab.doc.get(*id).map(|n| &n.kind), Some(Kind::Shape(_))))
+}
+
+/// Where a node dragged with ⇧ from `start` towards `p` goes (page units): along the direction
+/// from `start` nearest to `p`'s among those at multiples of 5°, as far along it as `p` is.
+pub fn in_steps_of_5(start: Point, p: Point) -> Point {
+    let d = p - start;
+    if d.hypot() < 1e-9 {
+        return start;
+    }
+    let step = 5f64.to_radians();
+    let a = (d.y.atan2(d.x) / step).round() * step;
+    let u = kurbo::Vec2::new(a.cos(), a.sin());
+    start + u * d.dot(u)
+}
+
+/// The nodes of the paths being edited on page `page` inside `r` (page units).
+pub(crate) fn nodes_in_box(tab: &DocTab, r: kurbo::Rect, page: usize) -> Vec<NodeKey> {
     let mut found = vec![];
     for id in &tab.sel {
+        if tab.page_of(*id) != Some(page) {
+            continue;
+        }
         let Some((p, xf)) = tab.doc.get(*id).and_then(path_of) else { continue };
         for (si, sub) in p.subs.iter().enumerate() {
             for (ni, nd) in sub.nodes.iter().enumerate() {
@@ -1163,8 +1367,9 @@ impl App {
 
     /// A double click with the Node tool, true when taken here: with ⌥ on the chosen nodes (two or
     /// more), their box with its handles and centre point; on that centre point, back to the
-    /// middle of the box; on a stretch, a new node there; elsewhere off the nodes and their
-    /// handles, nothing — only a double click on a node changes its type.
+    /// middle of the box; on a stretch, a new node there; inside a path being edited, nothing.
+    /// False on a node or a handle (its type changes) and outside the paths being edited (node
+    /// editing ends there).
     pub(crate) fn node_double_click(&mut self, pos: Pos2) -> bool {
         let rect = self.canvas_rect;
         if let Some((_, pivot, ..)) = self.node_box_screen(rect) {
@@ -1191,7 +1396,57 @@ impl App {
         if self.on_node_or_handle(pos) {
             return false;
         }
-        self.add_node_on_stretch(pos);
+        if self.add_node_on_stretch(pos) {
+            return true;
+        }
+        !self.outside_edited(pos)
+    }
+
+    /// Whether `pos` (screen) is outside every path being edited: off their nodes, handles and
+    /// stretches, off their fills and strokes and off a live shape's own handles.
+    pub(crate) fn outside_edited(&self, pos: Pos2) -> bool {
+        let rect = self.canvas_rect;
+        let Some(tab) = self.tab() else { return false };
+        if self.on_node_or_handle(pos) || segment_at(tab, rect, pos).is_some() {
+            return false;
+        }
+        let tol = 4.0 / tab.zoom.max(1e-9);
+        !tab.sel.iter().any(|id| {
+            let (Some(n), Some(page)) = (tab.doc.get(*id), tab.page_of(*id)) else { return false };
+            let pt = crate::canvas::xf_to_screen(tab, rect, page).inverse() * Point::new(pos.x as f64, pos.y as f64);
+            if crate::tools::node_hit(n, pt, tol) {
+                return true;
+            }
+            let Kind::Shape(s) = &n.kind else { return false };
+            let a = s.xf.a();
+            let scale = a.determinant().abs().sqrt().max(1e-6) * tab.zoom;
+            crate::tools::has_shape_handles(&s.geom) && crate::tools::shape_handles(s, 12.0 / scale).iter().any(|(_, lp)| crate::canvas::page_to_screen(tab, rect, page, a * *lp).distance(pos) <= 7.0)
+        })
+    }
+
+    /// A double click with the Node tool outside the paths being edited: node editing ends, back
+    /// to the selection with those paths still chosen. True when it ended.
+    pub(crate) fn leave_node_editing_at(&mut self, pos: Pos2) -> bool {
+        if self.tool() != crate::tools::Tool::Node || !self.outside_edited(pos) {
+            return false;
+        }
+        self.node_sel = None;
+        self.node_more.clear();
+        self.node_box = None;
+        self.set_tool(crate::tools::Tool::Move);
+        true
+    }
+
+    /// A ⇧ click with the Node tool on another path (page `page`, at `pt`): its nodes are edited
+    /// too (two ends of two paths can be joined). True when one was added.
+    pub(crate) fn edit_path_too(&mut self, page: usize, pt: Point) -> bool {
+        let Some(tab) = self.tab() else { return false };
+        let tol = 4.0 / tab.zoom.max(1e-9);
+        let hit = tab.pages().get(page).and_then(|pg| crate::tools::hit_test(pg, pt, tol, true));
+        let Some(id) = hit.filter(|id| !tab.sel.contains(id) && matches!(tab.doc.get(*id).map(|n| &n.kind), Some(Kind::Shape(_)))) else { return false };
+        if let Some(t) = self.tab_mut() {
+            t.sel.push(id);
+        }
         true
     }
 
@@ -1218,6 +1473,10 @@ impl App {
     /// one of them.
     pub(crate) fn node_drag_to(&mut self, pos: Pos2, mods: egui::Modifiers) -> bool {
         use crate::tools::Drag;
+        // An artistic text's characters (src/charnodes.rs).
+        if self.char_nodes_drag(pos, mods) {
+            return true;
+        }
         if !matches!(self.drag, Drag::NodeSeg { .. } | Drag::NodeBox { .. }) {
             return false;
         }
@@ -1291,6 +1550,9 @@ impl App {
     /// The end of a drag of node editing (a stretch, the chosen nodes' box): true when it was one.
     pub(crate) fn node_release(&mut self) -> bool {
         use crate::tools::Drag;
+        if self.char_nodes_release() {
+            return true;
+        }
         if !matches!(self.drag, Drag::NodeSeg { .. } | Drag::NodeBox { .. }) {
             return false;
         }
@@ -1309,6 +1571,8 @@ impl App {
     /// handle at each corner and side to scale them, a round one beside each corner to turn them,
     /// and the centre point they turn about; the pointer shows what each does.
     pub(crate) fn paint_node_box(&self, ui: &egui::Ui, painter: &egui::Painter, view: Rect) {
+        // An artistic text's character nodes and box (src/charnodes.rs).
+        self.paint_char_nodes(ui, painter, view);
         let Some((corners, pivot, ..)) = self.node_box_screen(view) else { return };
         let (sel_c, _, _) = crate::app::overlay_colors(&self.pal);
         for i in 0..4 {
@@ -1483,6 +1747,7 @@ pub fn checks() -> Vec<(String, bool)> {
     }
     out.extend(editing_checks());
     out.extend(request_checks());
+    out.extend(many_nodes_checks());
     out
 }
 
@@ -1608,7 +1873,7 @@ fn editing_checks() -> Vec<(String, bool)> {
         let mid = CubicBez::new(Point::new(260.0, 80.0), Point::new(260.0, 80.0), Point::new(320.0, 110.0), Point::new(320.0, 150.0)).eval(0.5);
         let edge = matches!(press(mid), NodePress::Segment(i, 0, 2, t) if i == id && (t - 0.5).abs() < 0.01);
         let off = press(Point::new(20.0, 20.0)) == NodePress::Marquee { on: false };
-        let found = nodes_in_box(&tab, kurbo::Rect::from_points(Point::new(210.0, 160.0), Point::new(340.0, 60.0)));
+        let found = nodes_in_box(&tab, kurbo::Rect::from_points(Point::new(210.0, 160.0), Point::new(340.0, 60.0)), 0);
         let kept = placed(&tab, id) == Some(blob());
         out.push(("nodos: en un objeto con relleno, arrastrar desde dentro traza un recuadro que elige los nodos que cubre (no toma ni mueve el objeto); su borde es un tramo".into(), inside && edge && off && found == vec![(id, 0, 2), (id, 0, 3)] && kept));
     }
@@ -1939,6 +2204,68 @@ fn request_checks() -> Vec<(String, bool)> {
     out
 }
 
+/// The checks of ⇧ in steps of 5° and of the Nodos buttons on several chosen nodes at once.
+fn many_nodes_checks() -> Vec<(String, bool)> {
+    use crate::palettes::NodeOp;
+    let mut out: Vec<(String, bool)> = vec![];
+    // 1. ⇧: every direction goes to the nearest multiple of 5°, as far along it as the pointer.
+    {
+        let start = Point::new(120.0, 80.0);
+        let mut worst = 0.0f64;
+        let mut ok = true;
+        for i in 0..100 {
+            let a = (i as f64 * 7.3 + 0.4).to_radians();
+            let p = start + kurbo::Vec2::new(a.cos(), a.sin()) * (40.0 + i as f64);
+            let q = in_steps_of_5(start, p) - start;
+            let deg = q.y.atan2(q.x).to_degrees();
+            let off = (deg / 5.0 - (deg / 5.0).round()).abs() * 5.0;
+            let turn = ((deg - a.to_degrees()).rem_euclid(360.0) + 180.0).rem_euclid(360.0) - 180.0;
+            worst = worst.max(off);
+            ok &= turn.abs() <= 2.5 + 1e-9 && (q.hypot() - (40.0 + i as f64) * turn.to_radians().cos()).abs() < 1e-9;
+        }
+        let d = in_steps_of_5(start, start + kurbo::Vec2::new(100.0, 58.0)) - start;
+        let thirty = (d.y.atan2(d.x).to_degrees() - 30.0).abs() < 1e-9;
+        out.push((format!("nodos: con ⇧ el nodo (o los elegidos) va en pasos de 5° (desvío {worst:.1e}°; 30,1° → 30°)"), ok && worst < 1e-9 && thirty && in_steps_of_5(start, start) == start));
+    }
+    // 2. Three nodes of a closed shape chosen (1, 2 and 4): each button acts on all three.
+    {
+        let b = blob();
+        let chosen = [(0, 1), (0, 2), (0, 4)];
+        let run = |op: NodeOp| {
+            let mut p = b.clone();
+            let keep = op_on_nodes(&mut p, &chosen, op);
+            (p, keep)
+        };
+        let others_same = |p: &VPath| [0, 3, 5].iter().all(|k| p.subs[0].nodes[*k] == b.subs[0].nodes[*k]);
+        let (cusp, _) = run(NodeOp::Cusp);
+        let (smooth, _) = run(NodeOp::Smooth);
+        let (sym, _) = run(NodeOp::Symmetric);
+        let types = chosen.iter().all(|k| !cusp.subs[0].nodes[k.1].smooth && smooth.subs[0].nodes[k.1].smooth && sym.subs[0].nodes[k.1].sym) && [&cusp, &smooth, &sym].iter().all(|p| others_same(p));
+        // Añadir nodo: on the stretch between the chosen 1 and 2, and on the one leaving 4.
+        let (added, new) = run(NodeOp::Add);
+        let add = added.subs[0].nodes.len() == 8 && new == vec![(0, 2), (0, 6)] && deviation(&b, &added) < 1e-6;
+        let (deleted, left) = run(NodeOp::Delete);
+        let del = deleted.subs[0].nodes.len() == 3 && left.is_empty() && [0, 3, 5].iter().enumerate().all(|(i, k)| deleted.subs[0].nodes[i].p == b.subs[0].nodes[*k].p);
+        let (line, _) = run(NodeOp::ToLine);
+        let n = &line.subs[0].nodes;
+        let straight = n[1].cout == n[1].p && n[2].cin == n[2].p && n[4].cout == n[4].p && n[5].cin == n[5].p && n[0].cout == b.subs[0].nodes[0].cout && n[2].cout == b.subs[0].nodes[2].cout;
+        let mut poly = VPath { subs: vec![SubPath { nodes: vec![PNode::corner(60.0, 60.0), PNode::corner(200.0, 40.0), PNode::corner(300.0, 150.0), PNode::corner(80.0, 240.0)], closed: true }] };
+        op_on_nodes(&mut poly, &[(0, 0), (0, 1), (0, 2)], NodeOp::ToCurve);
+        let pn = &poly.subs[0].nodes;
+        let curved = pn[0].cout != pn[0].p && pn[1].cin != pn[1].p && pn[1].cout != pn[1].p && pn[2].cin != pn[2].p && pn[2].cout == pn[2].p && pn[3].cin == pn[3].p;
+        // Separar: the closed shape opens at 1 and is cut at 2 and 4: three open parts, the same
+        // outline; the nodes where it was opened stay chosen.
+        let (cut, starts) = run(NodeOp::Break);
+        let sep = cut.subs.len() == 3 && cut.subs.iter().all(|s| !s.closed) && cut.subs.iter().map(|s| s.nodes.len()).collect::<Vec<_>>() == vec![2, 3, 4] && starts == vec![(0, 0), (1, 0), (2, 0)] && deviation(&b, &cut) < 1e-9;
+        // An open line cut at its two middle nodes: three parts.
+        let mut open = tramo_path();
+        let s2 = op_on_nodes(&mut open, &[(0, 1), (0, 2)], NodeOp::Break);
+        let sep2 = open.subs.len() == 3 && s2 == vec![(1, 0), (2, 0)] && deviation(&tramo_path(), &open) < 1e-9;
+        out.push((format!("nodos: con varios nodos elegidos, Cúspide, Suavizado, Simétrico, Añadir nodo, Borrar nodo, A línea, A curva y Separar actúan en todos (tipos {}, añadir {}, borrar {}, a línea {}, a curva {}, separar {} y {})", types, add, del, straight, curved, sep, sep2), types && add && del && straight && curved && sep && sep2));
+    }
+    out
+}
+
 /// The window checks of the Pen and the node operations, YADESIGN_TEST=pluma:…:
 /// - `pluma:keys`: six nodes drawn with the Pen (a click, a drag, one with ⇧, one with ⌥ pressed
 ///   during the drag, one with ⌘, a click), the path closed on its first node, then shown in node
@@ -1981,7 +2308,7 @@ type M2 = (egui::Modifiers, egui::Modifiers);
 impl App {
     /// The checks' pointer and keys, frame by frame (a sixtieth of a second each).
     pub(crate) fn pen_test_input(&mut self, raw: &mut egui::RawInput) {
-        if self.node_test_input(raw) || self.request_test_input(raw) {
+        if self.node_test_input(raw) || self.request_test_input(raw) || self.many_test_input(raw) || self.char_test_input(raw) {
             return;
         }
         let test = test();
@@ -2059,7 +2386,7 @@ impl App {
 
     /// The checks' documents, tools and reports.
     pub(crate) fn pen_test_step(&mut self) {
-        if self.node_test_step() || self.request_test_step() {
+        if self.node_test_step() || self.request_test_step() || self.many_test_step() || self.char_test_step() {
             return;
         }
         let test = test();
@@ -2838,6 +3165,181 @@ impl App {
                     _ => None,
                 });
                 println!("PLUMA_AJUSTE: el lápiz {}", ends.unwrap_or_else(|| "no dibujó".into()));
+            }
+            _ => {}
+        }
+        true
+    }
+}
+
+// The window checks of ⇧ in steps of 5° and of node editing's double clicks, YADESIGN_TEST=…:
+// - `pluma:paso5`: two nodes of a filled shape chosen, one dragged with ⇧ towards 30,1°, held.
+// - `pluma:fuera`: a filled shape in node editing, a rectangle over it and an ellipse under it: a
+//   box from the rectangle (outside the shape) and one from the ellipse choose its nodes; a click
+//   outside, a double click outside, a double click on the shape; then a box held.
+// - `pluma:varios`: three nodes of a filled shape chosen: «A línea», undone, again, then «Añadir
+//   nodo» (the new nodes chosen).
+const MANY_TESTS: [&str; 3] = ["pluma:paso5", "pluma:fuera", "pluma:varios"];
+
+impl App {
+    /// The pointer and keys of `pluma:paso5` and `pluma:fuera`. True when the test is one of them.
+    fn many_test_input(&mut self, raw: &mut egui::RawInput) -> bool {
+        use egui::Modifiers as M;
+        let test = test();
+        if !MANY_TESTS.contains(&test.as_str()) {
+            return false;
+        }
+        raw.time = Some(self.frame_no as f64 / 60.0);
+        let Some(tab) = self.tab() else { return true };
+        let rect = self.canvas_rect;
+        let at = |p: (f64, f64)| crate::canvas::page_to_screen(tab, rect, 0, Point::new(p.0, p.1));
+        let f = self.frame_no;
+        let mut ev: Vec<egui::Event> = vec![];
+        let mut mods = M::NONE;
+        let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: M::NONE };
+        // A drag from `a` to `b` from frame f0 with keys `k`, let go at f0 + 12 unless `hold`; a
+        // click (`double`: two) at `a` from frame f0.
+        let mut drag = |f0: u64, a: Pos2, b: Pos2, k: M, hold: bool, ev: &mut Vec<egui::Event>| {
+            if f >= f0 && (hold || f <= f0 + 12) {
+                mods = k;
+            }
+            if f == f0 {
+                ev.push(egui::Event::PointerMoved(a));
+            } else if f == f0 + 1 {
+                ev.push(button(a, true));
+            } else if f > f0 + 1 && f <= f0 + 11 {
+                ev.push(egui::Event::PointerMoved(a + (b - a) * ((f - f0 - 1) as f32 / 10.0)));
+            } else if f == f0 + 12 {
+                ev.push(egui::Event::PointerMoved(b));
+                if !hold {
+                    ev.push(button(b, false));
+                }
+            }
+        };
+        let click = |f0: u64, a: Pos2, double: bool, ev: &mut Vec<egui::Event>| {
+            if f == f0 {
+                ev.push(egui::Event::PointerMoved(a));
+            } else if f == f0 + 1 || (double && f == f0 + 4) {
+                ev.push(button(a, true));
+            } else if f == f0 + 2 || (double && f == f0 + 5) {
+                ev.push(button(a, false));
+            }
+        };
+        if test == "pluma:paso5" {
+            drag(40, at((150.0, 70.0)), at((250.0, 128.0)), M::SHIFT, true, &mut ev);
+        } else if test == "pluma:fuera" {
+            drag(40, at((380.0, 30.0)), at((240.0, 170.0)), M::NONE, false, &mut ev);
+            drag(70, at((22.0, 268.0)), at((160.0, 140.0)), M::NONE, false, &mut ev);
+            click(100, at((380.0, 285.0)), false, &mut ev);
+            click(120, at((380.0, 285.0)), true, &mut ev);
+            click(150, at((200.0, 150.0)), true, &mut ev);
+            drag(180, at((380.0, 30.0)), at((240.0, 170.0)), M::NONE, true, &mut ev);
+        }
+        for e in &mut ev {
+            if let egui::Event::PointerButton { modifiers, .. } = e {
+                *modifiers = mods;
+            }
+        }
+        raw.events.push(egui::Event::ModifiersChanged(mods));
+        raw.events.extend(ev);
+        true
+    }
+
+    /// The documents and reports (PLUMA_…) of `pluma:paso5` and `pluma:fuera`.
+    fn many_test_step(&mut self) -> bool {
+        use crate::tools::Tool;
+        let test = test();
+        if !MANY_TESTS.contains(&test.as_str()) {
+            return false;
+        }
+        let f = self.frame_no;
+        let yes = |b: bool| if b { "sí" } else { "no" };
+        if f == 20 {
+            let mut tab = check_tab();
+            let id = add_shape(&mut tab, "Forma", blob(), Paint::Solid(Rgba::hex(0xA9D2F5)), StrokeStyle::solid(Rgba::hex(0x1C3D6E), 2.0), Xf::default());
+            if test == "pluma:fuera" {
+                // An ellipse under the shape (first in the layer) and a rectangle over it.
+                let under = tab.doc.new_id();
+                let geom = Geom::Ellipse { w: 110.0, h: 90.0 };
+                tab.insert(0, Node::new(under, "Elipse", Kind::Shape(ShapeData { geom, fill: Paint::Solid(Rgba::hex(0xF5D9A9)), stroke: StrokeStyle::solid(Rgba::hex(0x8A5A1C), 1.5), xf: Xf::translate(10.0, 195.0), frame: false })));
+                for l in &mut tab.doc.pages[0].layers {
+                    if let Some(k) = l.children.iter().position(|n| n.id == under) {
+                        let n = l.children.remove(k);
+                        l.children.insert(0, n);
+                    }
+                }
+                let over = tab.doc.new_id();
+                let geom = Geom::Rect { w: 160.0, h: 100.0, r: 0.0, rc: None, ck: None };
+                tab.insert(0, Node::new(over, "Rectángulo", Kind::Shape(ShapeData { geom, fill: Paint::Solid(Rgba::hex(0xC9E8C0)), stroke: StrokeStyle::solid(Rgba::hex(0x2E6B1F), 1.5), xf: Xf::translate(230.0, 15.0), frame: false })));
+            }
+            tab.sel = vec![id];
+            self.set_persona(crate::app::Persona::Vector);
+            self.docs.push(tab);
+            self.active = self.docs.len() - 1;
+            self.set_tool(Tool::Node);
+            self.node_sel = if test != "pluma:fuera" { Some((id, 0, 1)) } else { None };
+            self.node_more = match test.as_str() {
+                "pluma:paso5" => vec![(id, 0, 3)],
+                "pluma:varios" => vec![(id, 0, 2), (id, 0, 4)],
+                _ => vec![],
+            };
+            self.node_box = None;
+            self.settings.snap = true;
+            return true;
+        }
+        let Some(tab) = self.tab() else { return true };
+        let shape = tab.doc.pages[0].layers.iter().flat_map(|l| l.children.iter()).find(|n| n.name == "Forma").map(|n| n.id);
+        let now = shape.and_then(|id| placed(tab, id));
+        match (test.as_str(), f) {
+            ("pluma:paso5", 70) => {
+                let b = blob();
+                let moved = |k: usize| now.as_ref().and_then(|p| p.subs[0].nodes.get(k)).map(|n| Point::new(n.p[0], n.p[1]) - Point::new(b.subs[0].nodes[k].p[0], b.subs[0].nodes[k].p[1]));
+                let (d1, d3) = (moved(1).unwrap_or_default(), moved(3).unwrap_or_default());
+                let still = [0, 2, 4, 5].iter().all(|k| now.as_ref().is_some_and(|p| p.subs[0].nodes[*k] == b.subs[0].nodes[*k]));
+                println!("PLUMA_PASO5: puntero hacia 30,1°: los dos nodos elegidos se movieron {:.3} pt a {:.4}° y {:.3} pt a {:.4}°, los demás quietos {}", d1.hypot(), d1.y.atan2(d1.x).to_degrees(), d3.hypot(), d3.y.atan2(d3.x).to_degrees(), yes(still));
+            }
+            ("pluma:fuera", 60 | 90 | 112 | 135 | 165) => {
+                let what = match f {
+                    60 => "recuadro desde el rectángulo de encima",
+                    90 => "recuadro desde la elipse de debajo",
+                    112 => "clic fuera",
+                    135 => "doble clic fuera",
+                    _ => "doble clic en la forma",
+                };
+                let keys: Vec<String> = self.chosen_keys().iter().map(|k| k.2.to_string()).collect();
+                let names: Vec<String> = tab.sel.iter().filter_map(|id| tab.doc.get(*id)).map(|n| n.name.clone()).collect();
+                println!("PLUMA_FUERA: {what}: herramienta {}, objetos elegidos [{}], nodos elegidos [{}], forma igual {}", crate::tools::info(self.tool()).name, names.join(", "), keys.join(", "), yes(now == Some(blob())));
+            }
+            ("pluma:varios", 40 | 60 | 80 | 100) => {
+                use crate::palettes::NodeOp;
+                match f {
+                    40 | 80 => {
+                        self.nodes_op(NodeOp::ToLine);
+                    }
+                    60 => {
+                        if let Some(t) = self.tab_mut() {
+                            t.undo();
+                        }
+                    }
+                    _ => {
+                        self.nodes_op(NodeOp::Add);
+                    }
+                }
+            }
+            ("pluma:varios", 41 | 61 | 81 | 101) => {
+                let what = match f {
+                    41 => "A línea",
+                    61 => "deshacer",
+                    81 => "A línea otra vez",
+                    _ => "Añadir nodo",
+                };
+                let Some(p) = now else { return true };
+                let n = &p.subs[0].nodes;
+                // A stretch is straight when both its handles lie on the line between its nodes.
+                let on_line = |a: [f64; 2], b: [f64; 2], h: [f64; 2]| ((b[0] - a[0]) * (h[1] - a[1]) - (b[1] - a[1]) * (h[0] - a[0])).abs() < 1e-6;
+                let straight: Vec<String> = (0..n.len()).filter(|&k| { let j = (k + 1) % n.len(); on_line(n[k].p, n[j].p, n[k].cout) && on_line(n[k].p, n[j].p, n[j].cin) }).map(|k| format!("{k}→{}", (k + 1) % n.len())).collect();
+                let keys: Vec<String> = self.chosen_keys().iter().map(|k| k.2.to_string()).collect();
+                println!("PLUMA_VARIOS: {what}: {} nodos, tramos rectos [{}], nodos elegidos [{}], forma igual a la de antes {}", n.len(), straight.join(", "), keys.join(", "), yes(p == blob()));
             }
             _ => {}
         }

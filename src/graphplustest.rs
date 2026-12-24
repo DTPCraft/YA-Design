@@ -37,7 +37,50 @@ pub fn selftest_checks(fonts: &FontDb) -> Vec<(String, bool)> {
     text_checks(fonts, &mut out);
     gantt_checks(fonts, &mut out);
     view3d_checks(fonts, &mut out);
+    symbol_checks(fonts, &mut out);
     out
+}
+
+/// A symbol on a node: its box takes the symbol above the text, «Sin fondo» leaves the box out
+/// (and the text dark, on the page), both are saved and read back, and a document from before
+/// has no trace of them.
+fn symbol_checks(fonts: &FontDb, out: &mut Vec<(String, bool)>) {
+    let mut d = graph::example(DiagramKind::OrgChart);
+    d.relayout(fonts);
+    let id = node_by(&d, "Marta");
+    let before = d.laid.as_ref().and_then(|l| l.node(id)).map(|n| n.rect).unwrap_or(kurbo::Rect::ZERO);
+    let old_json = serde_json::to_string(&d).unwrap_or_default();
+    if let Some(n) = d.node_mut(id) {
+        n.symbol = Some(7);
+    }
+    d.relayout(fonts);
+    let with = d.laid.as_ref().and_then(|l| l.node(id)).cloned();
+    let taller = with.as_ref().is_some_and(|n| n.rect.height() > before.height() + 20.0);
+    let above = with.as_ref().is_some_and(|n| match (n.symbol_area, n.text_rect) {
+        (Some(a), Some(t)) => n.symbol == Some(7) && !n.bare && a.y1 <= t.y0 + 1.0 && a.y0 >= n.rect.y0 && a.x0 >= n.rect.x0 && a.x1 <= n.rect.x1 && a.width() > 20.0,
+        _ => false,
+    });
+    out.push((format!("símbolo en un nodo: la caja da sitio al símbolo sobre el texto (más alta {taller}, símbolo sobre el texto {above})"), taller && above));
+    if let Some(n) = d.node_mut(id) {
+        n.no_box = true;
+    }
+    d.relayout(fonts);
+    let bare = d.laid.as_ref().and_then(|l| l.node(id)).cloned();
+    let hidden = bare.as_ref().is_some_and(|n| n.bare && n.fill.a == 0.0 && n.ink.r < 0.3 && n.symbol_area.is_some());
+    let same_place = bare.as_ref().zip(with.as_ref()).is_some_and(|(a, b)| a.rect == b.rect);
+    out.push((format!("símbolo en un nodo: «Sin fondo» deja solo el símbolo y el texto oscuro, en el mismo sitio (sin caja {hidden}, mismo sitio {same_place})"), hidden && same_place));
+    // Without the symbol, «Sin fondo» does nothing.
+    if let Some(n) = d.node_mut(id) {
+        n.symbol = None;
+    }
+    d.relayout(fonts);
+    let back_to_box = d.laid.as_ref().and_then(|l| l.node(id)).is_some_and(|n| !n.bare && n.symbol_area.is_none() && n.rect == before);
+    if let Some(n) = d.node_mut(id) {
+        n.symbol = Some(7);
+    }
+    let kept = serde_json::to_string(&d).ok().and_then(|s| serde_json::from_str::<Diagram>(&s).ok()).and_then(|b| b.node(id).map(|n| (n.symbol, n.no_box)));
+    let old = !old_json.contains("\"symbol\"") && !old_json.contains("no_box") && serde_json::from_str::<Diagram>(&old_json).ok().is_some_and(|b| b.nodes.iter().all(|n| n.symbol.is_none() && !n.no_box));
+    out.push((format!("símbolo en un nodo: sin símbolo vuelve la caja de antes ({back_to_box}), se guarda y se lee ({kept:?}) y un documento anterior no lo tiene ({old})"), back_to_box && kept == Some((Some(7), true)) && old));
 }
 
 /// «Vista 3D»: solids with their faces back to front, texts on their faces, lines on the plane,

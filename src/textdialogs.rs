@@ -330,7 +330,7 @@ impl App {
                     if o.rule {
                         num(ui, &mut o.rule_weight, 0.1..=10.0, " pt").tip("Grosor");
                         num(ui, &mut o.rule_width, 0.0..=1000.0, " pt").tip("Largo (0: la columna)");
-                        crate::colorui::edit(ui, &mut o.rule_color);
+                        crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut o.rule_color));
                     }
                 });
                 row(ui, "Espacio", |ui| {
@@ -365,7 +365,7 @@ impl App {
                     num(ui, &mut g.every, 1.0..=500.0, " pt").tip("Suele ser el interlineado del texto");
                 });
                 row(ui, "Color", |ui| {
-                    crate::colorui::edit(ui, &mut g.color);
+                    crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut g.color));
                 });
                 row(ui, "", |ui| {
                     crate::theme::checkbox(ui, &mut g.show, "Mostrar en el Lienzo");
