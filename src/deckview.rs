@@ -25,6 +25,11 @@ use std::sync::Arc;
 
 /// Where a layer's zoom goes round: the middle of what it holds (the Lienzo's middle when empty).
 pub fn anchor(layer: &Node, page: &Page) -> Point {
+    layer_box(layer, page).center()
+}
+
+/// The box of what a layer holds (the whole Lienzo when it holds nothing), Lienzo units.
+pub fn layer_box(layer: &Node, page: &Page) -> kurbo::Rect {
     let mut r: Option<kurbo::Rect> = None;
     let items: Vec<&Node> = if layer.is_group() { layer.children.iter().collect() } else { vec![layer] };
     for c in items {
@@ -32,7 +37,34 @@ pub fn anchor(layer: &Node, page: &Page) -> Point {
             r = Some(r.map_or(b, |x| x.union(b)));
         }
     }
-    r.map(|r| r.center()).unwrap_or(Point::new(page.w / 2.0, page.h / 2.0))
+    r.unwrap_or(page.rect())
+}
+
+/// The layers of view `f` that come in with an effect of their own once it's shown: each with
+/// its effect, when it starts (one after another, bottom first) and its box; and how long they
+/// take together (seconds).
+pub fn layer_effects(f: &DeckFrame, page: &Page) -> (Vec<(u64, crate::deck::LayerFx, f64, kurbo::Rect)>, f64) {
+    let mut out = vec![];
+    for l in &page.layers {
+        let vl = f.layer(l.id, l.visible);
+        if vl.visible && !vl.effect.is_none() {
+            let delay = out.len() as f64 * 0.18;
+            out.push((l.id, vl.effect, delay, layer_box(l, page)));
+        }
+    }
+    let total = out.iter().map(|(_, e, d, _)| d + e.secs()).fold(0.0, f64::max);
+    (out, total)
+}
+
+/// A picture of the document drawn for Deck put through its colour view, as the Lienzo shows it
+/// (its profile, a CMYK document as it prints, an HDR one with the view's exposure: asked for
+/// on 2026-12-24); `draw` draws it.
+fn as_on_lienzo(tab: &crate::app::DocTab, pm: &mut tiny_skia::Pixmap, draw: impl FnOnce(&mut tiny_skia::Pixmap)) {
+    let view = crate::colormgmt::view_for(&tab.doc, tab.exposure);
+    let was = crate::colormgmt::swap_exposure(view.hdr.then_some(tab.exposure));
+    draw(pm);
+    crate::colormgmt::swap_exposure(was);
+    crate::colormgmt::proof_pixmap(&view, pm);
 }
 
 /// A layer's transform in a view (Lienzo units): its zoom round its middle, then its move.
@@ -108,13 +140,22 @@ pub struct Texes {
 pub fn page_part(pg: &Page, keep: Option<u64>) -> Page {
     let mut p = pg.clone();
     match keep {
-        None => p.layers.clear(),
+        // Its paper (a transparent one: the presentation's background through it) and master
+        // items.
+        None => {
+            p.layers.clear();
+            if p.bg.is_none() {
+                p.bg = Some(crate::model::Rgba::CLEAR);
+            }
+        }
+        // A layer alone on clear paper, so it lays over the paper and the layers under it (with
+        // no paper of its own, the chequered «transparent» one would cover them).
         Some(id) => {
             p.layers.retain(|l| l.id == id);
             for l in &mut p.layers {
                 l.visible = true;
             }
-            p.bg = None;
+            p.bg = Some(crate::model::Rgba::CLEAR);
             p.master = None;
         }
     }
@@ -141,8 +182,15 @@ impl App {
         }
         let scale = (side / pg.w.max(pg.h).max(1.0)).min(4.0);
         let c = crate::render::Ctx { doc: &tab.doc, fonts: &self.fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(page as u32 + 1)), grid: None, stitches: false };
+        // Each part with the colours the Lienzo shows.
         let tex = |p: &Page, name: String| -> Option<egui::TextureHandle> {
-            let pm = crate::render::render_page_image(&c, p, scale, true)?;
+            let (w, h) = (((p.w * scale).round() as u32).max(1), ((p.h * scale).round() as u32).max(1));
+            let mut pm = tiny_skia::Pixmap::new(w, h)?;
+            as_on_lienzo(tab, &mut pm, |pm| {
+                if let Some(drawn) = crate::render::render_page_image(&c, p, scale, true) {
+                    *pm = drawn;
+                }
+            });
             let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
             Some(ctx.load_texture(name, img, egui::TextureOptions::LINEAR))
         };
@@ -157,12 +205,23 @@ impl App {
     pub(crate) fn deck_compose(&self, d: &Deck, f: &DeckFrame, w: u32, h: u32) -> Option<tiny_skia::Pixmap> {
         compose(self.tab()?, &self.fonts, d, f, w, h)
     }
+
+    /// The same, without the layers that come in with an effect of their own (`skip_fx`: the
+    /// view on its way, before they come in).
+    pub(crate) fn deck_compose_with(&self, d: &Deck, f: &DeckFrame, w: u32, h: u32, skip_fx: bool) -> Option<tiny_skia::Pixmap> {
+        compose_with(self.tab()?, &self.fonts, d, f, w, h, skip_fx)
+    }
 }
 
 /// View `f` of the document in `tab` drawn whole, `w` × `h` pixels, on the presentation's
 /// background: the paper and master items through its camera, then each layer it shows with its
 /// own zoom and place.
 pub fn compose(tab: &crate::app::DocTab, fonts: &crate::text::FontDb, d: &Deck, f: &DeckFrame, w: u32, h: u32) -> Option<tiny_skia::Pixmap> {
+    compose_with(tab, fonts, d, f, w, h, false)
+}
+
+/// `compose`; `skip_fx` leaves out the layers that come in with an effect of their own.
+pub fn compose_with(tab: &crate::app::DocTab, fonts: &crate::text::FontDb, d: &Deck, f: &DeckFrame, w: u32, h: u32, skip_fx: bool) -> Option<tiny_skia::Pixmap> {
     let page = f.page.min(tab.doc.pages.len().saturating_sub(1));
     let pg = tab.doc.pages.get(page)?;
     let mut pm = tiny_skia::Pixmap::new(w.max(2), h.max(2))?;
@@ -170,13 +229,19 @@ pub fn compose(tab: &crate::app::DocTab, fonts: &crate::text::FontDb, d: &Deck, 
     let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, h as f32));
     let cam = Cam::of(f).to_screen(r, d.aspect);
     let c = crate::render::Ctx { doc: &tab.doc, fonts, layouts: &tab.layouts, outline: false, draft: false, page_number: std::cell::Cell::new(Some(page as u32 + 1)), grid: None, stitches: false };
-    crate::render::render_page(&c, &page_part(pg, None), &mut pm, cam, true);
-    for l in &pg.layers {
-        let vl = f.layer(l.id, l.visible);
-        if vl.visible {
-            crate::render::render_page(&c, &page_part(pg, Some(l.id)), &mut pm, cam * layer_xf(&vl, anchor(l, pg)), true);
+    // The paper and every layer it shows, with the colours the Lienzo shows, over the
+    // presentation's background (a colour of the presentation, as it is).
+    let mut art = tiny_skia::Pixmap::new(w.max(2), h.max(2))?;
+    as_on_lienzo(tab, &mut art, |art| {
+        crate::render::render_page(&c, &page_part(pg, None), art, cam, true);
+        for l in &pg.layers {
+            let vl = f.layer(l.id, l.visible);
+            if vl.visible && !(skip_fx && !vl.effect.is_none()) {
+                crate::render::render_page(&c, &page_part(pg, Some(l.id)), art, cam * layer_xf(&vl, anchor(l, pg)), true);
+            }
         }
-    }
+    });
+    pm.draw_pixmap(0, 0, art.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
     Some(pm)
 }
 
@@ -196,6 +261,35 @@ fn quad(p: &egui::Painter, tex: &egui::TextureHandle, xf: Affine, w: f64, h: f64
     }
     mesh.indices.extend([0, 1, 2, 0, 2, 3]);
     p.add(egui::Shape::mesh(mesh));
+}
+
+/// What a layer's effect does at one moment: its change of place (Lienzo units), how much of it
+/// shows, the part of its box uncovered (fractions) and its box.
+pub type LayerNow = (Affine, f32, [f64; 4], kurbo::Rect);
+
+/// A look drawn through its camera into `rect` with its layers coming in: `fx` says, for a layer,
+/// what its effect does now (none: as it rests).
+pub fn draw_look_fx(p: &egui::Painter, rect: Rect, look: &Look, aspect: f64, t: &Texes, fx: &dyn Fn(u64) -> Option<LayerNow>) {
+    let xf = look.cam.to_screen(rect, aspect);
+    quad(p, &t.base, xf, t.w, t.h, 1.0);
+    for (id, lxf, a) in &look.layers {
+        let Some((_, tex)) = t.layers.iter().find(|(i, _)| i == id) else { continue };
+        match fx(*id) {
+            Some((m, alpha, part, b)) => {
+                let all = xf * *lxf;
+                if part == [0.0, 0.0, 1.0, 1.0] {
+                    quad(p, tex, all * m, t.w, t.h, a * alpha);
+                } else {
+                    // Only the part of its box uncovered so far.
+                    let shown = kurbo::Rect::new(b.x0 + b.width() * part[0], b.y0 + b.height() * part[1], b.x0 + b.width() * part[2], b.y0 + b.height() * part[3]);
+                    let s = all.transform_rect_bbox(shown);
+                    let clip = p.clip_rect().intersect(Rect::from_min_max(Pos2::new(s.x0 as f32, s.y0 as f32), Pos2::new(s.x1 as f32, s.y1 as f32)));
+                    quad(&p.with_clip_rect(clip), tex, all * m, t.w, t.h, a * alpha);
+                }
+            }
+            None => quad(p, tex, xf * *lxf, t.w, t.h, *a),
+        }
+    }
 }
 
 /// A look drawn through its camera into `rect` (the painter clips it), at `alpha`.
@@ -236,9 +330,23 @@ pub fn viewer_frame(canvas: Rect, aspect: f64) -> Rect {
 }
 
 impl App {
-    /// Whether the Lienzo's place shows the chosen view (Deck, the Vistas tool).
+    /// Whether the Lienzo's place shows the chosen view (Deck: the Vistas tool, and Mano and Zoom
+    /// while a view is chosen, which move and zoom the Lienzo through it).
     pub(crate) fn deck_viewer_on(&self) -> bool {
-        self.persona == crate::app::Persona::Deck && self.tool() == crate::tools::Tool::Deck && self.deck_show.is_none()
+        if self.persona != crate::app::Persona::Deck || self.deck_show.is_some() {
+            return false;
+        }
+        match self.tool() {
+            crate::tools::Tool::Deck => true,
+            crate::tools::Tool::Hand | crate::tools::Tool::Zoom => self.viewed().is_some(),
+            _ => false,
+        }
+    }
+
+    /// The layer the viewer moves and zooms now: the one chosen in «Capas» with the Vistas tool;
+    /// with Mano and Zoom, none (the whole Lienzo through the view).
+    fn moved_layer(&self) -> Option<u64> {
+        (self.tool() == crate::tools::Tool::Deck).then(chosen_layer).flatten()
     }
 
     /// The chosen view (its number, a copy of it, its Lienzo and the presentation).
@@ -272,20 +380,22 @@ impl App {
         draw_look(&painter.with_clip_rect(frame.intersect(view)), frame, &look, d.aspect, &t, 1.0);
         painter.rect_stroke(frame, 0.0, egui::Stroke::new(1.5, pal.accent), egui::StrokeKind::Outside);
         let name = if f.name.trim().is_empty() { format!("Vista {}", i + 1) } else { f.name.clone() };
-        let what = match chosen_layer().and_then(|id| pg.layers.iter().find(|l| l.id == id)) {
+        let what = match self.moved_layer().and_then(|id| pg.layers.iter().find(|l| l.id == id)) {
             Some(l) => format!("{} · capa «{}»", name, l.name),
             None => name,
         };
         painter.text(Pos2::new(frame.left(), frame.top() - 10.0), egui::Align2::LEFT_BOTTOM, what, egui::FontId::proportional(12.5), pal.muted);
     }
 
-    /// A press in the viewer: a drag moves the chosen layer within the view, or the whole view.
-    pub(crate) fn deck_viewer_press(&mut self, pos: Pos2) -> bool {
+    /// A press in the viewer: a drag moves the chosen layer within the view, or the whole view;
+    /// `whole` (Mano, or Space held) the whole Lienzo through the view, whatever is chosen.
+    pub(crate) fn deck_viewer_press(&mut self, pos: Pos2, whole: bool) -> bool {
         if !self.deck_viewer_on() {
             return false;
         }
         let Some((i, f, _, _)) = self.viewed() else { return true };
-        self.drag = match chosen_layer() {
+        let layer = if whole { None } else { self.moved_layer() };
+        self.drag = match layer {
             Some(layer) => {
                 let shown = self.tab().and_then(|t| t.doc.pages.get(f.page)).and_then(|pg| pg.layers.iter().find(|l| l.id == layer)).is_some_and(|l| l.visible);
                 let vl = f.layer(layer, shown);
@@ -293,6 +403,27 @@ impl App {
             }
             None => crate::tools::Drag::DeckPan { index: i, start: pos, cx: f.cx, cy: f.cy },
         };
+        true
+    }
+
+    /// Zoom clicked in the viewer: the Lienzo closer through the view (`out`, ⌥: farther), the
+    /// point clicked staying where it is.
+    pub(crate) fn deck_viewer_zoom(&mut self, pos: Pos2, out: bool) -> bool {
+        if !self.deck_viewer_on() {
+            return false;
+        }
+        let Some((i, f, _, d)) = self.viewed() else { return true };
+        let at = self.viewer_xf(&f, d.aspect).inverse() * Point::new(pos.x as f64, pos.y as f64);
+        let k = if out { 1.25 } else { 0.8 };
+        self.edit("Zoom de la vista", |t| {
+            if let Some(f) = t.doc.deck.as_deref_mut().and_then(|dk| dk.frames.get_mut(i)) {
+                let w = (f.w * k).clamp(4.0, 1.0e6);
+                let r = w / f.w;
+                f.cx = at.x + (f.cx - at.x) * r;
+                f.cy = at.y + (f.cy - at.y) * r;
+                f.w = w;
+            }
+        });
         true
     }
 
@@ -355,7 +486,7 @@ impl App {
         let (mx, my) = to_lienzo(scroll);
         let pointer = hover.map(|h| inv * Point::new(h.x as f64, h.y as f64)).unwrap_or(Point::new(f.cx, f.cy));
         let z = zdelta as f64;
-        match chosen_layer() {
+        match self.moved_layer() {
             Some(id) => {
                 let shown = self.tab().and_then(|t| t.doc.pages.get(page)).and_then(|pg| pg.layers.iter().find(|l| l.id == id)).is_some_and(|l| l.visible);
                 self.live_edit("Zoom de la capa en la vista", |t| {
@@ -451,13 +582,44 @@ impl App {
         }
         for (id, name, shown) in &layers {
             let mut vl = f.layer(*id, *shown);
-            let (picked, changed) = row(ui, name, chosen == Some(*id), &mut vl.zoom, Some(&mut vl.visible));
+            // A layer that comes in with an effect says so after its name.
+            let label = if vl.effect.is_none() { name.clone() } else { format!("{name}  ✦") };
+            let (picked, changed) = row(ui, &label, chosen == Some(*id), &mut vl.zoom, Some(&mut vl.visible));
             if picked {
                 choose_layer(if chosen == Some(*id) { None } else { Some(*id) });
             }
             if changed {
                 *f.layer_mut(*id, *shown) = vl;
             }
+        }
+        // The chosen layer's own display effect: how it comes in when the view is shown, apart
+        // from the view's transition (asked for on 2026-12-24).
+        let now = chosen_layer().and_then(|id| layers.iter().find(|(l, ..)| *l == id).map(|(l, _, s)| (*l, *s)));
+        ui.add_space(4.0);
+        ui.add_enabled_ui(now.is_some(), |ui| {
+            ui.horizontal(|ui| {
+                crate::theme::fit_label(ui, 52.0, "Efecto");
+                let cur = now.map(|(id, shown)| f.layer(id, shown).effect).unwrap_or_default();
+                let mut picked = None;
+                crate::theme::combo("deck-layer-fx").width((ui.available_width() - 4.0).max(110.0)).height(460.0).selected_text(cur.name()).show_ui(ui, |ui| {
+                    for (k, fx) in crate::deck::LayerFx::ALL.iter().enumerate() {
+                        if k == 1 {
+                            ui.separator();
+                        }
+                        if ui.selectable_label(cur == *fx, fx.name()).clicked() {
+                            picked = Some(*fx);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Cómo entra la capa elegida al mostrarse la vista,\naparte de la transición de la vista");
+                if let (Some(fx), Some((id, shown))) = (picked, now) {
+                    f.layer_mut(id, shown).effect = fx;
+                }
+            });
+        });
+        if now.is_none() {
+            crate::theme::note(ui, "Elige una capa en la lista para darle un efecto.");
         }
     }
 }

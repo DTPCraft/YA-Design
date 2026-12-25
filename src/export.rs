@@ -764,8 +764,28 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
         Kind::Text(t) => {
             let Some(fl) = tab.layouts.get(&t.story).and_then(|l| l.frame(n.id)) else { return };
             out.push_str(&format!("<g id=\"{}\"{style}>", xml(&n.name)));
-            // A contour round the letters: outside steps behind them, inside ones over them.
-            let contour = n.vfx.contour.as_ref().map(|c| (c.dir == 0, crate::contour::text_page_steps(fl, c, t.xf.a())));
+            let rect = kurbo::Rect::new(0.0, 0.0, t.w, t.h);
+            // Its frame: «Fondo marco 1» (with its opacity and blend mode), the backgrounds over
+            // it, and its stroke (text on a path: the path's).
+            let frame_path = match &t.opts.path {
+                Some(tp) => tp.path.to_bez(),
+                None => kurbo::Shape::to_path(&rect, 0.1),
+            };
+            let frame_path = if n.vfx.warps() { n.vfx.warp_path(&frame_path, rect) } else { frame_path };
+            let fd = bez_d(&frame_path);
+            if !t.fill.is_none() {
+                let fill = paint_attr(&t.fill, rect, defs, next, "fill");
+                out.push_str(&format!("<path transform=\"{}\" d=\"{fd}\" {fill} stroke=\"none\"{}/>", affine_attr(t.xf.a()), mix_attrs(Mix { opacity: n.fill_opacity, blend: n.fill_blend, blur: 0.0 })));
+            }
+            for back in &t.opts.backs {
+                if !back.is_none() {
+                    let fill = paint_attr(back, rect, defs, next, "fill");
+                    out.push_str(&format!("<path transform=\"{}\" d=\"{fd}\" {fill} stroke=\"none\"/>", affine_attr(t.xf.a())));
+                }
+            }
+            // A contour round the letters (bent with them): outside steps behind them, inside
+            // ones over them.
+            let contour = n.vfx.contour.as_ref().map(|c| (c.dir == 0, crate::contour::text_page_steps_of(fl, n, rect, c, t.xf.a())));
             let contour_svg = |steps: &Vec<(kurbo::BezPath, Option<Rgba>, Option<Rgba>)>| -> String {
                 steps
                     .iter()
@@ -779,11 +799,24 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
                 out.push_str(&contour_svg(steps));
             }
             // Bent by an envelope, a perspective or a warp: every letter bent with its box.
-            let rect = kurbo::Rect::new(0.0, 0.0, t.w, t.h);
             let bend = n.vfx.warps().then_some((&n.vfx, rect));
             // An extrusion behind the letters.
             svg_text_extrusion(n, fl, rect, t.xf.a(), false, out, defs, next);
-            for g in &fl.glyphs {
+            // «Relleno texto 1»: with its opacity and blend mode; a paint of its own over all the
+            // letters (bent with them), else each letter in its colour.
+            let lmix = mix_attrs(t.opts.letters_mix);
+            if !lmix.is_empty() {
+                out.push_str(&format!("<g{lmix}>"));
+            }
+            if let Some(p) = &t.opts.letters_paint {
+                let letters = crate::textfx::letters(fl, n, rect);
+                if !letters.elements().is_empty() {
+                    let lb = kurbo::Shape::bounding_box(&letters);
+                    let fill = paint_attr(p, lb, defs, next, "fill");
+                    out.push_str(&format!("<path transform=\"{}\" d=\"{}\" {fill} stroke=\"none\"/>", affine_attr(t.xf.a()), bez_d(&letters)));
+                }
+            }
+            for g in fl.glyphs.iter().filter(|_| t.opts.letters_paint.is_none()) {
                 let Some(p) = g.font.glyph_path(g.gid) else { continue };
                 let mut b = kurbo::BezPath::new();
                 for seg in p.segments() {
@@ -805,6 +838,9 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
                 }
                 out.push_str(&format!("<path transform=\"{}\" d=\"{}\" fill=\"{h}\" fill-opacity=\"{a:.3}\"/>", affine_attr(crate::text::glyph_affine(t.xf.a(), g)), bez_d(&b)));
             }
+            if !lmix.is_empty() {
+                out.push_str("</g>");
+            }
             // The letters' own strokes, over them.
             svg_letter_strokes(fl, t.xf.a(), bend, out, defs, next);
             // Fills and strokes added over the letters (bent with them).
@@ -818,6 +854,10 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
             }
             // An extrusion in front of the letters, and a bevel round them.
             svg_text_extrusion(n, fl, rect, t.xf.a(), true, out, defs, next);
+            if t.stroke.visible() {
+                let stroke = stroke_attrs(&t.stroke, rect, defs, next);
+                out.push_str(&format!("<path transform=\"{}\" d=\"{fd}\" fill=\"none\" {stroke}/>", affine_attr(t.xf.a())));
+            }
             out.push_str("</g>");
         }
         Kind::Pixel(p) => {
@@ -1037,19 +1077,34 @@ fn svg_chart_prims<'a>(prims: impl Iterator<Item = &'a crate::chart::Prim>, colo
 
 /// An object's fills and strokes added in Appearance, over its own, as more paths.
 fn svg_appearance(n: &Node, d: &str, bbox: kurbo::Rect, xf: Affine, out: &mut String, defs: &mut String, next: &mut usize) {
-    for a in &n.appearance {
+    for (k, a) in n.appearance.iter().enumerate() {
+        // Each with its own opacity and blend mode.
+        let mix = mix_attrs(n.mix_of(k));
         match a {
             Appearance::Fill(p) => {
                 let fill = paint_attr(p, bbox, defs, next, "fill");
-                out.push_str(&format!("<path transform=\"{}\" d=\"{d}\" {fill} stroke=\"none\" fill-rule=\"evenodd\"/>", affine_attr(xf)));
+                out.push_str(&format!("<path transform=\"{}\" d=\"{d}\" {fill} stroke=\"none\" fill-rule=\"evenodd\"{mix}/>", affine_attr(xf)));
             }
             Appearance::Stroke(st) if st.visible() => {
                 let stroke = stroke_attrs(st, bbox, defs, next);
-                out.push_str(&format!("<path transform=\"{}\" d=\"{d}\" fill=\"none\" {stroke}/>", affine_attr(xf)));
+                out.push_str(&format!("<path transform=\"{}\" d=\"{d}\" fill=\"none\" {stroke}{mix}/>", affine_attr(xf)));
             }
             _ => {}
         }
     }
+}
+
+/// A fill's or a stroke's own opacity and blend mode as SVG attributes (with a space before
+/// them), or nothing when it has neither.
+fn mix_attrs(m: Mix) -> String {
+    let mut s = String::new();
+    if m.opacity < 0.999 {
+        s.push_str(&format!(" opacity=\"{:.3}\"", m.opacity.clamp(0.0, 1.0)));
+    }
+    if m.blend != Blend::Normal {
+        s.push_str(&format!(" style=\"mix-blend-mode:{}\"", css_blend(m.blend)));
+    }
+    s
 }
 
 fn xml(s: &str) -> String {

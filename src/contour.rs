@@ -116,6 +116,40 @@ pub fn draw_text(target: &mut tiny_skia::Pixmap, fl: &crate::text::FrameLayout, 
     draw_steps(target, &local, colour, None, 0.0, c, a, clip, behind);
 }
 
+/// A text's letters as one outline (its own units), bent as they're drawn when an envelope, a
+/// perspective or a warp bends the text, and their colour.
+pub fn text_outline_of(fl: &crate::text::FrameLayout, n: &Node, rect: kurbo::Rect) -> (BezPath, Option<Rgba>) {
+    (crate::textfx::letters(fl, n, rect), fl.glyphs.first().map(|g| g.color))
+}
+
+/// Draws a bent text's contour round its letters as they're bent (asked for on 2026-12-24: a
+/// warp no longer loses the Silueta): `behind` the outside steps, else the inside ones.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_text_bent(target: &mut tiny_skia::Pixmap, n: &Node, fl: &crate::text::FrameLayout, rect: kurbo::Rect, c: &Contour, a: Affine, clip: Option<&tiny_skia::Mask>, behind: bool) {
+    if (c.dir == 0) != behind {
+        return;
+    }
+    let (local, colour) = text_outline_of(fl, n, rect);
+    draw_steps(target, &local, colour, None, 0.0, c, a, clip, behind);
+}
+
+/// A text's contour steps as page paths with their colours (for PDF and SVG), round its letters
+/// as they're drawn (bent with the text when it is).
+pub fn text_page_steps_of(fl: &crate::text::FrameLayout, n: &Node, rect: kurbo::Rect, c: &Contour, a: Affine) -> Vec<(BezPath, Option<Rgba>, Option<Rgba>)> {
+    let (local, colour) = text_outline_of(fl, n, rect);
+    let st = steps(&local, c);
+    let cols = colours_between(colour, None, c, st.len());
+    let order: Vec<usize> = if c.dir == 0 { (0..st.len()).rev().collect() } else { (0..st.len()).collect() };
+    order
+        .into_iter()
+        .map(|i| {
+            let mut p = st[i].clone();
+            p.apply_affine(a);
+            (p, cols[i].0, cols[i].1)
+        })
+        .collect()
+}
+
 /// A text's contour steps as page paths with their colours (for PDF and SVG), as `page_steps`.
 pub fn text_page_steps(fl: &crate::text::FrameLayout, c: &Contour, a: Affine) -> Vec<(BezPath, Option<Rgba>, Option<Rgba>)> {
     let (local, colour) = text_outline(fl);
@@ -367,7 +401,10 @@ pub fn outer_box(n: &Node, c: &Contour) -> Option<kurbo::Rect> {
         }
         Kind::Text(t) => {
             let r = reach(c);
-            Some(kurbo::Rect::new(0.0, 0.0, t.w, t.h).inflate(r, r))
+            // Bent: round the box as it's bent.
+            let b = kurbo::Rect::new(0.0, 0.0, t.w, t.h);
+            let b = if n.vfx.warps() { n.vfx.warped_box(b) } else { b };
+            Some(b.inflate(r, r))
         }
         _ => None,
     }

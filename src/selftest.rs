@@ -3187,6 +3187,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (n, ok) in crate::optkern::selftest_checks(fonts) { check(&n, ok, r); } // optical kerning
     for (n, ok) in crate::tools::bake_checks() { check(&n, ok, r); } // artistic text scaled: its size
     for (n, ok) in crate::chart::legend_checks(fonts) { check(&n, ok, r); } // the legend's places
+    for (n, ok) in crate::pedidos1224::selftest_checks(fonts) { check(&n, ok, r); } // 24 Dec, second round
     for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
     for (n, ok) in crate::graphplus::test::selftest_checks(fonts) { check(&n, ok, r); }

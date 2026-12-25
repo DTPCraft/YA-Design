@@ -95,6 +95,46 @@ impl App {
                 }
                 self.deck_sel = Some(2);
             }
+            // m2-deck-mano: Mano with a view chosen, the Lienzo moved through it.
+            40 if h == "deck-mano" => {
+                self.set_tool(crate::tools::Tool::Hand);
+                if let Some(t) = self.tab() {
+                    let page = t.page;
+                    let p = kurbo::Point::new(200.0, 200.0);
+                    if self.deck_press(page, p, true) {
+                        let ai = self.active;
+                        let pos = crate::canvas::page_to_screen(&self.docs[ai], self.canvas_rect, page, p);
+                        let pan = match &self.drag {
+                            crate::tools::Drag::DeckPan { index, start, cx, cy } => Some((*index, *start, *cx, *cy)),
+                            _ => None,
+                        };
+                        if let Some((index, start, cx, cy)) = pan {
+                            self.deck_viewer_drag(index, pos + eframe::egui::vec2(-120.0, -40.0), start, None, (cx, cy));
+                        }
+                        self.drag = crate::tools::Drag::None;
+                    }
+                }
+            }
+            // m2-deck-show: the presentation itself, in this window (as where there's one window),
+            // its view's layers coming in with effects of their own.
+            40 if h == "deck-show" => {
+                if let Some(d) = self.tab_mut().and_then(|t| t.doc.deck.as_deref_mut()) {
+                    for f in &mut d.frames {
+                        f.transition = crate::deck::Transition::Cut;
+                    }
+                }
+                let ids: Vec<(u64, bool)> = self.tab().and_then(|t| t.doc.pages.first()).map(|pg| pg.layers.iter().map(|l| (l.id, l.visible)).collect()).unwrap_or_default();
+                if let Some(f) = self.tab_mut().and_then(|t| t.doc.deck.as_deref_mut()).and_then(|d| d.frames.get_mut(2)) {
+                    for (k, (id, shown)) in ids.iter().enumerate() {
+                        f.layer_mut(*id, *shown).effect = if k % 2 == 0 { crate::deck::LayerFx::Spin } else { crate::deck::LayerFx::FromLeft };
+                    }
+                }
+                self.deck_start(2);
+                if let Some(s) = self.deck_show.as_mut() {
+                    s.more.window = false;
+                    s.more.presenter = false;
+                }
+            }
             40 => {
                 let start = match h {
                     "deck-console" => 1,

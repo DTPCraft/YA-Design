@@ -304,7 +304,7 @@ pub fn deform_options(ui: &mut egui::Ui, _pal: &crate::theme::Pal, v: &mut Vecto
 /// The extrusion's options: its kind, depth,
 /// direction and far face, its colour (one, the object's or shaded), the light and a bevel.
 pub fn extrude_options(ui: &mut egui::Ui, pal: &crate::theme::Pal, ex: &mut Option<Extrude>) {
-    use crate::theme::{pslider, segmented};
+    use crate::theme::{num_row, segmented, Tip};
     use eframe::egui::RichText;
     let mut on = ex.is_some();
     crate::theme::checkbox(ui, &mut on, RichText::new("Extruir el objeto").size(12.0));
@@ -326,9 +326,10 @@ pub fn extrude_options(ui: &mut egui::Ui, pal: &crate::theme::Pal, ex: &mut Opti
         e.front = EXTRUDE_KINDS[kind].1;
         e.base = EXTRUDE_KINDS[kind].2;
     }
-    pslider(ui, "Profundidad", &mut e.depth, 0.0..=1000.0, " pt", 1, false);
-    pslider(ui, "Dirección", &mut e.angle, -180.0..=180.0, "°", 0, false).tip("Hacia dónde va el fondo (0°: a la derecha, 90°: abajo)");
-    pslider(ui, "Tamaño del fondo", &mut e.base, 0.0..=300.0, " %", 0, false).tip("Menos de 100 %: se estrecha hacia el punto de fuga; más: se ensancha");
+    // Number fields (no sliders).
+    num_row(ui, "Profundidad", &mut e.depth, 0.0..=1000.0, " pt", 1);
+    num_row(ui, "Dirección", &mut e.angle, -180.0..=180.0, "°", 0).tip("Hacia dónde va el fondo (0°: a la derecha, 90°: abajo)");
+    num_row(ui, "Tamaño del fondo", &mut e.base, 0.0..=300.0, " %", 0).tip("Menos de 100 %: se estrecha hacia el punto de fuga; más: se ensancha");
     crate::theme::checkbox(ui, &mut e.open_base, RichText::new("Fondo sin relleno").size(12.0)).tip("La extrusión llega hasta un fondo abierto: sus caras acaban en un borde y se ve su interior");
     crate::theme::section_title(ui, pal, "Color");
     segmented(ui, pal, &mut e.color_mode, &[(0, "Sólido"), (1, "Del objeto"), (2, "Sombreado")], w);
@@ -343,17 +344,17 @@ pub fn extrude_options(ui: &mut egui::Ui, pal: &crate::theme::Pal, ex: &mut Opti
         }
     });
     crate::theme::section_title(ui, pal, "Luz");
-    pslider(ui, "Desde", &mut e.light, 0.0..=360.0, "°", 0, false).tip("De dónde viene la luz que aclara y oscurece las caras");
+    num_row(ui, "Desde", &mut e.light, 0.0..=360.0, "°", 0).tip("De dónde viene la luz que aclara y oscurece las caras");
     let mut p = e.power * 100.0;
-    if pslider(ui, "Intensidad", &mut p, 0.0..=100.0, " %", 0, false).changed() {
+    if num_row(ui, "Intensidad", &mut p, 0.0..=100.0, " %", 0).changed() {
         e.power = p / 100.0;
     }
     let mut s = e.shade * 100.0;
-    if pslider(ui, "Sombreado de las caras", &mut s, 0.0..=100.0, " %", 0, false).changed() {
+    if num_row(ui, "Sombreado de las caras", &mut s, 0.0..=100.0, " %", 0).changed() {
         e.shade = s / 100.0;
     }
     crate::theme::section_title(ui, pal, "Bisel");
-    pslider(ui, "Ancho del bisel", &mut e.bevel, 0.0..=60.0, " pt", 1, false).tip("Un chaflán alrededor de la cara del objeto, iluminado como las caras");
+    num_row(ui, "Ancho del bisel", &mut e.bevel, 0.0..=60.0, " pt", 1).tip("Un chaflán alrededor de la cara del objeto, iluminado como las caras");
     crate::theme::note(ui, "Con la herramienta Extrusión, en el Lienzo: el tirador del fondo da la profundidad y la dirección, y el de su esquina, el tamaño del fondo. Con trazado se extruye su borde exterior.");
 }
 
@@ -648,31 +649,6 @@ pub fn apply_fade(layer: &mut Pixmap, f: &Fade, bx: Rect, a: Affine) {
             let k = o.clamp(0.0, 1.0);
             let m = |c: u8| (c as f32 * k + 0.5) as u8;
             pixels[i] = tiny_skia::PremultipliedColorU8::from_rgba(m(px.red()), m(px.green()), m(px.blue()), m(px.alpha())).unwrap_or(px);
-        }
-    }
-}
-
-/// A text frame's glyphs as outlines bent by the envelope or perspective of its box.
-pub fn draw_warped_glyphs(target: &mut Pixmap, fl: &crate::text::FrameLayout, vfx: &VectorFx, bx: Rect, fx: Affine, clip: Option<&Mask>) {
-    let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
-    for g in &fl.glyphs {
-        let Some(gp) = g.font.glyph_path(g.gid) else { continue };
-        let mut b = crate::strokes::skia_to_bez(&gp);
-        b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
-        let warped = vfx.warp_path(&b, bx);
-        if let Some(sp) = to_skia_path(&warped) {
-            paint.set_color(skia_color(g.color));
-            target.fill_path(&sp, &paint, FillRule::Winding, skia_xf(fx), clip);
-        }
-    }
-    // The letters' own strokes, bent with them.
-    crate::render::draw_letter_strokes(target, fl, fx, clip, Some(&|l: &BezPath| vfx.warp_path(l, bx)));
-    for d in &fl.decos {
-        let r = Rect::new(d.x0, d.y - d.thick / 2.0, d.x1, d.y + d.thick / 2.0);
-        let warped = vfx.warp_path(&kurbo::Shape::to_path(&r, 0.1), bx);
-        if let Some(sp) = to_skia_path(&warped) {
-            paint.set_color(skia_color(d.color));
-            target.fill_path(&sp, &paint, FillRule::Winding, skia_xf(fx), clip);
         }
     }
 }

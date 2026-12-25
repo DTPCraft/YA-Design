@@ -632,6 +632,11 @@ impl App {
         }
         match pick {
             LookPick::TextInk => {
+                // A paint of its own over all the letters (a gradient, a pattern…), else their
+                // colour.
+                if let Some(p) = &t.opts.letters_paint {
+                    return Some((id, pick, p.clone()));
+                }
                 let ink = self.tab()?.doc.story(t.story).and_then(|s| s.paras.first()).and_then(|p| p.runs.first()).map(|r| r.fmt.color).unwrap_or(Rgba::BLACK);
                 Some((id, pick, if ink.a <= 0.0 { Paint::None } else { Paint::Solid(ink) }))
             }
@@ -687,13 +692,31 @@ impl App {
     /// background.
     pub(crate) fn set_text_fill(&mut self, id: u64, pick: LookPick, p: Paint) {
         match pick {
-            LookPick::TextInk => {
-                // None: the letters keep their colour, with no opacity (no ink).
+            // One colour or none: the letters' own colour (none: no opacity, no ink), and no
+            // paint over them any more.
+            LookPick::TextInk if matches!(p, Paint::Solid(_) | Paint::None) => {
                 let c = match &p {
-                    Paint::None => Rgba { a: 0.0, ..self.text_ink(id).unwrap_or(Rgba::BLACK) },
-                    other => other.main_color().unwrap_or(Rgba::BLACK),
+                    Paint::Solid(c) => *c,
+                    _ => Rgba { a: 0.0, ..self.text_ink(id).unwrap_or(Rgba::BLACK) },
                 };
                 self.format_text_with("Color de texto", &move |f| f.color = c, true);
+                let painted = self.tab().and_then(|t| t.doc.get(id)).is_some_and(|n| matches!(&n.kind, Kind::Text(t) if t.opts.letters_paint.is_some()));
+                if painted {
+                    self.live_edit("Color de texto", |t| {
+                        if let Some(Kind::Text(tx)) = t.doc.get_mut(id).map(|n| &mut n.kind) {
+                            tx.opts.letters_paint = None;
+                        }
+                    });
+                }
+            }
+            // Any other kind (a gradient, a pattern, a texture…): over all the letters, in place
+            // of their colours.
+            LookPick::TextInk => {
+                self.live_edit("Relleno de texto", |t| {
+                    if let Some(Kind::Text(tx)) = t.doc.get_mut(id).map(|n| &mut n.kind) {
+                        tx.opts.letters_paint = Some(p.clone());
+                    }
+                });
             }
             LookPick::Back(k) => {
                 self.live_edit("Fondo del marco", |t| {
@@ -779,32 +802,24 @@ impl App {
         let fill = fill.clone();
         let mut p = fill.clone();
         let mut kind = fill_kind(&p);
-        // A text's letters' own colour is one colour or none: the other kinds go on a fill over
-        // the letters («Relleno de texto»), so they're dimmed for it.
-        let only_flat = matches!(self.text_fill_target(), Some((_, LookPick::TextInk, _)));
-        // A text's fills can be «Ningún color» in the Color palette.
+        // A text's fills (its letters', those over them, its frame's) can be «Ningún color» in
+        // the Color palette, in every colour field of every kind of fill.
         let none_ok = self.text_fill_chosen();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
             for (i, name) in FILL_KINDS.iter().enumerate() {
-                let usable = !only_flat || i <= 1;
                 let preview = convert(&fill, i);
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(48.0, 46.0), if usable { egui::Sense::click() } else { egui::Sense::hover() });
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(48.0, 46.0), egui::Sense::click());
                 let on = kind == i;
                 if on {
                     ui.painter().rect_filled(r, 6.0, pal.sel);
-                } else if resp.hovered() && usable {
+                } else if resp.hovered() {
                     ui.painter().rect_filled(r, 6.0, pal.hover);
                 }
                 let chip = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 15.0), Vec2::new(26.0, 20.0));
-                let mut painter = ui.painter().clone();
-                if !usable {
-                    painter.multiply_opacity(0.35);
-                }
-                crate::theme::paint_chip(&painter, chip, &preview, 4.0);
-                painter.text(egui::pos2(r.center().x, r.bottom() - 9.0), egui::Align2::CENTER_CENTER, *name, egui::FontId::proportional(9.5), if on { pal.ink } else { pal.muted });
-                let resp = if usable { resp.tip(*name) } else { resp.tip("Para las letras: añade un «Relleno de texto»") };
-                if resp.clicked() && !on && usable {
+                crate::theme::paint_chip(ui.painter(), chip, &preview, 4.0);
+                ui.painter().text(egui::pos2(r.center().x, r.bottom() - 9.0), egui::Align2::CENTER_CENTER, *name, egui::FontId::proportional(9.5), if on { pal.ink } else { pal.muted });
+                if resp.tip(*name).clicked() && !on {
                     kind = i;
                 }
             }
@@ -858,7 +873,7 @@ impl App {
                                     if sel == Some((c, r)) {
                                         ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(2.0, pal.accent);
                                     }
-                                    color_button(ui, &mut col)
+                                    if none_ok { crate::colorui::edit_or_none(ui, &mut col) } else { color_button(ui, &mut col) }
                                 });
                                 if resp.inner {
                                     m.colors[k] = col;
@@ -872,7 +887,8 @@ impl App {
                         ui.label("Nodo elegido");
                         let k = r * m.cols + c;
                         let mut col = m.colors[k];
-                        if color_button(ui, &mut col) {
+                        let changed = if none_ok { crate::colorui::edit_or_none(ui, &mut col) } else { color_button(ui, &mut col) };
+                        if changed {
                             m.colors[k] = col;
                         }
                     });
@@ -2262,8 +2278,9 @@ impl App {
                 section(ui, &pal, "Posición y tamaño", None, |ui| self.panel_transform(ui));
             }
             // The knife has nothing to set (a drag cuts straight, with ⌥ freehand, as its help
-            // says), so no empty card; the eraser its nib.
-            Tool::Knife => {}
+            // says), so no empty card; the eraser its nib. Nor Deck's Vistas (its cards are
+            // above).
+            Tool::Knife | Tool::Deck => {}
             Tool::VEraser => self.eraser_options(ui),
             Tool::Contour => self.contour_options(ui),
             Tool::ShapeBuilder => self.shape_builder_options(ui),

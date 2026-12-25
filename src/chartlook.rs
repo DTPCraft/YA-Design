@@ -205,7 +205,7 @@ impl App {
         }
     }
 
-    fn look_edit(&mut self, id: u64, label: &str, live: bool, f: impl FnOnce(&mut Chart)) {
+    pub(crate) fn look_edit(&mut self, id: u64, label: &str, live: bool, f: impl FnOnce(&mut Chart)) {
         let g = |t: &mut crate::app::DocTab| {
             if let Some(c) = crate::chartui::chart_mut(t, id) {
                 f(c);
@@ -431,7 +431,7 @@ impl App {
             // (The titles' place is Párrafo's alignment, the whole chart's or a title's:
             // src/modetext.rs.)
             step |= crate::theme::checkbox(ui, &mut fin.label_bg, "Etiquetas de datos con fondo").changed();
-            step |= crate::theme::checkbox(ui, &mut fin.round_keys, "Leyenda con marcas redondas").changed();
+            // (The legend's marks, their shape and size, are in «Estilo», under the legend.)
         });
         if let Some(i) = chosen {
             let st = &STYLES[i];
@@ -463,7 +463,10 @@ impl App {
         use crate::theme::{pslider, segmented};
         let pal = self.pal;
         let k = c.kind;
-        let mut on = c.view3d.on;
+        // Turned on in «Estilo»: its settings show while it's on.
+        if !c.view3d.on {
+            return;
+        }
         let mut v = c.view3d.clone();
         let (mut live, mut step) = (false, false);
         let ns = c.series.len();
@@ -475,10 +478,10 @@ impl App {
         let spec = Spec { presets: &presets, which: v.which(k), yaws, pitches, turn_tip: "Gira el gráfico a izquierda o derecha", bevel };
         let (mut depth, mut oblique, mut solid) = (v.depth, v.oblique, v.solid);
         let (mut floor, mut walls, mut rows, mut gap) = (v.floor, v.walls, v.rows, v.gap);
-        let out = view3dui::card(
+        let out = view3dui::card_with(
             ui,
             &pal,
-            &mut on,
+            None,
             &spec,
             &mut cv,
             |ui| {
@@ -527,10 +530,7 @@ impl App {
             v = v.preset(i, k);
             step = true;
         }
-        if on != c.view3d.on {
-            let nv = if on { c.view3d.turned_on(k) } else { View3D { on: false, ..c.view3d.clone() } };
-            self.look_edit(id, if on { "Vista 3D" } else { "Vista plana" }, false, move |c| c.view3d = nv);
-        } else if step || live {
+        if step || live {
             self.look_edit(id, "Vista 3D", live && !step, move |c| c.view3d = v);
         }
     }
@@ -687,7 +687,7 @@ pub fn self_checks(fonts: &FontDb) -> Vec<(String, bool)> {
     // Saved and read back; a chart saved before the 3D view opens flat and plain, as it was.
     let mut c = Chart::new(ChartKind::Pie);
     c.view3d = View3D { on: true, yaw: 10.0, pitch: 50.0, perspective: 30.0, oblique: false, depth: 140.0, solid: Solid::Cylinder, light: 90.0, light_k: 70.0, floor: false, walls: true, rows: true, gap: 80.0, lighting: chart3d::Lighting::Metal, bevel: 30.0, shadow: 40.0 };
-    c.finish = Finish { gradient: 0.5, shadow: 0.4, label_bg: true, title_align: TitleAlign::Right, round_keys: true };
+    c.finish = Finish { gradient: 0.5, shadow: 0.4, label_bg: true, title_align: TitleAlign::Right, round_keys: true, ..Finish::default() };
     let round = serde_json::to_string(&c).ok().and_then(|s| serde_json::from_str::<Chart>(&s).ok()).is_some_and(|b| b.view3d == c.view3d && b.finish == c.finish);
     let mut fresh = Chart::new(ChartKind::Column);
     fresh.finish = Finish::default();

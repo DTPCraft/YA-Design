@@ -58,9 +58,23 @@ impl EditedFill {
 /// The fill of the first selected object that the interactive fill edits.
 pub fn edited_fill(tab: &DocTab, pick: Option<(u64, LookPick)>) -> Option<EditedFill> {
     let n = tab.first_selected()?;
-    // A text's letters' own colour is one colour: nothing to edit on the Lienzo.
+    // The box a text's letters fill (bent as they're drawn).
+    let letters_box = |t: &TextData| -> Rect {
+        let rect = Rect::new(0.0, 0.0, t.w, t.h);
+        tab.layouts
+            .get(&t.story)
+            .and_then(|l| l.frame(n.id))
+            .map(|fl| crate::textfx::letters(fl, n, rect))
+            .filter(|b| !b.elements().is_empty())
+            .map(|b| kurbo::Shape::bounding_box(&b))
+            .unwrap_or(rect)
+    };
+    // «Relleno texto 1»: its own paint over the letters (a gradient…), edited on the Lienzo too;
+    // their colour alone has nothing to edit there.
     if matches!(pick, Some((id, LookPick::TextInk)) if id == n.id) {
-        return None;
+        let Kind::Text(t) = &n.kind else { return None };
+        let p = t.opts.letters_paint.clone()?;
+        return Some(EditedFill { id: n.id, extra: Some(LETTERS), paint: p, bbox: letters_box(t), xf: t.xf.a() });
     }
     // One of a text frame's other backgrounds («Fondo marco 2»…): over the frame.
     if let (Some((id, LookPick::Back(k))), Kind::Text(t)) = (pick, &n.kind) {
@@ -89,16 +103,9 @@ pub fn edited_fill(tab: &DocTab, pick: Option<(u64, LookPick)>) -> Option<Edited
         }
         Kind::Text(t) => {
             let rect = Rect::new(0.0, 0.0, t.w, t.h);
-            // A fill added to a text goes on its letters: their box.
+            // A fill added to a text goes on its letters: their box (bent as they're drawn).
             let bbox = match extra {
-                Some(_) => tab
-                    .layouts
-                    .get(&t.story)
-                    .and_then(|l| l.frame(n.id))
-                    .map(crate::render::glyph_outline)
-                    .filter(|b| !b.elements().is_empty())
-                    .map(|b| kurbo::Shape::bounding_box(&b))
-                    .unwrap_or(rect),
+                Some(_) => letters_box(t),
                 None => rect,
             };
             Some(EditedFill { id: n.id, extra, paint: extra_paint.unwrap_or_else(|| t.fill.clone()), bbox, xf: t.xf.a() })
@@ -111,10 +118,19 @@ pub fn edited_fill(tab: &DocTab, pick: Option<(u64, LookPick)>) -> Option<Edited
 /// below are the fills added over the object).
 pub const BACKS: usize = 1 << 24;
 
-/// Gives an object's fill (its own, one added, or a text frame's other background) a new paint.
+/// The `EditedFill::extra` of a text's «Relleno texto 1» when it's a paint of its own.
+pub const LETTERS: usize = BACKS - 1;
+
+/// Gives an object's fill (its own, one added, a text's letters' own paint, or a text frame's
+/// other background) a new paint.
 pub fn set_paint(doc: &mut Document, id: u64, extra: Option<usize>, p: Paint) {
     let Some(n) = doc.get_mut(id) else { return };
     match extra {
+        Some(LETTERS) => {
+            if let Kind::Text(t) = &mut n.kind {
+                t.opts.letters_paint = Some(p);
+            }
+        }
         Some(k) if k >= BACKS => {
             if let Some(b) = match &mut n.kind {
                 Kind::Text(t) => t.opts.backs.get_mut(k - BACKS),

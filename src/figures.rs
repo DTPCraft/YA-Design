@@ -219,7 +219,7 @@ impl App {
                     Some(g @ Geom::Rect { .. }) => g.rect_radii().map(|v| v[0]).unwrap_or(0.0),
                     _ => self.shape_opts.radius,
                 };
-                if pslider(ui, "Radio de las esquinas", &mut r, 0.0..=200.0, " pt", 1, false).changed() {
+                if crate::theme::num_row(ui, "Radio de las esquinas", &mut r, 0.0..=200.0, " pt", 1).changed() {
                     self.shape_opts.radius = r;
                     if let Some(Geom::Rect { r: rr, rc, .. }) = &mut geom {
                         *rr = r;

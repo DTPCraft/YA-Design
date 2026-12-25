@@ -2270,17 +2270,45 @@ impl VectorFx {
     }
     /// A path bent by the envelope and perspective, inside its box `b` (local units).
     pub fn warp_path(&self, path: &BezPath, b: Rect) -> BezPath {
+        let side = b.width().max(b.height());
+        self.warp_path_with(path, b, (side * 0.0015).max(0.01), side / 64.0)
+    }
+    /// `warp_path` followed much more closely (for «Crear contornos»: the shape it has bent, as
+    /// exactly as can be), then fitted with smooth curves within a hair of it.
+    pub fn warp_path_exact(&self, path: &BezPath, b: Rect) -> BezPath {
+        let side = b.width().max(b.height());
+        let fine = self.warp_path_with(path, b, (side * 0.00012).max(0.0015), side / 400.0);
+        let tol = (side * 0.00025).clamp(0.002, 0.03);
+        // Each outline fitted on its own.
+        let mut out = BezPath::new();
+        let mut piece = BezPath::new();
+        let mut flush = |piece: &mut BezPath, out: &mut BezPath| {
+            if !piece.elements().is_empty() {
+                out.extend(crate::curvefit::fit(piece, tol).elements().iter().copied());
+                *piece = BezPath::new();
+            }
+        };
+        for el in fine.elements() {
+            if matches!(el, PathEl::MoveTo(_)) {
+                flush(&mut piece, &mut out);
+            }
+            piece.push(*el);
+        }
+        flush(&mut piece, &mut out);
+        out
+    }
+    /// `warp_path` with its flattening tolerance and the longest straight stretch kept whole.
+    pub fn warp_path_with(&self, path: &BezPath, b: Rect, tol: f64, longest: f64) -> BezPath {
         if !self.warps() || b.width() <= 1e-9 || b.height() <= 1e-9 {
             return path.clone();
         }
-        let tol = (b.width().max(b.height()) * 0.0015).max(0.01);
         let map = |p: Point| {
             let (u, v) = self.warp_uv((p.x - b.x0) / b.width(), (p.y - b.y0) / b.height());
             Point::new(b.x0 + u * b.width(), b.y0 + v * b.height())
         };
         // Straight stretches are cut into short ones first, so they bend too (a rectangle's
         // sides follow an arc, a flag's wave...).
-        let step = (b.width().max(b.height()) / 64.0).max(tol * 4.0);
+        let step = longest.max(tol * 4.0);
         let mut out = BezPath::new();
         let (mut start, mut last) = (Point::ZERO, Point::ZERO);
         let along = |out: &mut BezPath, from: Point, to: Point| {

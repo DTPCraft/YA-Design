@@ -538,7 +538,11 @@ impl App {
             }
             // Code and Fórmula: the one clicked is chosen to edit; elsewhere the next is placed.
             Tool::Code | Tool::Formula => self.code_tool_press(tool, page, p, tol),
-            Tool::Deck => self.deck_press(page, p),
+            Tool::Deck => self.deck_press(page, p, false),
+            // Deck, a view chosen: Mano moves the Lienzo through the view, Zoom brings it closer
+            // (⌥: farther).
+            Tool::Hand if self.deck_viewer_on() => self.deck_press(page, p, true),
+            Tool::Zoom if self.deck_viewer_on() => self.deck_zoom_press(page, p, mods.alt),
             // Stitch: the object clicked becomes embroidery (a picture is digitized).
             Tool::Stitch => self.stitch_press(page, p),
             Tool::Mesh => {

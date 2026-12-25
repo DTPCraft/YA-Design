@@ -130,18 +130,32 @@ pub(crate) fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
         Kind::Text(t) => {
             let bez = text_outline(tab, n)?;
             let color = tab.doc.story(t.story).and_then(|s| s.paras.iter().find(|p| p.len() > 0).or(s.paras.first())).map(|p| p.fmt_at(0).color).unwrap_or(Rgba::BLACK);
-            Node::new(0, "Contornos de texto", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(&bez)), fill: Paint::Solid(color), stroke: StrokeStyle::default(), xf: Xf::default(), frame: false }))
+            // «Relleno texto 1»'s own paint (a gradient…) and its opacity and blend mode, and the
+            // fills and strokes added over the letters, on the outlines.
+            let fill = t.opts.letters_paint.clone().unwrap_or(Paint::Solid(color));
+            let mut m = Node::new(0, "Contornos de texto", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(&bez)), fill, stroke: StrokeStyle::default(), xf: Xf::default(), frame: false }));
+            m.fill_opacity = t.opts.letters_mix.opacity;
+            m.fill_blend = t.opts.letters_mix.blend;
+            m.appearance = n.appearance.clone();
+            m.appearance_mix = n.appearance_mix.clone();
+            m
         }
         Kind::Shape(s) if !matches!(s.geom, Geom::Table(_)) => {
-            if matches!(s.geom, Geom::Path(_)) && n.vfx.contour.is_none() {
+            if matches!(s.geom, Geom::Path(_)) && n.vfx.contour.is_none() && !n.vfx.warps() {
                 return None;
             }
             let mut m = n.clone();
             if let Kind::Shape(ms) = &mut m.kind {
-                if !matches!(ms.geom, Geom::Path(_)) {
+                // Bent by an arc, an envelope or a perspective: a path of the shape as it's bent,
+                // as exactly as can be (asked for on 2026-12-24), and nothing left to bend it.
+                if n.vfx.warps() {
+                    let raw = if matches!(ms.geom, Geom::Path(_)) { ms.geom.to_bez() } else { shape_outline(&s.geom) };
+                    ms.geom = Geom::Path(VPath::from_bez(&n.vfx.warp_path_exact(&raw, s.local_bounds())));
+                } else if !matches!(ms.geom, Geom::Path(_)) {
                     ms.geom = Geom::Path(VPath::from_bez(&shape_outline(&s.geom)));
                 }
             }
+            unbend(&mut m.vfx);
             m.vfx.contour = None;
             m
         }
@@ -162,7 +176,8 @@ pub(crate) fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
     let (local, a, f0, s0, w) = match &n.kind {
         Kind::Text(t) => {
             let fl = tab.layouts.get(&t.story).and_then(|l| l.frame(n.id))?;
-            let (letters, colour) = crate::contour::text_outline(fl);
+            // Round the letters as they're bent, when they are.
+            let (letters, colour) = crate::contour::text_outline_of(fl, n, kurbo::Rect::new(0.0, 0.0, t.w, t.h));
             (letters, t.xf.a(), colour, None, 0.0)
         }
         Kind::Shape(s) => {
@@ -197,10 +212,78 @@ pub(crate) fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
     Some(g)
 }
 
-/// Glyph outlines of a text frame as one path in page space.
+/// Objects `ids` one step forward (`k` 1) or back (−1) in the stack, or to the front (2) or the
+/// back (−2) of their list. An object right inside a layer, at its top going forward (or at its
+/// bottom going back), goes into the next layer that way, at its bottom (or its top); locked
+/// layers are passed by (asked for on 2026-12-24).
+pub(crate) fn arrange_ids(t: &mut DocTab, ids: &[u64], k: i32) {
+    // Those in front first going forward, those behind first going back, so chosen objects next
+    // to each other move together.
+    let mut ids = ids.to_vec();
+    ids.sort_by_key(|id| t.doc.find(*id).map(|p| (p.master, p.page, p.idx)));
+    if k > 0 {
+        ids.reverse();
+    }
+    for id in ids {
+        let Some(p) = t.doc.find(id) else { continue };
+        if k.abs() == 1 && p.idx.len() == 2 {
+            let (li, ci) = (p.idx[0], p.idx[1]);
+            if let Some(pg) = t.doc.page_list_mut(p.master).get_mut(p.page) {
+                let count = pg.layers.get(li).map(|l| l.children.len()).unwrap_or(0);
+                let at_end = if k > 0 { ci + 1 == count } else { ci == 0 };
+                let next = if k > 0 { (li + 1..pg.layers.len()).find(|j| pg.layers[*j].is_group() && !pg.layers[*j].locked) } else { (0..li).rev().find(|j| pg.layers[*j].is_group() && !pg.layers[*j].locked) };
+                if at_end && pg.layers[li].is_group() {
+                    if let Some(to) = next {
+                        let n = pg.layers[li].children.remove(ci);
+                        if k > 0 {
+                            pg.layers[to].children.insert(0, n);
+                        } else {
+                            pg.layers[to].children.push(n);
+                        }
+                        t.layer = Some(pg.layers[to].id);
+                        continue;
+                    }
+                }
+            }
+        }
+        if let Some((list, i)) = t.doc.siblings_mut(&p) {
+            let n = list.remove(i);
+            let j = match k {
+                2 => list.len(),
+                1 => (i + 1).min(list.len()),
+                -1 => i.saturating_sub(1),
+                _ => 0,
+            };
+            list.insert(j, n);
+        }
+    }
+}
+
+/// What bends an object (a warp, an envelope, a perspective) taken off it.
+fn unbend(v: &mut VectorFx) {
+    v.warp = None;
+    v.envelope = None;
+    v.perspective = None;
+    v.envelope_kind = None;
+}
+
+/// Glyph outlines of a text frame as one path in page space; bent by its arc, envelope or
+/// perspective as exactly as can be when it has one.
 pub(crate) fn text_outline(tab: &DocTab, n: &Node) -> Option<kurbo::BezPath> {
     let Kind::Text(t) = &n.kind else { return None };
     let fl = tab.layouts.get(&t.story)?.frame(n.id)?;
+    if n.vfx.warps() {
+        let mut letters = kurbo::BezPath::new();
+        for g in &fl.glyphs {
+            let Some(p) = g.font.glyph_path(g.gid) else { continue };
+            let mut b = crate::strokes::skia_to_bez(&p);
+            b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
+            letters.extend(b.elements().iter().copied());
+        }
+        let mut bent = n.vfx.warp_path_exact(&letters, kurbo::Rect::new(0.0, 0.0, t.w, t.h));
+        bent.apply_affine(t.xf.a());
+        return Some(bent);
+    }
     let mut out = kurbo::BezPath::new();
     for g in &fl.glyphs {
         let Some(p) = g.font.glyph_path(g.gid) else { continue };
@@ -599,21 +682,7 @@ impl App {
     pub fn arrange(&mut self, k: i32) {
         let Some(tab) = self.tab() else { return };
         let ids = tab.sel.clone();
-        self.edit("Organizar", |t| {
-            for id in ids {
-                let Some(p) = t.doc.find(id) else { continue };
-                if let Some((list, i)) = t.doc.siblings_mut(&p) {
-                    let n = list.remove(i);
-                    let j = match k {
-                        2 => list.len(),
-                        1 => (i + 1).min(list.len()),
-                        -1 => i.saturating_sub(1),
-                        _ => 0,
-                    };
-                    list.insert(j, n);
-                }
-            }
-        });
+        self.edit("Organizar", |t| arrange_ids(t, &ids, k));
     }
 
     pub fn align_objects(&mut self, how: AlignTo) {
@@ -624,13 +693,14 @@ impl App {
         }
         let page = tab.sel_page().and_then(|p| tab.pages().get(p)).map(|p| p.rect());
         let union = items.iter().map(|x| x.1).reduce(|a, b| a.union(b)).unwrap();
-        // What it lines up with: the Lienzo, the objects together, or the first one chosen (one
-        // object alone goes to the Lienzo).
+        // What it lines up with: the Lienzo, the objects together, the first one chosen or the
+        // last one (one object alone goes to the Lienzo).
         let to = self.settings.align_to;
         let target = match to {
             _ if items.len() == 1 => page.unwrap_or(items[0].1),
             0 => page.unwrap_or(union),
             2 => tab.sel.first().and_then(|id| items.iter().find(|x| x.0 == *id)).map(|x| x.1).unwrap_or(union),
+            3 => tab.sel.last().and_then(|id| items.iter().find(|x| x.0 == *id)).map(|x| x.1).unwrap_or(union),
             _ => union,
         };
         // The selection as one group: it moves whole, its objects keeping their places.

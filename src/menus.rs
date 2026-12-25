@@ -985,7 +985,9 @@ impl App {
     /// Keyboard shortcuts: the menu items' (where the system doesn't handle them) and the
     /// single-key ones (tools, delete, nudge, brush size, Tab for panels).
     pub fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.dialog.is_some() {
+        // A dialog, or a presentation being shown (its keys move it on, src/deck.rs), takes the
+        // keyboard: nothing behind moves.
+        if self.dialog.is_some() || self.deck_show.is_some() {
             self.tab_keys.clear();
             crate::keyclip::take_doc_paste();
             return;
@@ -1137,6 +1139,11 @@ impl App {
                     } else {
                         self.action(Action::Delete, ctx);
                     }
+                }
+                // The Capas palette clicked last (and showing): ↑ forward, ↓ back in the stack,
+                // from one layer into the next at either end.
+                K::ArrowUp | K::ArrowDown if self.layers_keys && self.frame_no.saturating_sub(self.layers_frame) <= 2 && self.tab().is_some_and(|t| !t.sel.is_empty()) => {
+                    self.action(Action::Arrange(if key == K::ArrowUp { 1 } else { -1 }), ctx);
                 }
                 K::ArrowLeft | K::ArrowRight | K::ArrowUp | K::ArrowDown => {
                     let step = if mods.shift { 10.0 } else { 1.0 };

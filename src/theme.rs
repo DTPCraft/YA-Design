@@ -1015,6 +1015,20 @@ pub fn fit_label(ui: &mut Ui, w: f32, text: impl Into<egui::WidgetText>) -> Resp
     .inner
 }
 
+/// A setting as a number field on one line, its name before it (where a slider was; asked for on
+/// 2026-12-24): the field with its steppers, its unit after the number.
+pub fn num_row<N: egui::emath::Numeric>(ui: &mut Ui, label: &str, v: &mut N, range: std::ops::RangeInclusive<N>, suffix: &str, decimals: usize) -> Response {
+    ui.horizontal(|ui| {
+        // The name whole when it fits beside the field, else cut short.
+        let natural = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.0), Color32::WHITE).size().x + 6.0;
+        let lw = natural.min((ui.available_width() - 92.0).max(60.0));
+        fit_label(ui, lw, egui::RichText::new(label).size(12.0));
+        let (outer, inner) = (range.clone(), range);
+        num_field!(ui, v, outer, ui.add(crate::units::Num::new(v).range(inner).suffix(suffix).max_decimals(decimals)))
+    })
+    .inner
+}
+
 /// A number field (`add` adds it, as `num_field!` does) exactly `w` points wide: a value too long
 /// for it gets smaller type (down to 9 points) instead of running past its room.
 pub fn fit_num(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui) -> Response) -> Response {

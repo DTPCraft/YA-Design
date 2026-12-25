@@ -27,6 +27,59 @@ const GLYPH_SUBSETS: [(&str, &[(u32, u32)]); 14] = [
     ("Ligaduras y formas", &[(0xFB00, 0xFB4F), (0xE000, 0xF8FF)]),
 ];
 
+/// Where a row dropped in Capas puts its object: into a layer (on top of what it holds), or in
+/// front of (above) or behind (below) the object it's dropped on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerDrop {
+    Into,
+    Above,
+    Below,
+}
+
+/// Whether objects `ids` (layers aside) can go where `target` says: not into themselves or what
+/// they hold.
+pub(crate) fn can_move_in_layers(tab: &crate::app::DocTab, ids: &[u64], target: u64) -> bool {
+    let Some(tp) = tab.doc.find(target) else { return false };
+    let moving: Vec<u64> = ids.iter().copied().filter(|x| tab.doc.find(*x).is_some_and(|p| p.idx.len() >= 2)).collect();
+    !moving.is_empty() && !moving.iter().any(|x| *x == target || tab.doc.find(*x).is_some_and(|p| tp.master == p.master && tp.page == p.page && tp.idx.starts_with(&p.idx)))
+}
+
+/// Moves objects `ids` (layers aside, back to front as they were) into layer `target` (on top
+/// of it), or in front of or behind object `target` in its layer or group; they stay chosen and
+/// their layer is where new objects go.
+pub(crate) fn move_in_layers_of(t: &mut crate::app::DocTab, ids: &[u64], target: u64, how: LayerDrop) {
+    let mut ids: Vec<u64> = ids.iter().copied().filter(|x| t.doc.find(*x).is_some_and(|p| p.idx.len() >= 2)).collect();
+    ids.sort_by_key(|x| t.doc.find(*x).map(|p| (p.master, p.page, p.idx)));
+    if !can_move_in_layers(t, &ids, target) {
+        return;
+    }
+    let moved = crate::ops::remove_nodes(&mut t.doc, &ids);
+    match how {
+        LayerDrop::Into => {
+            if let Some(l) = t.doc.get_mut(target) {
+                l.children.extend(moved);
+            }
+            t.layer = Some(target);
+        }
+        LayerDrop::Above | LayerDrop::Below => {
+            let Some(p) = t.doc.find(target) else { return };
+            if let Some((list, i)) = t.doc.siblings_mut(&p) {
+                let at = if how == LayerDrop::Above { i + 1 } else { i };
+                for (k, n) in moved.into_iter().enumerate() {
+                    list.insert((at + k).min(list.len()), n);
+                }
+            }
+            // Where they went: that layer, for the objects made next.
+            if let Some(l) = t.doc.find(target).and_then(|p| p.idx.first().copied().map(|li| (p.master, p.page, li))) {
+                if let Some(layer) = t.doc.page_list_mut(l.0).get(l.1).and_then(|pg| pg.layers.get(l.2)) {
+                    t.layer = Some(layer.id);
+                }
+            }
+        }
+    }
+    t.sel = ids;
+}
+
 impl App {
     pub(crate) fn panel_layers(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
@@ -142,8 +195,20 @@ impl App {
         let mut toggle: Option<(u64, u8)> = None;
         let rename_key = ui.scope_id().with("rename");
         let renaming: Option<u64> = ui.data(|d| d.get_temp(rename_key));
+        // An object's row being dragged to another place or layer (asked for on 2026-12-24), and
+        // each row's place (to drop it on): id, depth, rect, whether it's a layer.
+        let drag_key = egui::Id::unique("layers-drag");
+        let mut dragging: Option<u64> = ui.data(|d| d.get_temp(drag_key));
+        let mut placed: Vec<(u64, usize, Rect, bool)> = vec![];
+        let names: Vec<(u64, String)> = rows.iter().map(|r| (r.0, r.2.clone())).collect();
+        self.layers_frame = self.frame_no;
         for (id, depth, name, icon, visible, locked, has_kids, expanded, masked) in rows {
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click_and_drag());
+            placed.push((id, depth, r, depth == 0 && icon == "layers"));
+            // A drag starts on an object (not on a layer, nor in an opened picture).
+            if resp.drag_started() && depth > 0 && no_picture && renaming != Some(id) {
+                dragging = Some(id);
+            }
             let on = sel.contains(&id);
             if on {
                 ui.painter().rect_filled(r, CornerRadius::same(5), pal.accent_soft);
@@ -212,10 +277,64 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(rename_key, id));
             } else if resp.clicked() {
                 select = Some((id, ui.input(|i| i.modifiers.shift || i.modifiers.command)));
+                // ↑ and ↓ now move what's chosen in the stack.
+                self.layers_keys = true;
             }
             // A picture's live adjustments and filters, under its row (src/pixfx.rs).
             self.live_rows(ui, id, depth);
         }
+        // A row being dragged: where it would go (into a layer, its row ringed; or before or
+        // after an object, a line there), its name by the pointer; let go, it goes there.
+        let mut drop: Option<(u64, u64, LayerDrop)> = None;
+        if let Some(did) = dragging {
+            let pointer = ui.input(|i| i.pointer.interact_pos());
+            let target = pointer.and_then(|p| placed.iter().find(|(_, _, r, _)| r.contains(p)).map(|x| (*x, p)));
+            let shown = target.and_then(|((tid, _, r, layer), p)| {
+                if tid == did {
+                    return None;
+                }
+                let how = if layer {
+                    LayerDrop::Into
+                } else if p.y < r.center().y {
+                    LayerDrop::Above
+                } else {
+                    LayerDrop::Below
+                };
+                Some((tid, r, how))
+            });
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("layers-drag-paint")));
+            if let Some((_, r, how)) = shown {
+                match how {
+                    LayerDrop::Into => {
+                        painter.rect_stroke(r.shrink(1.0), CornerRadius::same(5), egui::Stroke::new(2.0, pal.accent), egui::StrokeKind::Inside);
+                    }
+                    LayerDrop::Above | LayerDrop::Below => {
+                        let y = if how == LayerDrop::Above { r.top() } else { r.bottom() };
+                        painter.line_segment([egui::pos2(r.left() + 20.0, y), egui::pos2(r.right() - 6.0, y)], egui::Stroke::new(2.0, pal.accent));
+                        painter.circle_stroke(egui::pos2(r.left() + 17.0, y), 3.0, egui::Stroke::new(1.5, pal.accent));
+                    }
+                }
+            }
+            if let (Some(p), Some((_, name))) = (pointer, names.iter().find(|(i, _)| *i == did)) {
+                let g = painter.layout_no_wrap(name.clone(), egui::FontId::proportional(12.0), pal.ink);
+                let box_r = Rect::from_min_size(p + Vec2::new(14.0, 6.0), g.size() + Vec2::new(16.0, 8.0));
+                painter.rect_filled(box_r, CornerRadius::same(6), pal.card);
+                painter.rect_stroke(box_r, CornerRadius::same(6), egui::Stroke::new(1.0, pal.line), egui::StrokeKind::Inside);
+                painter.galley(box_r.min + Vec2::new(8.0, 4.0), g, pal.ink);
+            }
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if ui.input(|i| i.pointer.any_released()) {
+                drop = shown.map(|(tid, _, how)| (did, tid, how));
+                dragging = None;
+                self.layers_keys = true;
+            }
+        }
+        ui.data_mut(|d| match dragging {
+            Some(id) => {
+                d.insert_temp(drag_key, id);
+            }
+            None => d.remove::<u64>(drag_key),
+        });
         // The Lienzo's guides: the layer «Guías», always at the bottom.
         if no_picture {
             self.guides_layer(ui, page);
@@ -293,9 +412,32 @@ impl App {
                 }
             }
         }
+        // A row let go over another place: the object (with the others chosen with it) goes
+        // there, into another layer or group too.
+        if let Some((did, target, how)) = drop {
+            self.move_in_layers(did, target, how);
+        }
+        // A press anywhere off the palette: the arrow keys move on the Lienzo again.
+        let whole = ui.min_rect();
+        if ui.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|p| !whole.contains(p))) {
+            self.layers_keys = false;
+        }
         if let Some(a) = act {
             self.action(a, &ctx);
         }
+    }
+
+    /// Moves object `id` (and the others chosen with it) where a row was dropped in Capas: into
+    /// layer `target` (on top of it), or in front of or behind object `target`, in its layer or
+    /// group. Nothing moves into itself.
+    pub(crate) fn move_in_layers(&mut self, id: u64, target: u64, how: LayerDrop) {
+        let Some(tab) = self.tab() else { return };
+        // What moves: the chosen objects when the one dragged is among them.
+        let ids: Vec<u64> = if tab.sel.contains(&id) { tab.sel.clone() } else { vec![id] };
+        if !can_move_in_layers(tab, &ids, target) {
+            return;
+        }
+        self.edit("Mover en Capas", |t| move_in_layers_of(t, &ids, target, how));
     }
 
     pub(crate) fn panel_adjust(&mut self, ui: &mut egui::Ui) {

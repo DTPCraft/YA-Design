@@ -1090,6 +1090,11 @@ pub struct App {
     pub grad_stop: Option<(u64, Option<usize>, usize)>,
     /// A gradient colour was just chosen: the Color palette opens with it (`grad_stop_sync`).
     pub grad_bind: bool,
+    /// The Capas palette was clicked last (a row chosen there): ↑ and ↓ move what's chosen
+    /// forward and back in the stack, from layer to layer; `layers_frame`, the frame it was last
+    /// drawn in (hidden, the keys nudge again).
+    pub layers_keys: bool,
+    pub layers_frame: u64,
     /// A gradient handle being pressed has moved (a drag, not a click), and its undo step taken.
     pub grad_moved: bool,
     pub rail_hover: Option<(u8, f64)>,
@@ -1268,6 +1273,8 @@ impl App {
             fill_anchor: HashMap::new(),
             grad_stop: None,
             grad_bind: false,
+            layers_keys: false,
+            layers_frame: 0,
             grad_moved: false,
             rail_hover: None,
             rail_rect: Rect::NOTHING,
@@ -2009,6 +2016,10 @@ impl eframe::App for App {
         if self.frame_no == 30 {
             if let Ok(want) = std::env::var("YADESIGN_LEYENDA") {
                 let pos = crate::chart::LegendPos::ALL.iter().copied().find(|p| p.name().to_lowercase() == want.to_lowercase());
+                // YADESIGN_TITULO=<Arriba|Abajo|Izquierda|Derecha> and YADESIGN_MARCA=<Estrellas…>
+                // too, for the title and the legend's marks.
+                let title = std::env::var("YADESIGN_TITULO").ok().and_then(|w| crate::chart::TitlePos::ALL.iter().copied().find(|p| p.name().to_lowercase() == w.to_lowercase()));
+                let mark = std::env::var("YADESIGN_MARCA").ok().and_then(|w| crate::chart::KeyMark::LISTED.iter().copied().find(|p| p.name().to_lowercase() == w.to_lowercase()));
                 if let (Some(pos), Some(t)) = (pos, self.tab_mut()) {
                     let mut first = None;
                     for pg in t.doc.pages.iter_mut() {
@@ -2017,6 +2028,13 @@ impl eframe::App for App {
                                 if let Kind::Shape(s) = &mut n.kind {
                                     if let crate::model::Geom::Chart(c) = &mut s.geom {
                                         c.legend = pos;
+                                        if let Some(tp) = title {
+                                            c.title_pos = tp;
+                                        }
+                                        if let Some(m) = mark {
+                                            c.finish.key_mark = m;
+                                            c.finish.key_size = 130.0;
+                                        }
                                         c.built = None;
                                         first.get_or_insert(n.id);
                                     }
@@ -2032,7 +2050,7 @@ impl eframe::App for App {
         }
         // With YADESIGN_SELTEXT or YADESIGN_LEYENDA, YADESIGN_SCROLL=<points> scrolls the tool
         // options that far down (the pointer then goes away, so no pop-up help covers them).
-        if std::env::var_os("YADESIGN_SELTEXT").is_some() || std::env::var_os("YADESIGN_LEYENDA").is_some() {
+        if std::env::var_os("YADESIGN_SELTEXT").is_some() || std::env::var_os("YADESIGN_LEYENDA").is_some() || std::env::var("YADESIGN_TEST").is_ok_and(|t| t.starts_with("m2-deck") || t == "tool:selección") {
             if let Some(down) = std::env::var("YADESIGN_SCROLL").ok().and_then(|s| s.trim().parse::<f32>().ok()) {
                 if self.frame_no == 80 {
                     self.pending_events.push(egui::Event::PointerMoved(egui::pos2(200.0, 420.0)));

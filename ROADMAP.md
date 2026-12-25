@@ -898,6 +898,54 @@ Todo hecho: prueba general 630 de 630, anchos 0 de 1672.
 
 Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
 
+## Pedidos del 24 de diciembre de 2026, segunda tanda (hechos el mismo día)
+
+- Un texto artístico con Silueta la conserva al deformarlo (Arco…): sus pasos rodean las letras
+  deformadas, en el Lienzo, en PDF, en SVG y en «Crear contornos».
+- «Crear contornos» de un objeto deformado (o de un texto) da un trazado con la forma que tenía
+  deformada, calculada con precisión y ajustada con curvas suaves, sin deformación aparte.
+- Capas: «Hacia delante» y «Hacia atrás» pasan el objeto a la capa de arriba o de abajo cuando
+  llega al borde de la suya; una fila se arrastra a otra capa (dentro) o junto a otro objeto
+  (delante o detrás); tras hacer clic en una fila, ↑ y ↓ hacen lo mismo con el teclado.
+- Deck: con Mano el Lienzo se desplaza dentro de la vista elegida (Zoom lo acerca a través de
+  ella). «Presentar» abre la presentación en otra ventana y deja aquí los Controles.
+- Deck: al componer cada vista, una capa ya no tapa el papel ni las capas de abajo (se veían
+  cuadritos de transparencia): el PDF y la presentación muestran la vista entera, con su fondo.
+  El PDF se abre a pantalla completa, de página en página, con el título del documento.
+- «Relleno texto 1» admite cualquier tipo de relleno (degradados, patrones, texturas…) con su
+  Opacidad y Fusión; «Fondo marco 1» dibuja su Opacidad y Fusión (también en PDF y SVG); todos los
+  campos de color de los rellenos de un texto admiten «Ningún color».
+- Chart: leyenda «Arriba centrada» y «Abajo centrada»; título arriba, abajo, a la izquierda o a
+  la derecha (estas dos en vertical); «Vista 3D» se activa en «Estilo» (sus ajustes aparecen
+  mientras está activa); marcas de la leyenda: cuadrados, círculos, triángulos, rombos,
+  estrellas, hexágonos o barras, con su tamaño en % del texto de la leyenda.
+
+## Pedidos del 24 de diciembre de 2026, tercera tanda (hechos el mismo día)
+
+- Deck: campos numéricos en lugar de deslizadores (Proporción personalizada, Avanzar sola cada,
+  Tiempo previsto, Duración, Alejamiento, Avanzar sola a los). «Vistas» y «Vista elegida» son
+  una sola sección.
+- Deck, «Capas»: una lista «Efecto» para la capa elegida con 21 efectos de visualización
+  (aparecer, entrar por cada lado, acercarse, alejarse, girar, remolino, rebotar, elástico,
+  latido, temblor, balanceo, voltear, barrido, cortina, desplegar, caer, elevarse). Aparte de la
+  transición: la capa no se ve durante ella y entra después, una capa tras otra; igual en la
+  página web.
+- Deck: al Presentar se ven todos los objetos de la vista, y los colores de las vistas son los
+  del Lienzo (su perfil, CMYK como se imprime, HDR con su exposición), en la presentación, las
+  miniaturas y la página web.
+- Controles (en YA! Design y en la página web): arriba el nombre de la presentación (más grande),
+  el reloj, Reiniciar reloj, Anterior, Siguiente, Abrir presentación y Pantalla completa; la vista
+  activa en ¾ del ancho; en el ¼ restante, la vista anterior, la siguiente debajo y las notas en
+  todo el alto que queda (con barra de desplazamiento). Los Controles se ponen a pantalla completa
+  (en el navegador al abrirse, o al primer clic si el navegador lo exige). Cerrar la ventana de la
+  presentación no la termina: «Abrir presentación» la vuelve a abrir.
+- Selección: «Efectos» lleva «Extruir» debajo, con campos numéricos (Profundidad, Dirección,
+  Tamaño del fondo, Desde, Intensidad, Sombreado de las caras, Ancho del bisel), igual que «Radio
+  de las esquinas»; «Con relación a» es una lista (Lienzo, Objetos, Primer elegido, Último
+  elegido); «La selección» solo con sus dos iconos.
+- Límites: la página web usa el Lienzo de la primera vista; las imágenes de la web llevan sus
+  propios píxeles.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

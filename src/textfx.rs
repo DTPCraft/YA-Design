@@ -54,7 +54,12 @@ pub fn extruded_letters(fl: &FrameLayout, n: &Node, rect: Rect, tol: f64) -> Bez
 /// The fills added over a text's letters (its «Relleno de las letras» and the others), the
 /// topmost last.
 fn letter_fills(n: &Node) -> Vec<&Paint> {
-    n.appearance.iter().filter_map(|a| if let Appearance::Fill(p) = a { Some(p) } else { None }).collect()
+    // «Relleno texto 1» when it's a paint of its own, under those added over it.
+    let own = match &n.kind {
+        Kind::Text(t) => t.opts.letters_paint.as_ref(),
+        _ => None,
+    };
+    own.into_iter().chain(n.appearance.iter().filter_map(|a| if let Appearance::Fill(p) = a { Some(p) } else { None })).collect()
 }
 
 /// The letters' colour (their fill's, when they have one) and whether they hide what's behind
@@ -95,32 +100,28 @@ pub fn draw_front(target: &mut Pixmap, n: &Node, fl: &FrameLayout, rect: Rect, f
 
 /// The letters as they're drawn (bent when the text is), with their own fills over them.
 fn draw_letters(target: &mut Pixmap, n: &Node, fl: &FrameLayout, rect: Rect, fx: Affine, clip: Option<&Mask>) {
-    if n.vfx.warps() {
-        crate::vfx::draw_warped_glyphs(target, fl, &n.vfx, rect, fx, clip);
-        draw_bent_fills(target, n, fl, rect, fx, clip);
-    } else {
-        crate::render::draw_glyphs(target, fl, fx, clip);
-        if !n.appearance.is_empty() {
-            let l = crate::render::glyph_outline(fl);
-            let lb = if l.elements().is_empty() { rect } else { l.bounding_box() };
-            crate::render::draw_appearance(target, &n.appearance, &l, lb, fx, clip);
-        }
+    draw_text_letters(target, n, fl, rect, fx, clip);
+}
+
+/// A text's letters as drawn, bent when the text is: «Relleno texto 1» (their own colours, or
+/// the paint that takes their place, `FrameOpts::letters_paint`) with its opacity and blend mode,
+/// their own strokes and underlines, then the fills and strokes added over them, each with its
+/// own opacity and blend mode.
+pub fn draw_text_letters(target: &mut Pixmap, n: &Node, fl: &FrameLayout, rect: Rect, fx: Affine, clip: Option<&Mask>) {
+    let (paint, mix) = match &n.kind {
+        Kind::Text(t) => (t.opts.letters_paint.as_ref(), t.opts.letters_mix),
+        _ => (None, Mix::default()),
+    };
+    let bend = |l: &BezPath| n.vfx.warp_path(l, rect);
+    let warp: Option<&dyn Fn(&BezPath) -> BezPath> = if n.vfx.warps() { Some(&bend) } else { None };
+    crate::render::draw_glyphs_as(target, fl, fx, clip, paint, mix, warp);
+    if !n.appearance.is_empty() {
+        let l = letters(fl, n, rect);
+        let lb = if l.elements().is_empty() { rect } else { l.bounding_box() };
+        crate::render::draw_appearance_of(target, n, &l, lb, fx, clip);
     }
 }
 
-/// A bent text's fills and strokes added over its letters (any kind of fill), on the bent
-/// letters and spread over their box, as a bent shape's fill is.
-pub fn draw_bent_fills(target: &mut Pixmap, n: &Node, fl: &FrameLayout, rect: Rect, fx: Affine, clip: Option<&Mask>) {
-    if n.appearance.is_empty() || !n.vfx.warps() {
-        return;
-    }
-    let l = letters(fl, n, rect);
-    if l.elements().is_empty() {
-        return;
-    }
-    let lb = l.bounding_box();
-    crate::render::draw_appearance(target, &n.appearance, &l, lb, fx, clip);
-}
 
 /// A text's letters as objects (its frame's units, `xf` puts them on the page): bent as drawn,
 /// in their fill (one object for each fill added over them) or, without one, in their colours.

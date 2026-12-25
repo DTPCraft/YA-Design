@@ -206,6 +206,7 @@ mod trace;
 mod traceui;
 mod widths;
 mod optkern;
+mod pedidos1224;
 mod presetfield;
 mod richedit;
 mod richruns;

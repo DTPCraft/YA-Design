@@ -1213,15 +1213,27 @@ impl<'a> Em<'a> {
         }
     }
 
-    /// An object's other fills and strokes (Appearance), in order, over its own.
-    fn appearance(&mut self, out: &mut Ops, list: &[Appearance], local: &BezPath, bbox: Rect, a: Affine) {
+    /// An object's other fills and strokes (Appearance), in order, over its own, each with its
+    /// own opacity and blend mode (`mixes`, one for each; none: plain).
+    fn appearance(&mut self, out: &mut Ops, list: &[Appearance], mixes: &[Mix], local: &BezPath, bbox: Rect, a: Affine) {
         let closed = is_closed(local);
-        for l in list {
+        let (a0, b0) = (self.alpha, self.blend);
+        for (k, l) in list.iter().enumerate() {
+            let mix = mixes.get(k).copied().unwrap_or_default();
+            if mix.opacity <= 0.001 {
+                continue;
+            }
+            self.alpha = a0 * mix.opacity.clamp(0.0, 1.0);
+            if mix.blend != Blend::Normal {
+                self.blend = mix.blend;
+            }
             match l {
                 Appearance::Fill(p) => self.fill(out, local, p, bbox, a, Rule::EvenOdd),
                 Appearance::Stroke(s) if s.visible() => self.stroke(out, local, s, bbox, a, closed),
                 _ => {}
             }
+            self.alpha = a0;
+            self.blend = b0;
         }
     }
 
@@ -1397,7 +1409,7 @@ impl<'a> Em<'a> {
                         crate::chart::chartmore::Piece::Pic(path, paint) => self.fill(out, path, paint, path.bounding_box(), a, Rule::NonZero),
                     }
                 }
-                self.appearance(out, &n.appearance, &local, bbox, a);
+                self.appearance(out, &n.appearance, &n.appearance_mix, &local, bbox, a);
                 return;
             }
             Geom::Pack(p) => {
@@ -1444,7 +1456,7 @@ impl<'a> Em<'a> {
             self.stroke(out, &local, &s.stroke, bbox, a, closed);
             self.blend = b0;
         }
-        self.appearance(out, &n.appearance, &local, bbox, a);
+        self.appearance(out, &n.appearance, &n.appearance_mix, &local, bbox, a);
         // A contour's inside steps, over the object.
         if !contour_out {
             for (p, f, o) in contour_steps.iter().flatten() {
@@ -1539,21 +1551,19 @@ impl<'a> Em<'a> {
         }
         if let Some(f) = crate::vfx::extrusion_far(&ex, None, e, (0.1 / avg_scale(fx)).max(0.01)) {
             let far = fx * f;
+            let paint = match &n.kind {
+                Kind::Text(t) => t.opts.letters_paint.as_ref(),
+                _ => None,
+            };
             if n.vfx.warps() {
-                for g in &fl.glyphs {
-                    let Some(gp) = g.font.glyph_path(g.gid) else { continue };
-                    let mut b = crate::strokes::skia_to_bez(&gp);
-                    b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
-                    let mut bent = n.vfx.warp_path(&b, rect);
-                    bent.apply_affine(far);
-                    self.solid(out, &bent, g.color, Rule::NonZero);
-                }
+                let bend = |l: &BezPath| n.vfx.warp_path(l, rect);
+                self.letters(out, fl, far, Some(&bend), paint);
             } else {
-                self.letters(out, fl, far);
+                self.letters(out, fl, far, None, paint);
             }
             if !n.appearance.is_empty() {
                 let lb = bbox_of(&letters).unwrap_or(rect);
-                self.appearance(out, &n.appearance, &letters, lb, far);
+                self.appearance(out, &n.appearance, &n.appearance_mix, &letters, lb, far);
             }
         }
         self.bevel(out, &letters, false, colour, e, fx);
@@ -1678,7 +1688,7 @@ impl<'a> Em<'a> {
             if let Some(b) = &n.block {
                 let fx = na * crate::graph::text_affine(n);
                 let fl = b.frame();
-                self.letters(out, &fl, fx);
+                self.letters(out, &fl, fx, None, None);
                 self.letter_strokes(out, &fl, fx, None);
             }
             // Folded: a badge with how many ideas it hides.
@@ -1708,7 +1718,7 @@ impl<'a> Em<'a> {
             self.plain_line(out, &pill, e.color, 0.8, Cap::Butt, Join::Miter, &[], a);
             let fx = a * Affine::translate(o.to_vec2());
             let fl = b.frame();
-            self.letters(out, &fl, fx);
+            self.letters(out, &fl, fx, None, None);
             self.letter_strokes(out, &fl, fx, None);
         }
         // The diagram's own texts (a Gantt's weeks and days).
@@ -1807,7 +1817,15 @@ impl<'a> Em<'a> {
             None => (rect.to_path(0.1), true),
         };
         let frame_path = if n.vfx.warps() { n.vfx.warp_path(&frame_path, rect) } else { frame_path };
+        // «Fondo marco 1» with its own opacity and blend mode (one paint: they go in it).
+        let (a0, b0) = (self.alpha, self.blend);
+        self.alpha = a0 * n.fill_opacity.clamp(0.0, 1.0);
+        if n.fill_blend != Blend::Normal {
+            self.blend = n.fill_blend;
+        }
         self.fill(out, &frame_path, &t.fill, rect, fx, Rule::EvenOdd);
+        self.alpha = a0;
+        self.blend = b0;
         // The frame's other backgrounds, over its own.
         for back in &t.opts.backs {
             self.fill(out, &frame_path, back, rect, fx, Rule::EvenOdd);
@@ -1815,28 +1833,30 @@ impl<'a> Em<'a> {
         if n.vfx.warps() {
             // Bent by an envelope or perspective: every letter's outline bent with the box.
             if let Some(fl) = tab.layouts.get(&t.story).and_then(|l| l.frame(n.id)) {
+                // A contour round the bent letters: outside steps behind them, inside ones over.
+                let contour = n.vfx.contour.as_ref().map(|c| (c.dir == 0, crate::contour::text_page_steps_of(fl, n, rect, c, fx)));
+                if let Some((true, steps)) = &contour {
+                    for (p, f, _) in steps {
+                        if let Some(f) = f {
+                            self.solid(out, p, *f, Rule::EvenOdd);
+                        }
+                    }
+                }
                 self.text_extrusion(out, n, fl, rect, fx, false);
-                for g in &fl.glyphs {
-                    let Some(gp) = g.font.glyph_path(g.gid) else { continue };
-                    let mut b = crate::strokes::skia_to_bez(&gp);
-                    b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
-                    let mut warped = n.vfx.warp_path(&b, rect);
-                    warped.apply_affine(fx);
-                    self.solid(out, &warped, g.color, Rule::NonZero);
-                }
-                // The letters' own strokes, bent with them.
-                self.letter_strokes(out, fl, fx, Some(&|l: &BezPath| n.vfx.warp_path(l, rect)));
-                for d in &fl.decos {
-                    let r = Rect::new(d.x0, d.y - d.thick / 2.0, d.x1, d.y + d.thick / 2.0);
-                    let mut warped = n.vfx.warp_path(&r.to_path(0.1), rect);
-                    warped.apply_affine(fx);
-                    self.solid(out, &warped, d.color, Rule::NonZero);
-                }
+                let bend = |l: &BezPath| n.vfx.warp_path(l, rect);
+                self.text_letters(out, t, fl, fx, Some(&bend));
                 // The letters' own fills (gradients, mesh, patterns...), bent with them.
                 if !n.appearance.is_empty() {
                     let letters = crate::textfx::letters(fl, n, rect);
                     let lb = bbox_of(&letters).unwrap_or(rect);
-                    self.appearance(out, &n.appearance, &letters, lb, fx);
+                    self.appearance(out, &n.appearance, &n.appearance_mix, &letters, lb, fx);
+                }
+                if let Some((false, steps)) = &contour {
+                    for (p, f, _) in steps {
+                        if let Some(f) = f {
+                            self.solid(out, p, *f, Rule::EvenOdd);
+                        }
+                    }
                 }
                 self.text_extrusion(out, n, fl, rect, fx, true);
             }
@@ -1865,12 +1885,11 @@ impl<'a> Em<'a> {
                 }
             }
             self.text_extrusion(out, n, fl, rect, fx, false);
-            self.letters(out, fl, fx);
-            self.letter_strokes(out, fl, fx, None);
+            self.text_letters(out, t, fl, fx, None);
             if !n.appearance.is_empty() {
                 let letters = crate::render::glyph_outline(fl);
                 let lb = bbox_of(&letters).unwrap_or(rect);
-                self.appearance(out, &n.appearance, &letters, lb, fx);
+                self.appearance(out, &n.appearance, &n.appearance_mix, &letters, lb, fx);
             }
             if let Some((false, steps)) = &contour {
                 for (p, f, _) in steps {
@@ -1898,34 +1917,90 @@ impl<'a> Em<'a> {
         }
     }
 
-    /// A frame's letters as filled outlines (one path for each run of one colour), with the
-    /// paragraph shading behind them and the underlines and strike-throughs over them.
-    fn letters(&mut self, out: &mut Ops, fl: &crate::text::FrameLayout, fx: Affine) {
+    /// A text's letters, bent by `warp` when given: «Relleno texto 1» (their own colours, or the
+    /// paint that takes their place) with its opacity — taken once, as a group of its own, where
+    /// letters overlap — and blend mode, then their own strokes.
+    fn text_letters(&mut self, out: &mut Ops, t: &TextData, fl: &crate::text::FrameLayout, fx: Affine, warp: Option<&dyn Fn(&BezPath) -> BezPath>) {
+        let mix = t.opts.letters_mix;
+        let paint = t.opts.letters_paint.as_ref();
+        let (a0, b0) = (self.alpha, self.blend);
+        if mix.opacity < 0.999 {
+            if mix.opacity > 0.001 {
+                let mut inner = Ops::default();
+                self.alpha = 1.0;
+                self.blend = Blend::Normal;
+                self.letters(&mut inner, fl, fx, warp, paint);
+                self.alpha = a0;
+                self.blend = b0;
+                if let Some((name, b)) = self.form(inner) {
+                    let gs = self.gs(mix.opacity * a0, mix.opacity * a0, if mix.blend != Blend::Normal { mix.blend } else { b0 }, None);
+                    self.invoke(out, &name, gs, b);
+                }
+            }
+        } else {
+            if mix.blend != Blend::Normal {
+                self.blend = mix.blend;
+            }
+            self.letters(out, fl, fx, warp, paint);
+            self.blend = b0;
+        }
+        self.letter_strokes(out, fl, fx, warp);
+    }
+
+    /// A frame's letters as filled outlines (one path for each run of one colour, or all of them
+    /// in `paint`), bent by `warp` when given, with the paragraph shading behind them and the
+    /// underlines and strike-throughs over them.
+    fn letters(&mut self, out: &mut Ops, fl: &crate::text::FrameLayout, fx: Affine, warp: Option<&dyn Fn(&BezPath) -> BezPath>, paint: Option<&Paint>) {
+        let bend = |b: BezPath| match warp {
+            Some(w) => w(&b),
+            None => b,
+        };
         for f in &fl.fills {
-            let mut p = f.rect.to_path(0.1);
+            let mut p = bend(f.rect.to_path(0.1));
             p.apply_affine(fx);
             self.solid(out, &p, f.color, Rule::NonZero);
         }
-        let mut run: Option<(Rgba, BezPath)> = None;
-        for g in &fl.glyphs {
-            let Some(gp) = g.font.glyph_path(g.gid) else { continue };
+        // Each letter's outline in the frame's units, bent.
+        let outline = |g: &crate::compose::LGlyph| -> Option<BezPath> {
+            let gp = g.font.glyph_path(g.gid)?;
             let mut b = crate::strokes::skia_to_bez(&gp);
-            b.apply_affine(crate::text::glyph_affine(fx, g));
-            match &mut run {
-                Some((c, path)) if *c == g.color => path.extend(b),
-                _ => {
-                    if let Some((c, path)) = run.take() {
-                        self.solid(out, &path, c, Rule::NonZero);
+            b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
+            Some(bend(b))
+        };
+        match paint {
+            Some(p) => {
+                let mut all = BezPath::new();
+                for g in &fl.glyphs {
+                    if let Some(b) = outline(g) {
+                        all.extend(b);
                     }
-                    run = Some((g.color, b));
+                }
+                if let Some(lb) = bbox_of(&all) {
+                    self.fill(out, &all, p, lb, fx, Rule::NonZero);
+                }
+            }
+            None => {
+                let mut run: Option<(Rgba, BezPath)> = None;
+                for g in &fl.glyphs {
+                    let Some(mut b) = outline(g) else { continue };
+                    b.apply_affine(fx);
+                    match &mut run {
+                        Some((c, path)) if *c == g.color => path.extend(b),
+                        _ => {
+                            if let Some((c, path)) = run.take() {
+                                self.solid(out, &path, c, Rule::NonZero);
+                            }
+                            run = Some((g.color, b));
+                        }
+                    }
+                }
+                if let Some((c, path)) = run {
+                    self.solid(out, &path, c, Rule::NonZero);
                 }
             }
         }
-        if let Some((c, path)) = run {
-            self.solid(out, &path, c, Rule::NonZero);
-        }
         for d in &fl.decos {
-            let mut p = Rect::new(d.x0, d.y - d.thick / 2.0, d.x1, d.y + d.thick / 2.0).to_path(0.1);
+            let mut p = bend(Rect::new(d.x0, d.y - d.thick / 2.0, d.x1, d.y + d.thick / 2.0).to_path(0.1));
             p.apply_affine(fx);
             self.solid(out, &p, d.color, Rule::NonZero);
         }

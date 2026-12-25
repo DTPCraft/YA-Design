@@ -2491,6 +2491,13 @@ pub struct FrameOpts {
     /// on top: «Fondo marco 2», «Fondo marco 3»… (src/looks.rs).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub backs: Vec<Paint>,
+    /// The letters' first fill («Relleno texto 1») when it isn't their own colour: any paint
+    /// (a gradient, a pattern, a texture…) over all of them instead of each character's colour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub letters_paint: Option<Paint>,
+    /// «Relleno texto 1»'s opacity and blend mode (with the characters' own colours too).
+    #[serde(skip_serializing_if = "Mix::plain")]
+    pub letters_mix: Mix,
     /// Artistic text: where its letters were drawn when last laid out (src/selbox.rs; never saved).
     #[serde(skip)]
     pub ink: crate::selbox::Ink,

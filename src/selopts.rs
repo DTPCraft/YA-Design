@@ -13,7 +13,7 @@ use kurbo::{Affine, Point};
 use crate::theme::Tip;
 
 /// What alignment measures against.
-pub const ALIGN_TO: [(u8, &str); 3] = [(0, "Lienzo"), (1, "Objetos"), (2, "Primer elegido")];
+pub const ALIGN_TO: [(u8, &str); 4] = [(0, "Lienzo"), (1, "Objetos"), (2, "Primer elegido"), (3, "Último elegido")];
 
 /// A list button that runs one of its actions: its title on the button, the actions inside.
 fn action_list(ui: &mut egui::Ui, key: &str, title: &str, width: f32, items: &[(&str, Action, bool)]) -> Option<Action> {
@@ -61,11 +61,14 @@ impl App {
             fold_section(ui, &pal, "prop-char", "Carácter", false, |ui| self.panel_character(ui));
             fold_section(ui, &pal, "prop-para", "Párrafo", false, |ui| self.panel_paragraph(ui));
         }
-        // Extrusion works on one object at a time.
-        section(ui, &pal, "Extruir", None, |ui| {
+        // «Efectos», with the extrusion's options under the effects' (asked for on 2026-12-24);
+        // extrusion works on one object at a time.
+        section(ui, &pal, "Efectos", None, |ui| {
+            self.vfx_parts(ui, false, true);
+            ui.add_space(6.0);
+            crate::theme::section_title(ui, &pal, "Extruir");
             ui.add_enabled_ui(sel.len() == 1, |ui| self.vfx_parts(ui, true, false));
         });
-        section(ui, &pal, "Efectos", None, |ui| self.vfx_parts(ui, false, true));
     }
 
     /// Group and ungroup; the path operations, the geometry (booleans) and the clipping mask,
@@ -115,10 +118,19 @@ impl App {
         if count > 0 {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Con relación a").size(12.0));
-                let mut to = self.settings.align_to;
-                let w = ui.available_width();
-                if crate::theme::segmented(ui, &pal, &mut to, &ALIGN_TO, w) {
-                    self.settings.align_to = to;
+                // A list: the Lienzo, the objects, the first or the last one chosen.
+                let to = self.settings.align_to;
+                let shown = ALIGN_TO.iter().find(|(k, _)| *k == to).map(|(_, n)| *n).unwrap_or("Objetos");
+                let mut picked = None;
+                crate::theme::combo("align-to").width((ui.available_width() - 4.0).max(110.0)).selected_text(shown).show_ui(ui, |ui| {
+                    for (k, name) in ALIGN_TO {
+                        if ui.selectable_label(to == k, name).clicked() {
+                            picked = Some(k);
+                        }
+                    }
+                });
+                if let Some(k) = picked.filter(|k| *k != to) {
+                    self.settings.align_to = k;
                     self.settings.save();
                 }
             });
@@ -130,7 +142,6 @@ impl App {
                         self.settings.save();
                     }
                 }
-                ui.label(RichText::new(if self.settings.align_group { "como un grupo" } else { "cada objeto" }).size(11.0).color(pal.muted));
             });
             let mut act = None;
             ui.horizontal(|ui| {

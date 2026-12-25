@@ -45,11 +45,15 @@ pub struct Finish {
     pub title_align: TitleAlign,
     /// Round keys in the legend.
     pub round_keys: bool,
+    /// The legend's marks: their shape (`Auto`: as `round_keys` says) and their size, in percent
+    /// of the legend's type size.
+    pub key_mark: KeyMark,
+    pub key_size: f64,
 }
 
 impl Default for Finish {
     fn default() -> Self {
-        Finish { gradient: 0.0, shadow: 0.0, label_bg: false, title_align: TitleAlign::Center, round_keys: false }
+        Finish { gradient: 0.0, shadow: 0.0, label_bg: false, title_align: TitleAlign::Center, round_keys: false, key_mark: KeyMark::Auto, key_size: 85.0 }
     }
 }
 
@@ -315,7 +319,7 @@ impl ChartStyle {
         (self.background.map(Rgba::hex), self.corner)
     }
     fn finish(&self) -> Finish {
-        Finish { gradient: self.gradient, shadow: self.shadow, label_bg: self.label_bg, title_align: self.title_align, round_keys: self.round_keys }
+        Finish { gradient: self.gradient, shadow: self.shadow, label_bg: self.label_bg, title_align: self.title_align, round_keys: self.round_keys, key_mark: KeyMark::Auto, key_size: 85.0 }
     }
     /// Whether a chart (and its background, the object's fill) wears this style.
     pub fn worn_by(&self, c: &Chart, bg: Option<Rgba>) -> bool {

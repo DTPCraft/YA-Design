@@ -29,11 +29,158 @@ pub struct ViewLayer {
     pub zoom: f64,
     pub dx: f64,
     pub dy: f64,
+    /// How it comes in when the view is shown, apart from the view's transition (asked for on
+    /// 2026-12-24).
+    #[serde(skip_serializing_if = "LayerFx::is_none")]
+    pub effect: LayerFx,
 }
 
 impl Default for ViewLayer {
     fn default() -> Self {
-        ViewLayer { id: 0, visible: true, zoom: 100.0, dx: 0.0, dy: 0.0 }
+        ViewLayer { id: 0, visible: true, zoom: 100.0, dx: 0.0, dy: 0.0, effect: LayerFx::None }
+    }
+}
+
+/// How a layer comes into a view once it's shown (its own display effect, whatever the view's
+/// transition): appearing, sliding in from a side, growing, turning, bouncing, swinging, flipping,
+/// being uncovered…
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LayerFx {
+    #[default]
+    None,
+    Appear,
+    FromLeft,
+    FromRight,
+    FromTop,
+    FromBottom,
+    Grow,
+    Shrink,
+    Spin,
+    Whirl,
+    Bounce,
+    Elastic,
+    Pulse,
+    Shake,
+    Swing,
+    FlipH,
+    FlipV,
+    WipeRight,
+    WipeDown,
+    Unfold,
+    Drop,
+    Rise,
+}
+
+impl LayerFx {
+    pub const ALL: [LayerFx; 22] = [
+        LayerFx::None,
+        LayerFx::Appear,
+        LayerFx::FromLeft,
+        LayerFx::FromRight,
+        LayerFx::FromTop,
+        LayerFx::FromBottom,
+        LayerFx::Grow,
+        LayerFx::Shrink,
+        LayerFx::Spin,
+        LayerFx::Whirl,
+        LayerFx::Bounce,
+        LayerFx::Elastic,
+        LayerFx::Pulse,
+        LayerFx::Shake,
+        LayerFx::Swing,
+        LayerFx::FlipH,
+        LayerFx::FlipV,
+        LayerFx::WipeRight,
+        LayerFx::WipeDown,
+        LayerFx::Unfold,
+        LayerFx::Drop,
+        LayerFx::Rise,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            LayerFx::None => "Sin efecto",
+            LayerFx::Appear => "Aparecer",
+            LayerFx::FromLeft => "Entrar por la izquierda",
+            LayerFx::FromRight => "Entrar por la derecha",
+            LayerFx::FromTop => "Entrar por arriba",
+            LayerFx::FromBottom => "Entrar por abajo",
+            LayerFx::Grow => "Acercarse",
+            LayerFx::Shrink => "Alejarse",
+            LayerFx::Spin => "Girar",
+            LayerFx::Whirl => "Remolino",
+            LayerFx::Bounce => "Rebotar",
+            LayerFx::Elastic => "Elástico",
+            LayerFx::Pulse => "Latido",
+            LayerFx::Shake => "Temblor",
+            LayerFx::Swing => "Balanceo",
+            LayerFx::FlipH => "Voltear en horizontal",
+            LayerFx::FlipV => "Voltear en vertical",
+            LayerFx::WipeRight => "Barrido",
+            LayerFx::WipeDown => "Cortina",
+            LayerFx::Unfold => "Desplegar",
+            LayerFx::Drop => "Caer",
+            LayerFx::Rise => "Elevarse",
+        }
+    }
+    pub fn is_none(&self) -> bool {
+        *self == LayerFx::None
+    }
+    /// Its number in the web page's player.
+    pub fn code(self) -> u8 {
+        LayerFx::ALL.iter().position(|f| *f == self).unwrap_or(0) as u8
+    }
+    /// How long it lasts, seconds.
+    pub fn secs(self) -> f64 {
+        match self {
+            LayerFx::None => 0.0,
+            LayerFx::Bounce | LayerFx::Elastic | LayerFx::Swing | LayerFx::Shake | LayerFx::Whirl => 1.1,
+            _ => 0.8,
+        }
+    }
+    /// The layer at `t` (0..1 of the effect) as a change of its place round its middle `c` (in its
+    /// own units, `w` × `h` its size), how much of it shows (0..1) and the part of its box left
+    /// uncovered (fractions of it: x0, y0, x1, y1).
+    pub fn at(self, t: f64, c: kurbo::Point, w: f64, h: f64) -> (kurbo::Affine, f32, [f64; 4]) {
+        use kurbo::Affine as A;
+        let t = t.clamp(0.0, 1.0);
+        let out = 1.0 - (1.0 - t).powi(3);
+        let round = |m: A| A::translate(c.to_vec2()) * m * A::translate(-c.to_vec2());
+        let all = [0.0, 0.0, 1.0, 1.0];
+        let fade = (t / 0.35).min(1.0) as f32;
+        let span = w.max(h).max(1.0);
+        match self {
+            LayerFx::None => (A::IDENTITY, 1.0, all),
+            LayerFx::Appear => (A::IDENTITY, out as f32, all),
+            LayerFx::FromLeft => (A::translate((-(1.0 - out) * span * 1.6, 0.0)), fade, all),
+            LayerFx::FromRight => (A::translate(((1.0 - out) * span * 1.6, 0.0)), fade, all),
+            LayerFx::FromTop => (A::translate((0.0, -(1.0 - out) * span * 1.6)), fade, all),
+            LayerFx::FromBottom => (A::translate((0.0, (1.0 - out) * span * 1.6)), fade, all),
+            LayerFx::Grow => (round(A::scale(0.25 + 0.75 * out)), out as f32, all),
+            LayerFx::Shrink => (round(A::scale(1.0 + 1.2 * (1.0 - out))), out as f32, all),
+            LayerFx::Spin => (round(A::rotate((1.0 - out) * std::f64::consts::TAU) * A::scale(0.3 + 0.7 * out)), fade, all),
+            LayerFx::Whirl => (round(A::rotate((1.0 - out) * 2.0 * std::f64::consts::TAU) * A::scale(out.max(0.001))), out as f32, all),
+            LayerFx::Bounce => (A::translate((0.0, -(1.0 - crate::deckview::bounce_out(t as f32) as f64) * span * 1.2)), fade, all),
+            LayerFx::Elastic => {
+                let s = if t >= 1.0 { 1.0 } else { 1.0 - (-7.0 * t).exp() * (t * 18.0).cos() };
+                (round(A::scale(s.max(0.001))), fade, all)
+            }
+            LayerFx::Pulse => (round(A::scale(1.0 + 0.18 * (t * std::f64::consts::PI).sin())), out as f32, all),
+            LayerFx::Shake => {
+                let amp = span * 0.06 * (1.0 - t);
+                (A::translate(((t * 55.0).sin() * amp, (t * 41.0).cos() * amp * 0.5)), fade, all)
+            }
+            LayerFx::Swing => {
+                let a = 0.45 * (1.0 - t) * (t * 16.0).cos();
+                (A::translate((c.x, c.y - h / 2.0)) * A::rotate(a) * A::translate((-c.x, -(c.y - h / 2.0))), fade, all)
+            }
+            LayerFx::FlipH => (round(A::scale_non_uniform(out.max(0.001), 1.0)), fade, all),
+            LayerFx::FlipV => (round(A::scale_non_uniform(1.0, out.max(0.001))), fade, all),
+            LayerFx::WipeRight => (A::IDENTITY, 1.0, [0.0, 0.0, out, 1.0]),
+            LayerFx::WipeDown => (A::IDENTITY, 1.0, [0.0, 0.0, 1.0, out]),
+            LayerFx::Unfold => (A::IDENTITY, 1.0, [0.5 - out / 2.0, 0.0, 0.5 + out / 2.0, 1.0]),
+            LayerFx::Drop => (A::translate((0.0, -(1.0 - out) * span * 1.4)) * round(A::rotate(-(1.0 - out) * 0.5)), fade, all),
+            LayerFx::Rise => (A::translate((0.0, (1.0 - out) * span * 0.35)), out as f32, all),
+        }
     }
 }
 
@@ -320,8 +467,9 @@ pub struct Show {
     started: f64,
     /// Each Lienzo drawn for the flights and the console (its paper and each layer apart).
     texes: HashMap<usize, Arc<Texes>>,
-    /// The last views drawn whole at the screen's size.
-    sharp: Vec<(usize, egui::TextureHandle)>,
+    /// The last views drawn whole at the screen's size (view, pixels wide and high, and whether
+    /// the layers that come in with an effect were left out).
+    sharp: Vec<((usize, u32, u32, bool), egui::TextureHandle)>,
     /// Each view's look, made when it started.
     looks: Vec<Look>,
     /// The presenter's console, the black screen, the overview and the clock (src/deckmore.rs).
@@ -355,11 +503,19 @@ impl App {
         self.deck_set("Nueva vista", d);
     }
 
-    /// The Vistas tool on the Lienzo's place: its viewer (src/deckview.rs).
-    pub(crate) fn deck_press(&mut self, page: usize, p: kurbo::Point) -> bool {
+    /// The Vistas tool (and Mano, `whole`: the whole Lienzo through the view) on the Lienzo's
+    /// place: its viewer (src/deckview.rs).
+    pub(crate) fn deck_press(&mut self, page: usize, p: kurbo::Point, whole: bool) -> bool {
         let Some(tab) = self.tab() else { return false };
         let pos = crate::canvas::page_to_screen(tab, self.canvas_rect, page, p);
-        self.deck_viewer_press(pos)
+        self.deck_viewer_press(pos, whole)
+    }
+
+    /// Zoom in the viewer (`out`: farther).
+    pub(crate) fn deck_zoom_press(&mut self, page: usize, p: kurbo::Point, out: bool) -> bool {
+        let Some(tab) = self.tab() else { return false };
+        let pos = crate::canvas::page_to_screen(tab, self.canvas_rect, page, p);
+        self.deck_viewer_zoom(pos, out)
     }
 
     /// The Vistas tool's viewer over the Lienzo's place.
@@ -373,13 +529,12 @@ impl App {
     /// views (their order, a new one, the chosen one deleted), with the Vistas tool the chosen
     /// view's layers, and the chosen view's name, transition and notes.
     pub(crate) fn deck_options(&mut self, ui: &mut egui::Ui) {
-        use crate::theme::{pslider, section};
+        use crate::theme::{num_row, section};
         let pal = self.pal;
         let Some(mut d) = self.deck() else { return };
         let before = d.clone();
         let page = self.tab().map(|t| t.page).unwrap_or(0);
         let mut present = false;
-        let mut present_notes = false;
         let mut present_from: Option<usize> = None;
         let mut export = false;
         let mut export_pdf = false;
@@ -388,11 +543,9 @@ impl App {
         let mut add_view = false;
         section(ui, &pal, "Presentación", None, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if crate::dialogs_ui::primary(ui, &pal, "Presentar") {
+                // The presentation in a window of its own; this one, its Controls.
+                if crate::dialogs_ui::primary_tip(ui, &pal, "Presentar", "Abre la presentación en otra ventana;\naquí quedan los Controles: vista activa, anterior y siguiente,\nnotas, reloj y pantalla completa") {
                     present = true;
-                }
-                if ui.button("Con notas").tip("Presenta con la consola del presentador: la vista de ahora, la siguiente, las notas y el reloj (tecla P)").clicked() {
-                    present_notes = true;
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -417,13 +570,14 @@ impl App {
                     }
                 });
             });
-            let mut ratio = d.aspect as f32;
-            if pslider(ui, "Proporción personalizada", &mut ratio, 0.4..=3.0, ":1", 2, false).tip("Ancho entre alto de las vistas").changed() {
-                d.aspect = ratio as f64;
+            // Number fields (no sliders; asked for on 2026-12-24).
+            let mut ratio = d.aspect;
+            if num_row(ui, "Proporción personalizada", &mut ratio, 0.4..=3.0, ":1", 2).tip("Ancho entre alto de las vistas").changed() {
+                d.aspect = ratio.clamp(0.4, 3.0);
             }
             crate::theme::checkbox(ui, &mut d.loops, "Al terminar, volver al principio");
-            pslider(ui, "Avanzar sola cada", &mut d.auto_default, 0.0..=60.0, " s", 0, false).tip("Las vistas pasan solas tras este tiempo (cada una puede tener el suyo).\n0: esperan una tecla o un clic");
-            pslider(ui, "Tiempo previsto", &mut d.plan_minutes, 0.0..=180.0, " min", 0, false).tip("El reloj del presentador se pone ámbar y rojo al acercarse y pasar este tiempo. 0: sin plan");
+            num_row(ui, "Avanzar sola cada", &mut d.auto_default, 0.0..=600.0, " s", 0).tip("Las vistas pasan solas tras este tiempo (cada una puede tener el suyo).\n0: esperan una tecla o un clic");
+            num_row(ui, "Tiempo previsto", &mut d.plan_minutes, 0.0..=600.0, " min", 0).tip("El reloj del presentador se pone ámbar y rojo al acercarse y pasar este tiempo. 0: sin plan");
             ui.label(RichText::new(crate::deckmore::total_text(&d)).size(11.0).color(pal.muted));
         });
         crate::theme::fold_section(ui, &pal, "deck-player", "Reproductor", false, |ui| {
@@ -441,6 +595,9 @@ impl App {
                 crate::colorui::edit(ui, &mut d.background);
             });
         });
+        // «Vistas»: the strip and its buttons, then the chosen view's own options (one section,
+        // asked for on 2026-12-24).
+        let chosen = self.deck_sel.filter(|i| *i < d.frames.len());
         section(ui, &pal, "Vistas", None, |ui| {
             if d.frames.is_empty() {
                 crate::theme::empty_state(ui, &pal, "Ninguna vista todavía", "Crea una con «Nueva vista».");
@@ -456,55 +613,55 @@ impl App {
                     remove_sel = true;
                 }
             });
-        });
-        // The chosen view's layers: with the Vistas tool, which show and how large.
-        if self.tool() == crate::tools::Tool::Deck {
-            section(ui, &pal, "Capas", None, |ui| self.deck_layers_card(ui, &mut d));
-        }
-        if let Some(i) = self.deck_sel.filter(|i| *i < d.frames.len()) {
-            section(ui, &pal, "Vista elegida", None, |ui| {
-                let f = &mut d.frames[i];
-                ui.horizontal(|ui| {
-                    crate::theme::fit_label(ui, 48.0, "Nombre");
-                    ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(ui.available_width()).hint_text(format!("Vista {}", i + 1)));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Transición");
-                    crate::theme::combo("deck-trans").width((ui.available_width() - 4.0).max(90.0)).selected_text(f.transition.name()).show_ui(ui, |ui| {
-                        for t in Transition::ALL {
-                            ui.selectable_value(&mut f.transition, t, t.name());
-                        }
-                    });
-                });
-                ui.add_enabled_ui(f.transition != Transition::Cut, |ui| {
-                    pslider(ui, "Duración", &mut f.duration, 0.0..=6.0, " s", 1, false).tip("Lo que tarda en llegar a esta vista");
-                });
-                ui.add_enabled_ui(f.transition == Transition::Flight, |ui| {
-                    pslider(ui, "Alejamiento", &mut f.zoom, -90.0..=200.0, " %", 0, false).tip("Cuánto se aleja (o se acerca, en negativo) la cámara a mitad del vuelo");
-                });
-                ui.add_enabled_ui(!matches!(f.transition, Transition::Cut | Transition::Bounce), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Ritmo");
-                        crate::theme::combo("deck-ease").selected_text(EASES[(f.ease as usize).min(EASES.len() - 1)]).show_ui(ui, |ui| {
-                            for (k, e) in EASES.iter().enumerate() {
-                                ui.selectable_value(&mut f.ease, k as u8, *e);
-                            }
-                        });
-                    });
-                });
-                crate::theme::checkbox(ui, &mut f.in_list, "En la lista de vistas");
-                pslider(ui, "Avanzar sola a los", &mut f.auto, 0.0..=60.0, " s", 0, false).tip("0: espera a una tecla o un clic");
-                ui.label(RichText::new("Notas").size(11.0).color(pal.muted));
-                ui.add(egui::TextEdit::multiline(&mut f.notes).desired_rows(2).desired_width(f32::INFINITY));
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Duplicar").tip("Una copia de esta vista justo después").clicked() {
-                        dup_sel = true;
-                    }
-                    if ui.button("Presentar desde aquí").tip("Empieza la presentación en esta vista").clicked() {
-                        present_from = Some(i);
+            let Some(i) = chosen.filter(|i| *i < d.frames.len()) else { return };
+            ui.add_space(4.0);
+            ui.separator();
+            let f = &mut d.frames[i];
+            ui.horizontal(|ui| {
+                crate::theme::fit_label(ui, 48.0, "Nombre");
+                ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(ui.available_width()).hint_text(format!("Vista {}", i + 1)));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Transición");
+                crate::theme::combo("deck-trans").width((ui.available_width() - 4.0).max(90.0)).selected_text(f.transition.name()).show_ui(ui, |ui| {
+                    for t in Transition::ALL {
+                        ui.selectable_value(&mut f.transition, t, t.name());
                     }
                 });
             });
+            ui.add_enabled_ui(f.transition != Transition::Cut, |ui| {
+                num_row(ui, "Duración", &mut f.duration, 0.0..=30.0, " s", 1).tip("Lo que tarda en llegar a esta vista");
+            });
+            ui.add_enabled_ui(f.transition == Transition::Flight, |ui| {
+                num_row(ui, "Alejamiento", &mut f.zoom, -90.0..=200.0, " %", 0).tip("Cuánto se aleja (o se acerca, en negativo) la cámara a mitad del vuelo");
+            });
+            ui.add_enabled_ui(!matches!(f.transition, Transition::Cut | Transition::Bounce), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Ritmo");
+                    crate::theme::combo("deck-ease").selected_text(EASES[(f.ease as usize).min(EASES.len() - 1)]).show_ui(ui, |ui| {
+                        for (k, e) in EASES.iter().enumerate() {
+                            ui.selectable_value(&mut f.ease, k as u8, *e);
+                        }
+                    });
+                });
+            });
+            crate::theme::checkbox(ui, &mut f.in_list, "En la lista de vistas");
+            num_row(ui, "Avanzar sola a los", &mut f.auto, 0.0..=600.0, " s", 0).tip("0: espera a una tecla o un clic");
+            ui.label(RichText::new("Notas").size(11.0).color(pal.muted));
+            ui.add(egui::TextEdit::multiline(&mut f.notes).desired_rows(2).desired_width(f32::INFINITY));
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Duplicar").tip("Una copia de esta vista justo después").clicked() {
+                    dup_sel = true;
+                }
+                if ui.button("Presentar desde aquí").tip("Empieza la presentación en esta vista").clicked() {
+                    present_from = Some(i);
+                }
+            });
+        });
+        // The chosen view's layers: with the Vistas tool, which show, how large and how they
+        // come in.
+        if self.tool() == crate::tools::Tool::Deck {
+            section(ui, &pal, "Capas", None, |ui| self.deck_layers_card(ui, &mut d));
         }
         if dup_sel {
             if let Some(i) = self.deck_sel {
@@ -526,12 +683,6 @@ impl App {
         }
         if present {
             self.deck_start(0);
-        }
-        if present_notes {
-            self.deck_start(0);
-            if let Some(s) = self.deck_show.as_mut() {
-                s.more.presenter = true;
-            }
         }
         if let Some(i) = present_from {
             self.deck_start(i);
@@ -555,7 +706,9 @@ impl App {
         let at = at.min(d.frames.len() - 1);
         let looks = self.deck_looks(&d);
         let f = &d.frames[at];
-        self.deck_show = Some(Show { at, from: Cam::of(f), from_look: None, from_at: at, started: now - 10.0, texes: HashMap::new(), sharp: vec![], looks, more: crate::deckmore::ShowMore::default() });
+        // In a window of its own, followed by this one's Controls.
+        let more = crate::deckmore::ShowMore { window: true, presenter: true, ..Default::default() };
+        self.deck_show = Some(Show { at, from: Cam::of(f), from_look: None, from_at: at, started: now - 10.0, texes: HashMap::new(), sharp: vec![], looks, more });
     }
 
     /// Each view's look on its Lienzo.
@@ -582,8 +735,12 @@ impl App {
         }
     }
 
-    /// The presentation over everything, while it's shown: the camera flying between the views
-    /// or the transitions; the arrows, space, a click and the wheel move on, Esc ends it.
+    /// The presentation while it's shown. Presentar gives it a window of its own (asked for on
+    /// 2026-12-24) that follows this one, which shows the Controls: the active view, the one
+    /// before and the one after, the notes, back and forward, the clock, and the presentation's
+    /// window full screen or back (F). Where the system has one window (phones, tablets), the
+    /// views over this one, with the console (P) over them. The camera flies between the views or
+    /// the transitions play; the arrows, space, a click and the wheel move on, Esc ends it.
     pub(crate) fn deck_show_ui(&mut self, ctx: &egui::Context) {
         let Some(mut show) = self.deck_show.take() else { return };
         let Some(d) = self.deck() else { return };
@@ -597,8 +754,21 @@ impl App {
         if show.looks.len() != n_frames {
             show.looks = self.deck_looks(&d);
         }
+        // Its own window, where the system opens more than one.
+        let window = show.more.window && !ctx.embed_viewports();
+        if window {
+            show.more.presenter = true;
+        }
+        // The Controls full screen while presenting (as they were, after; not in the captures).
+        if show.more.was_full.is_none() {
+            let was = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+            show.more.was_full = Some(was);
+            if window && !was && std::env::var_os("YADESIGN_TEST").is_none() && self.screenshot.is_none() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            }
+        }
         let last_page = self.tab().map(|t| t.doc.pages.len().saturating_sub(1)).unwrap_or(0);
-        let target = &d.frames[show.at];
+        let target = d.frames[show.at].clone();
         let page = target.page.min(last_page);
         let from_page = d.frames.get(show.from_at).map(|f| f.page.min(last_page)).unwrap_or(page);
         let instant = target.duration <= 0.0 || target.transition == Transition::Cut;
@@ -608,85 +778,21 @@ impl App {
         // Flights fly (straight ones without going out) over one Lienzo; the rest work on the
         // pictures of the two views.
         let camera_way = target.transition.camera() && from_page == page;
-        let cam = if camera_way && !resting {
-            Cam::lerp(show.from, Cam::of(target), e, if target.transition == Transition::Flight { target.zoom } else { 0.0 })
-        } else {
-            Cam::of(target)
-        };
-        let to_look = show.looks.get(show.at).cloned().unwrap_or(Look { cam: Cam::of(target), layers: vec![] });
+        let cam = if camera_way && !resting { Cam::lerp(show.from, Cam::of(&target), e, if target.transition == Transition::Flight { target.zoom } else { 0.0 }) } else { Cam::of(&target) };
+        let to_look = show.looks.get(show.at).cloned().unwrap_or(Look { cam: Cam::of(&target), layers: vec![] });
         let look_now = if camera_way && !resting { crate::deckview::lerp_look(show.from_look.as_ref().unwrap_or(&to_look), &to_look, cam, e) } else { to_look.clone() };
         // The clock starts with the first view shown.
         if show.more.t0 < 0.0 {
             show.more.t0 = now;
         }
-        // The keys and clicks. Besides moving on: P the presenter's console, B a black screen, G
-        // (or Tab) all the views, A pauses moving on by itself, R sets the clock to zero.
-        let mut next: Option<isize> = None;
-        let mut jump: Option<usize> = None;
-        let mut close = false;
-        let (mut toggle_p, mut toggle_b, mut toggle_o, mut toggle_pause, mut reset_clock, mut clicked) = (false, false, false, false, false, false);
-        ctx.input(|i| {
-            for e in &i.events {
-                if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {
-                    use egui::Key as K;
-                    if modifiers.command || modifiers.ctrl || modifiers.alt {
-                        continue;
-                    }
-                    match key {
-                        K::ArrowRight | K::ArrowDown | K::Space | K::PageDown | K::Enter => next = Some(1),
-                        K::ArrowLeft | K::ArrowUp | K::PageUp | K::Backspace => next = Some(-1),
-                        K::Home => next = Some(-(show.at as isize)),
-                        K::End => next = Some(n_frames as isize - 1 - show.at as isize),
-                        K::Escape if show.more.overview => toggle_o = true,
-                        K::Escape => close = true,
-                        K::P => toggle_p = true,
-                        K::B => toggle_b = true,
-                        K::G | K::Tab => toggle_o = true,
-                        K::A => toggle_pause = true,
-                        K::R => reset_clock = true,
-                        _ => {}
-                    }
-                }
-            }
-            // A click moves on, except where the console or the overview take it.
-            if i.pointer.primary_clicked() && !show.more.presenter && !show.more.overview {
-                next = Some(if i.modifiers.shift { -1 } else { 1 });
-                clicked = true;
-            }
-        });
+        // The keys of this window (and a click on the views, when they're here). Besides moving
+        // on: P the presenter's console, B a black screen, G (or Tab) all the views, A pauses
+        // moving on by itself, R sets the clock to zero, F the presentation's window full screen.
+        let mut keys = ctx.input(|i| ShowKeys::read(i, show.at, n_frames, show.more.overview, !window && !show.more.presenter && !show.more.overview));
         // The time each view waits (its own, else the presentation's), and how long is left.
         let wait = if target.auto > 0.0 { target.auto } else { d.auto_default };
         let next_in = (resting && wait > 0.0 && (show.at + 1 < n_frames || d.loops)).then(|| (target.duration + wait - (now - show.started)).max(0.0));
-        if resting && wait > 0.0 && !show.more.paused && !show.more.black && now - show.started >= target.duration + wait && (show.at + 1 < n_frames || d.loops) {
-            next = next.or(Some(1));
-        }
-        if close {
-            return;
-        }
-        if toggle_p {
-            show.more.presenter = !show.more.presenter;
-            show.more.overview = false;
-        }
-        if toggle_o {
-            show.more.overview = !show.more.overview;
-            show.more.presenter = false;
-        }
-        if toggle_b {
-            show.more.black = !show.more.black;
-        }
-        if toggle_pause {
-            show.more.paused = !show.more.paused;
-        }
-        if reset_clock {
-            show.more.t0 = now;
-        }
-        // Over a black screen a click only brings the view back; a key does what it says too.
-        if show.more.black && next.is_some() && !toggle_b {
-            show.more.black = false;
-            if clicked {
-                next = None;
-            }
-        }
+        let auto_next = resting && wait > 0.0 && !show.more.paused && !show.more.black && now - show.started >= target.duration + wait && (show.at + 1 < n_frames || d.loops);
         // The Lienzos drawn for the flights; with the console or the overview, every Lienzo the
         // views are on.
         let mut needed = vec![page];
@@ -701,66 +807,103 @@ impl App {
                 }
             }
         }
-        // A view drawn whole at the screen's size (the last few are kept).
-        let ppp = ctx.pixels_per_point();
-        let (pw, ph) = ((screen.width() * ppp).max(2.0) as u32, (screen.height() * ppp).max(2.0) as u32);
-        let sharp_of = |i: usize, show: &mut Show| -> Option<egui::TextureHandle> {
-            if let Some((_, t)) = show.sharp.iter().find(|(j, _)| *j == i) {
-                return Some(t.clone());
+        let since = if resting { now - show.started - if instant { 0.0 } else { target.duration } } else { -1.0 };
+        let way = ShowWay { resting, camera_way, page, look: look_now.clone(), trans: target.transition, k: k as f32, e: e as f32, wait, since };
+        if window && show.more.open {
+            // The presentation's own window: the views, its keys and a click to move on; closed,
+            // the Controls stay and «Abrir presentación» opens it again.
+            let id = egui::ViewportId::from_hash_of("deck-presentacion");
+            let aspect = d.aspect.max(0.1) as f32;
+            let title = self.tab().map(|t| format!("Presentación · {}", t.doc.title)).unwrap_or_else(|| "Presentación".into());
+            let builder = egui::ViewportBuilder::default().with_title(title).with_inner_size([1024.0, (1024.0 / aspect).round()]).with_min_inner_size([320.0, 180.0]);
+            let mut theirs = ShowKeys::default();
+            let mut closed = false;
+            let mut full: Option<bool> = None;
+            ctx.show_viewport_immediate(id, builder, |vctx, _| {
+                let vscreen = vctx.content_rect();
+                let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("deck-window"));
+                let painter = vctx.layer_painter(layer);
+                self.deck_slide(vctx, &painter, vscreen, &mut show, &d, &way);
+                // It takes the pointer (a click moves on).
+                egui::Area::new(egui::Id::unique("deck-window-catch")).order(egui::Order::Foreground).fixed_pos(vscreen.min).show(vctx, |ui| {
+                    ui.allocate_exact_size(vscreen.size(), egui::Sense::click());
+                });
+                theirs = vctx.input(|i| ShowKeys::read(i, show.at, n_frames, false, true));
+                closed = vctx.input(|i| i.viewport().close_requested());
+                full = vctx.input(|i| i.viewport().fullscreen);
+                vctx.request_repaint();
+            });
+            if let Some(f) = full {
+                show.more.fullscreen = f;
             }
-            let pm = self.deck_compose(&d, d.frames.get(i)?, pw, ph)?;
-            let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
-            let t = ctx.load_texture(format!("deck-sharp-{i}"), img, egui::TextureOptions::LINEAR);
-            show.sharp.push((i, t.clone()));
-            if show.sharp.len() > 4 {
-                let _ = show.sharp.remove(0);
+            // Esc over the full-screen presentation brings its window back first.
+            if theirs.close && show.more.fullscreen {
+                theirs.close = false;
+                theirs.full = true;
             }
-            Some(t)
-        };
-        let showing_slide = !show.more.presenter && !show.more.black;
-        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("deck-show"));
-        let painter = ctx.layer_painter(layer);
-        painter.rect_filled(screen, 0.0, if show.more.black { Color32::BLACK } else { crate::deckmore::bg_color(&d) });
-        if showing_slide {
-            if resting {
-                if let Some(t) = sharp_of(show.at, &mut show) {
-                    painter.image(t.id(), screen, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-                }
-            } else if camera_way {
-                if let Some(t) = show.texes.get(&page) {
-                    crate::deckview::draw_look(&painter.with_clip_rect(screen), screen, &look_now, d.aspect, t, 1.0);
-                }
-            } else {
-                let from = sharp_of(show.from_at, &mut show);
-                let to = sharp_of(show.at, &mut show);
-                if let (Some(a), Some(b)) = (from, to) {
-                    crate::deckview::draw_transition(&painter.with_clip_rect(screen), screen, target.transition, k as f32, e as f32, &a, &b);
-                }
+            keys.merge(theirs);
+            if closed {
+                show.more.open = false;
+                show.more.fullscreen = false;
+            }
+        } else if !window {
+            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("deck-show"));
+            let painter = ctx.layer_painter(layer);
+            if !show.more.presenter {
+                self.deck_slide(ctx, &painter, screen, &mut show, &d, &way);
+            }
+            // The presentation takes the keys and the pointer while it's shown.
+            egui::Area::new(egui::Id::unique("deck-show-catch")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+                ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            });
+        }
+        let mut next = keys.next;
+        if auto_next {
+            next = next.or(Some(1));
+        }
+        if keys.close {
+            self.deck_show_end(ctx, &show);
+            return;
+        }
+        if keys.presenter && !window {
+            show.more.presenter = !show.more.presenter;
+            show.more.overview = false;
+        }
+        if keys.overview {
+            show.more.overview = !show.more.overview;
+            if !window {
+                show.more.presenter = false;
             }
         }
-        // Where it is, faintly, at the bottom, and the thin line of how far it has gone.
-        if showing_slide {
-            let paused = if show.more.paused && wait > 0.0 { " · avance en pausa" } else { "" };
-            let label = format!("{} / {}{}{}", show.at + 1, d.frames.len(), if target.name.is_empty() { String::new() } else { format!(" · {}", target.name) }, paused);
-            painter.text(Pos2::new(screen.center().x, screen.bottom() - 18.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.0), Color32::from_white_alpha(90));
-            if d.progress {
-                let w = screen.width() * (show.at as f32 + 1.0) / d.frames.len().max(1) as f32;
-                painter.rect_filled(Rect::from_min_size(Pos2::new(screen.left(), screen.bottom() - 3.0), Vec2::new(w, 3.0)), 0.0, Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 200));
+        if keys.black {
+            show.more.black = !show.more.black;
+        }
+        if keys.pause {
+            show.more.paused = !show.more.paused;
+        }
+        if keys.reset {
+            show.more.t0 = now;
+        }
+        let mut toggle_full = keys.full && window;
+        // Over a black screen a click only brings the view back; a key does what it says too.
+        if show.more.black && next.is_some() && !keys.black {
+            show.more.black = false;
+            if keys.clicked {
+                next = None;
             }
         }
-        // The presentation takes the keys and the pointer while it's shown.
-        egui::Area::new(egui::Id::unique("deck-show-catch")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
-            ui.allocate_exact_size(screen.size(), egui::Sense::click());
-        });
-        // The presenter's console or the overview of all the views, over everything.
+        // The presenter's console (the Controls) or the overview of all the views, over this
+        // window.
+        let mut jump: Option<usize> = None;
         let pages: Vec<usize> = d.frames.iter().map(|f| f.page.min(last_page)).collect();
         let scene = crate::deckmore::Scene { texes: &show.texes, looks: &show.looks, pages: &pages };
-        let acts = if show.more.black {
+        let acts = if show.more.black && !window {
             vec![]
-        } else if show.more.presenter {
-            crate::deckmore::console(ctx, screen, &self.pal, &d, show.at, &look_now, &scene, &show.more, now - show.more.t0, next_in)
         } else if show.more.overview {
             crate::deckmore::overview(ctx, screen, &d, show.at, &scene)
+        } else if show.more.presenter {
+            let title = self.tab().map(|t| t.doc.title.clone()).unwrap_or_default();
+            crate::deckmore::console(ctx, screen, &self.pal, &d, &title, show.at, &look_now, &scene, &show.more, now - show.more.t0, next_in)
         } else {
             vec![]
         };
@@ -768,18 +911,33 @@ impl App {
             use crate::deckmore::ShowAct as A;
             match a {
                 A::Next => next = Some(1),
+                A::Prev => next = Some(-1),
+                // Closed, it opens again first.
+                A::ToggleFullscreen if !show.more.open => show.more.open = true,
+                A::ToggleFullscreen => toggle_full = true,
+                A::Open => show.more.open = true,
                 A::Jump(i) => {
                     jump = Some(i);
                     show.more.overview = false;
                 }
                 A::Close => show.more.presenter = false,
                 A::CloseOverview => show.more.overview = false,
-                A::End => return,
+                A::End => {
+                    self.deck_show_end(ctx, &show);
+                    return;
+                }
                 A::TogglePause => show.more.paused = !show.more.paused,
                 A::ResetTimer => show.more.t0 = now,
                 A::NotesBigger => show.more.notes_size = (show.more.notes_size + 2.0).min(48.0),
                 A::NotesSmaller => show.more.notes_size = (show.more.notes_size - 2.0).max(10.0),
             }
+        }
+        // The presentation's window full screen (on the projector) or back; closed, open again.
+        if toggle_full && !show.more.open {
+            show.more.open = true;
+        } else if toggle_full {
+            show.more.fullscreen = !show.more.fullscreen;
+            ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of("deck-presentacion"), egui::ViewportCommand::Fullscreen(show.more.fullscreen));
         }
         // Moving on (after drawing, so a view never shows a frame ahead of its way).
         let mut go_to = None;
@@ -788,6 +946,9 @@ impl App {
             let mut to = show.at as isize + step;
             if to >= n {
                 to = if d.loops { 0 } else { n - 1 };
+            }
+            if to < 0 {
+                to = if d.loops && step < 0 && show.at == 0 { n - 1 } else { 0 };
             }
             go_to = Some(to.max(0) as usize);
         }
@@ -803,6 +964,161 @@ impl App {
         }
         ctx.request_repaint();
         self.deck_show = Some(show);
+    }
+
+    /// The presentation ended: the Controls' window as it was before (full screen or not).
+    fn deck_show_end(&mut self, ctx: &egui::Context, show: &Show) {
+        if show.more.window && show.more.was_full == Some(false) && std::env::var_os("YADESIGN_TEST").is_none() && self.screenshot.is_none() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+    }
+
+    /// The views as the presentation shows them in `screen`: the view at rest drawn whole at the
+    /// screen's size (the last few kept) once its layers have come in with their effects, the
+    /// camera flying over the Lienzo, or a transition between the pictures of the two views;
+    /// where it is, faintly, at the bottom, and the thin line of how far it has gone.
+    fn deck_slide(&self, ctx: &egui::Context, painter: &egui::Painter, screen: Rect, show: &mut Show, d: &Deck, way: &ShowWay) {
+        painter.rect_filled(screen, 0.0, if show.more.black { Color32::BLACK } else { crate::deckmore::bg_color(d) });
+        if show.more.black {
+            return;
+        }
+        let ppp = ctx.pixels_per_point();
+        let (pw, ph) = ((screen.width() * ppp).max(2.0) as u32, (screen.height() * ppp).max(2.0) as u32);
+        // A view drawn whole at the screen's size (`skip`: without the layers that come in with an
+        // effect of their own, on its way).
+        let sharp_of = |i: usize, skip: bool, show: &mut Show| -> Option<egui::TextureHandle> {
+            if let Some((_, t)) = show.sharp.iter().find(|(j, _)| *j == (i, pw, ph, skip)) {
+                return Some(t.clone());
+            }
+            let pm = self.deck_compose_with(d, d.frames.get(i)?, pw, ph, skip)?;
+            let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+            let t = ctx.load_texture(format!("deck-sharp-{i}"), img, egui::TextureOptions::LINEAR);
+            show.sharp.push(((i, pw, ph, skip), t.clone()));
+            if show.sharp.len() > 5 {
+                let _ = show.sharp.remove(0);
+            }
+            Some(t)
+        };
+        let full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        // Its layers coming in with their own effects (asked for on 2026-12-24), one after
+        // another, once it's there (hidden on the way); then the view at rest.
+        let effects = self.tab().and_then(|t| t.doc.pages.get(way.page)).and_then(|pg| d.frames.get(show.at).map(|f| crate::deckview::layer_effects(f, pg))).filter(|(list, _)| !list.is_empty());
+        let coming = effects.as_ref().filter(|(_, total)| way.since < *total);
+        let has_fx = effects.is_some();
+        if let (true, Some((list, _)), Some(t)) = (way.resting, coming, show.texes.get(&way.page)) {
+            let since = way.since.max(0.0);
+            let fx = |id: u64| -> Option<crate::deckview::LayerNow> {
+                let (_, e, delay, b) = list.iter().find(|x| x.0 == id)?;
+                if since < *delay {
+                    return Some((kurbo::Affine::IDENTITY, 0.0, [0.0, 0.0, 1.0, 1.0], *b));
+                }
+                let (m, a, part) = e.at((since - delay) / e.secs().max(0.01), b.center(), b.width(), b.height());
+                Some((m, a, part, *b))
+            };
+            crate::deckview::draw_look_fx(&painter.with_clip_rect(screen), screen, &way.look, d.aspect, t, &fx);
+        } else if way.resting {
+            if let Some(t) = sharp_of(show.at, false, show) {
+                painter.image(t.id(), screen, full, Color32::WHITE);
+            }
+        } else if way.camera_way {
+            if let Some(t) = show.texes.get(&way.page) {
+                // The layers that come in with an effect, hidden on the way.
+                let hidden: Vec<(u64, kurbo::Rect)> = effects.as_ref().map(|(l, _)| l.iter().map(|x| (x.0, x.3)).collect()).unwrap_or_default();
+                let fx = |id: u64| -> Option<crate::deckview::LayerNow> { hidden.iter().find(|x| x.0 == id).map(|x| (kurbo::Affine::IDENTITY, 0.0, [0.0, 0.0, 1.0, 1.0], x.1)) };
+                crate::deckview::draw_look_fx(&painter.with_clip_rect(screen), screen, &way.look, d.aspect, t, &fx);
+            }
+        } else {
+            let from = sharp_of(show.from_at, false, show);
+            let to = sharp_of(show.at, has_fx, show);
+            if let (Some(a), Some(b)) = (from, to) {
+                crate::deckview::draw_transition(&painter.with_clip_rect(screen), screen, way.trans, way.k, way.e, &a, &b);
+            }
+        }
+        let target = &d.frames[show.at.min(d.frames.len() - 1)];
+        let paused = if show.more.paused && way.wait > 0.0 { " · avance en pausa" } else { "" };
+        let label = format!("{} / {}{}{}", show.at + 1, d.frames.len(), if target.name.is_empty() { String::new() } else { format!(" · {}", target.name) }, paused);
+        painter.text(Pos2::new(screen.center().x, screen.bottom() - 18.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.0), Color32::from_white_alpha(90));
+        if d.progress {
+            let w = screen.width() * (show.at as f32 + 1.0) / d.frames.len().max(1) as f32;
+            painter.rect_filled(Rect::from_min_size(Pos2::new(screen.left(), screen.bottom() - 3.0), Vec2::new(w, 3.0)), 0.0, Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 200));
+        }
+    }
+}
+
+/// How the presentation is going now, for drawing its views: whether the view is at rest, whether
+/// the camera flies, its Lienzo and look, its transition and how far it has gone (`k`, and `e`
+/// with its rhythm), and how long the view waits.
+struct ShowWay {
+    resting: bool,
+    camera_way: bool,
+    page: usize,
+    look: Look,
+    trans: Transition,
+    k: f32,
+    e: f32,
+    wait: f64,
+    /// Seconds since the view came to rest (its layers' effects run then); negative before.
+    since: f64,
+}
+
+/// The keys (and a click) a window of the presentation got.
+#[derive(Default)]
+struct ShowKeys {
+    next: Option<isize>,
+    close: bool,
+    presenter: bool,
+    black: bool,
+    overview: bool,
+    pause: bool,
+    reset: bool,
+    full: bool,
+    clicked: bool,
+}
+
+impl ShowKeys {
+    /// What `i` says, at view `at` of `n` (`overview`: Esc closes the overview; `clicks`: a click
+    /// moves on, ⇧ back).
+    fn read(i: &egui::InputState, at: usize, n: usize, overview: bool, clicks: bool) -> ShowKeys {
+        let mut k = ShowKeys::default();
+        for e in &i.events {
+            if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {
+                use egui::Key as K;
+                if modifiers.command || modifiers.ctrl || modifiers.alt {
+                    continue;
+                }
+                match key {
+                    K::ArrowRight | K::ArrowDown | K::Space | K::PageDown | K::Enter => k.next = Some(1),
+                    K::ArrowLeft | K::ArrowUp | K::PageUp | K::Backspace => k.next = Some(-1),
+                    K::Home => k.next = Some(-(at as isize)),
+                    K::End => k.next = Some(n as isize - 1 - at as isize),
+                    K::Escape if overview => k.overview = true,
+                    K::Escape => k.close = true,
+                    K::P => k.presenter = true,
+                    K::B => k.black = true,
+                    K::G | K::Tab => k.overview = true,
+                    K::A => k.pause = true,
+                    K::R => k.reset = true,
+                    K::F => k.full = true,
+                    _ => {}
+                }
+            }
+        }
+        if clicks && i.pointer.primary_clicked() {
+            k.next = Some(if i.modifiers.shift { -1 } else { 1 });
+            k.clicked = true;
+        }
+        k
+    }
+    fn merge(&mut self, o: ShowKeys) {
+        self.next = o.next.or(self.next);
+        self.close |= o.close;
+        self.presenter |= o.presenter;
+        self.black |= o.black;
+        self.overview |= o.overview;
+        self.pause |= o.pause;
+        self.reset |= o.reset;
+        self.full |= o.full;
+        self.clicked |= o.clicked;
     }
 }
 

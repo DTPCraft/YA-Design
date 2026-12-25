@@ -717,7 +717,10 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
             };
             let frame_path = if n.vfx.warps() { n.vfx.warp_path(&frame_path, rect) } else { frame_path };
             if let Some(rpath) = to_skia_path(&frame_path) {
-                crate::paints::fill_path(target, &rpath, &frame_path, &tdata.fill, rect, fx, clip);
+                // «Fondo marco 1» with its own opacity and blend mode.
+                let fb = if n.vfx.warps() { n.vfx.warped_box(rect) } else { rect };
+                let dev = fx.transform_rect_bbox(fb).inflate(2.0, 2.0);
+                mixed(target, crate::model::Mix { opacity: n.fill_opacity, blend: n.fill_blend, blur: 0.0 }, dev, clip, |pm, off, c| crate::paints::fill_path(pm, &rpath, &frame_path, &tdata.fill, rect, off * fx, c));
                 // The frame's other backgrounds, over its own («Fondo marco 2»…).
                 for back in &tdata.opts.backs {
                     crate::paints::fill_path(target, &rpath, &frame_path, back, rect, fx, clip);
@@ -725,10 +728,18 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
             }
             if n.vfx.warps() {
                 if let Some(fl) = ctx.layouts.get(&tdata.story).and_then(|l| l.frame(n.id)) {
-                    // Its extrusion and its letters' own fills, bent with them (src/textfx.rs).
+                    // A contour (Silueta) round the bent letters: its outside steps behind them.
+                    if let Some(c) = &n.vfx.contour {
+                        crate::contour::draw_text_bent(target, n, fl, rect, c, fx, clip, true);
+                    }
+                    // Its extrusion and its letters with their fills, bent with them
+                    // (src/textfx.rs).
                     crate::textfx::draw_behind(target, n, fl, rect, fx, clip);
-                    crate::vfx::draw_warped_glyphs(target, fl, &n.vfx, rect, fx, clip);
-                    crate::textfx::draw_bent_fills(target, n, fl, rect, fx, clip);
+                    crate::textfx::draw_text_letters(target, n, fl, rect, fx, clip);
+                    // The contour's inside steps, over the letters.
+                    if let Some(c) = &n.vfx.contour {
+                        crate::contour::draw_text_bent(target, n, fl, rect, c, fx, clip, false);
+                    }
                     crate::textfx::draw_front(target, n, fl, rect, fx, clip);
                 }
                 if tdata.stroke.visible() {
@@ -751,7 +762,8 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
                 }
                 // An extrusion behind the letters (src/textfx.rs).
                 crate::textfx::draw_behind(target, n, fl, rect, fx, clip);
-                draw_glyphs(target, fl, fx, clip);
+                // «Relleno texto 1»: their own colours or any paint, with its opacity and blend.
+                draw_glyphs_as(target, fl, fx, clip, tdata.opts.letters_paint.as_ref(), tdata.opts.letters_mix, None);
                 // A picture placed in the text: seen through its letters.
                 if !n.children.is_empty() {
                     let letters = glyph_outline(fl);
@@ -768,11 +780,12 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
                         }
                     }
                 }
-                // More fills and strokes go on the letters themselves.
+                // More fills and strokes go on the letters themselves (each with its opacity and
+                // blend mode).
                 if !n.appearance.is_empty() {
                     let letters = glyph_outline(fl);
                     let lb = if letters.elements().is_empty() { rect } else { kurbo::Shape::bounding_box(&letters) };
-                    draw_appearance(target, &n.appearance, &letters, lb, fx, clip);
+                    draw_appearance_of(target, n, &letters, lb, fx, clip);
                 }
                 // The contour's inside steps, over the letters.
                 if let Some(c) = &n.vfx.contour {
@@ -957,6 +970,78 @@ pub(crate) fn draw_appearance(target: &mut Pixmap, list: &[crate::model::Appeara
             _ => {}
         }
     }
+}
+
+/// A frame's letters, bent first by `warp` (an envelope, a perspective, a warp) when given: the
+/// paragraph shading behind them, the letters in their own colours or all in `fill` (a text's
+/// «Relleno texto 1» when it's a gradient, a pattern…), with `mix`'s opacity and blend mode, their
+/// own strokes and their underlines.
+pub fn draw_glyphs_as(target: &mut Pixmap, fl: &crate::text::FrameLayout, fx: Affine, clip: Option<&Mask>, fill: Option<&crate::model::Paint>, mix: crate::model::Mix, warp: Option<&dyn Fn(&kurbo::BezPath) -> kurbo::BezPath>) {
+    if fill.is_none() && mix.plain() && warp.is_none() {
+        draw_glyphs(target, fl, fx, clip);
+        return;
+    }
+    let bend = |b: kurbo::BezPath| match warp {
+        Some(w) => w(&b),
+        None => b,
+    };
+    let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
+    for f in &fl.fills {
+        if let Some(p) = to_skia_path(&bend(kurbo::Shape::to_path(&f.rect, 0.1))) {
+            paint.set_color(skia_color(f.color));
+            target.fill_path(&p, &paint, FillRule::Winding, skia_xf(fx), clip);
+        }
+    }
+    // Each letter's outline in the frame's units, bent.
+    let outlines: Vec<(Rgba, kurbo::BezPath)> = fl
+        .glyphs
+        .iter()
+        .filter_map(|g| {
+            let p = g.font.glyph_path(g.gid)?;
+            let mut b = crate::strokes::skia_to_bez(&p);
+            b.apply_affine(crate::text::glyph_affine(Affine::IDENTITY, g));
+            Some((g.color, bend(b)))
+        })
+        .collect();
+    let mut all = kurbo::BezPath::new();
+    for (_, b) in &outlines {
+        all.extend(b.elements().iter().copied());
+    }
+    if !all.elements().is_empty() {
+        let lb = kurbo::Shape::bounding_box(&all);
+        let dev = fx.transform_rect_bbox(lb).inflate(2.0, 2.0);
+        mixed(target, mix, dev, clip, |pm, off, c| match fill {
+            Some(p) => {
+                if let Some(sp) = to_skia_path(&all) {
+                    crate::paints::fill_path(pm, &sp, &all, p, lb, off * fx, c);
+                }
+            }
+            None => {
+                let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
+                for (col, b) in &outlines {
+                    if let Some(sp) = to_skia_path(b) {
+                        paint.set_color(skia_color(*col));
+                        pm.fill_path(&sp, &paint, FillRule::Winding, skia_xf(off * fx), c);
+                    }
+                }
+            }
+        });
+    }
+    // The letters' own strokes, over them (bent with them).
+    draw_letter_strokes(target, fl, fx, clip, warp);
+    for d in &fl.decos {
+        let r = Rect::new(d.x0, d.y - d.thick / 2.0, d.x1, d.y + d.thick / 2.0);
+        if let Some(p) = to_skia_path(&bend(kurbo::Shape::to_path(&r, 0.1))) {
+            paint.set_color(skia_color(d.color));
+            target.fill_path(&p, &paint, FillRule::Winding, skia_xf(fx), clip);
+        }
+    }
+}
+
+/// A text's fills and strokes added over its letters (`letters`, its frame's units), each with
+/// its own opacity and blend mode.
+pub fn draw_appearance_of(target: &mut Pixmap, n: &Node, letters: &kurbo::BezPath, bbox: Rect, a: Affine, clip: Option<&Mask>) {
+    draw_appearance_mixed(target, n, letters, bbox, a, clip);
 }
 
 pub fn draw_glyphs(target: &mut Pixmap, fl: &crate::text::FrameLayout, fx: Affine, clip: Option<&Mask>) {

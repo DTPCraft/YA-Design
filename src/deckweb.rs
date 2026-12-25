@@ -26,9 +26,11 @@ pub fn html(tab: &DocTab, deck: &Deck) -> String {
     for (id, body) in &layers {
         svg_defs.push_str(&format!("<g id=\"L{id}\">{body}</g>"));
     }
+    // Each layer: its id, where its zoom goes round, whether the Lienzo shows it, and its box.
     let lay: Vec<Value> = pg.layers.iter().map(|l| {
         let a = crate::deckview::anchor(l, pg);
-        json!([l.id.to_string(), a.x, a.y, l.visible])
+        let b = crate::deckview::layer_box(l, pg);
+        json!([l.id.to_string(), a.x, a.y, l.visible, [b.x0, b.y0, b.x1, b.y1]])
     }).collect();
     let views: Vec<Value> = deck
         .frames
@@ -39,11 +41,16 @@ pub fn html(tab: &DocTab, deck: &Deck) -> String {
             for vl in &f.layers {
                 own.insert(vl.id.to_string(), json!([if vl.visible { 1 } else { 0 }, vl.zoom, vl.dx, vl.dy]));
             }
+            // The layers that come in with an effect: its number, when it starts and how long.
+            let mut fx = serde_json::Map::new();
+            for (id, e, delay, _) in crate::deckview::layer_effects(f, pg).0 {
+                fx.insert(id.to_string(), json!([e.code(), delay, e.secs()]));
+            }
             json!({
                 "cx": f.cx, "cy": f.cy, "w": f.w.max(1.0), "a": f.angle,
                 "d": f.duration.max(0.0), "e": f.ease, "auto": f.auto.max(0.0),
                 "n": f.name, "t": f.transition.code(), "z": f.zoom, "l": f.in_list,
-                "o": f.notes, "L": own,
+                "o": f.notes, "L": own, "F": fx,
             })
         })
         .collect();
@@ -85,14 +92,17 @@ body.pres:hover #bar{opacity:1}
 #tap{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);color:#fff;font-size:22px;cursor:pointer}
 #ctl{display:none;position:absolute;inset:0;padding:14px 18px;box-sizing:border-box;flex-direction:column;gap:14px}
 #ctl header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-#ctl h1{font-size:15px;font-weight:600;margin:0 10px 0 0}
+#ctl h1{font-size:26px;font-weight:700;margin:0 10px 0 0;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #where{color:#9a9aa2;font-size:13px;margin-right:auto}
 #clock{font:600 26px ui-monospace,Menlo,monospace}
 #hour{color:#9a9aa2;font-size:14px;margin-right:8px}
 #ctl button{background:#2c2c30;color:#eeeef0;border:1px solid #3a3a40;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer}
 #ctl button:hover{background:#38383d}
 #ctl button.main{background:#0a84ff;border-color:#0a84ff}
-#views{display:grid;grid-template-columns:1fr 2.2fr 1fr;gap:18px;align-items:start}
+#views{flex:1;min-height:0;display:grid;grid-template-columns:3fr 1fr;gap:18px}
+#vnow{min-height:0}
+#vnow .box{flex:1;width:100%;aspect-ratio:auto;min-height:0}
+#side{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
 .view{display:flex;flex-direction:column;gap:6px;min-width:0}
 .box{position:relative;width:100%;aspect-ratio:@@ASPECT@@;background:@@BG@@;border-radius:6px;overflow:hidden;outline:1px solid rgba(255,255,255,.14)}
 .box svg{position:absolute;inset:0;width:100%;height:100%}
@@ -102,7 +112,8 @@ body.pres:hover #bar{opacity:1}
 .view.side .box{cursor:pointer}
 #notesbar{display:flex;align-items:center;gap:8px;color:#9a9aa2;font-size:12px}
 #notesbar span{margin-right:auto;font-weight:600}
-#notes{flex:1;min-height:80px;background:rgba(255,255,255,.05);border-radius:10px;padding:12px 16px;overflow:auto;white-space:pre-wrap;line-height:1.45;font-size:20px}
+#notes{flex:1;min-height:60px;background:rgba(255,255,255,.05);border-radius:10px;padding:12px 16px;overflow-y:auto;white-space:pre-wrap;line-height:1.45;font-size:20px}
+#gofull{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:none;padding:8px 14px;border-radius:10px;background:rgba(10,132,255,.92);color:#fff;font-size:13px;cursor:pointer}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>@@DEFS@@</defs></svg>
@@ -116,23 +127,65 @@ body.pres:hover #bar{opacity:1}
 <button id="cprev" title="Vista anterior (←)">‹ Anterior</button><button id="cnext" class="main" title="Vista siguiente (→)">Siguiente ›</button>
 <button id="copen" title="Abre la presentación en una ventana nueva">Abrir presentación</button><button id="cfull" title="La ventana de la presentación a pantalla completa, o como estaba">Pantalla completa</button></header>
 <div id="views">
-<div class="view side" id="vprev"><div class="lab">Vista anterior</div><div class="box" data-none="Es la primera"></div><div class="lab name"></div></div>
 <div class="view now" id="vnow"><div class="lab">Vista activa</div><div class="box"></div><div class="lab name"></div></div>
+<div id="side">
+<div class="view side" id="vprev"><div class="lab">Vista anterior</div><div class="box" data-none="Es la primera"></div><div class="lab name"></div></div>
 <div class="view side" id="vnext"><div class="lab">Vista siguiente</div><div class="box" data-none="Fin de la presentación"></div><div class="lab name"></div></div>
-</div>
 <div id="notesbar"><span>Notas</span><button id="nsm" title="Letra más pequeña">A−</button><button id="nbg" title="Letra más grande">A+</button></div>
 <div id="notes"></div>
+</div>
+</div>
+<div id="gofull">Pantalla completa: haz clic en cualquier sitio</div>
 </div>
 <script>
 const D=@@DATA@@;
 const V=D.views,A=D.aspect,LAY=D.layers,NS='http://www.w3.org/2000/svg';
 const $=id=>document.getElementById(id);
 function mk(t,a){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);return e;}
-// A viewport: its own SVG with the camera holding the paper and every layer.
-function viewport(parent){const vw=1600,vh=1600/A,s=mk('svg',{viewBox:'0 0 '+vw+' '+vh,preserveAspectRatio:'xMidYMid meet'}),cam=mk('g');s.appendChild(cam);cam.appendChild(mk('use',{href:'#paper'}));const g={};for(const l of LAY){const e=mk('g');e.appendChild(mk('use',{href:'#L'+l[0]}));cam.appendChild(e);g[l[0]]=e;}parent.appendChild(s);return {svg:s,cam,g,vw,vh};}
+// A viewport: its own SVG with the camera holding the paper and every layer (each in a group of
+// its own for its effect, `f`, with the rectangle that uncovers it, `r`).
+let CPN=0;
+function viewport(parent){const vw=1600,vh=1600/A,s=mk('svg',{viewBox:'0 0 '+vw+' '+vh,preserveAspectRatio:'xMidYMid meet'}),defs=mk('defs'),cam=mk('g');s.appendChild(defs);s.appendChild(cam);cam.appendChild(mk('use',{href:'#paper'}));const g={};for(const l of LAY){const e=mk('g'),f=mk('g'),cid='cp'+(++CPN),cp=mk('clipPath',{id:cid,clipPathUnits:'userSpaceOnUse'}),r=mk('rect');cp.appendChild(r);defs.appendChild(cp);f.appendChild(mk('use',{href:'#L'+l[0]}));e.appendChild(f);cam.appendChild(e);g[l[0]]={e,f,r,cid};}parent.appendChild(s);return {svg:s,cam,g,vw,vh};}
 // A view's look: its camera and each layer's showing, zoom and place.
 function lookOf(i){const v=V[i],L={};for(const l of LAY){const o=v.L[l[0]]||[l[3]?1:0,100,0,0];L[l[0]]={o:o[0],k:o[1]/100,dx:o[2],dy:o[3],ax:l[1],ay:l[2]};}return {cx:v.cx,cy:v.cy,w:v.w,a:v.a,L};}
-function put(vp,c){const s=Math.min(vp.vw/c.w,vp.vh/(c.w/A));vp.cam.setAttribute('transform','translate('+vp.vw/2+' '+vp.vh/2+') scale('+s+') rotate('+(-c.a)+') translate('+(-c.cx)+' '+(-c.cy)+')');for(const id in c.L){const l=c.L[id],e=vp.g[id];if(!e)continue;e.setAttribute('transform','translate('+(l.ax+l.dx)+' '+(l.ay+l.dy)+') scale('+l.k+') translate('+(-l.ax)+' '+(-l.ay)+')');e.setAttribute('opacity',l.o);e.style.display=l.o>0.003?'':'none';}}
+function put(vp,c){const s=Math.min(vp.vw/c.w,vp.vh/(c.w/A));vp.cam.setAttribute('transform','translate('+vp.vw/2+' '+vp.vh/2+') scale('+s+') rotate('+(-c.a)+') translate('+(-c.cx)+' '+(-c.cy)+')');for(const id in c.L){const l=c.L[id],x=vp.g[id];if(!x)continue;const e=x.e;e.setAttribute('transform','translate('+(l.ax+l.dx)+' '+(l.ay+l.dy)+') scale('+l.k+') translate('+(-l.ax)+' '+(-l.ay)+')');e.setAttribute('opacity',l.o);e.style.display=l.o>0.003?'':'none';}}
+// The layers' own display effects (as YA! Design shows them): a change of place round the layer's
+// middle, how much of it shows and the part of its box uncovered, at `t` (0..1).
+function mul(p,q){return [p[0]*q[0]+p[2]*q[1],p[1]*q[0]+p[3]*q[1],p[0]*q[2]+p[2]*q[3],p[1]*q[2]+p[3]*q[3],p[0]*q[4]+p[2]*q[5]+p[4],p[1]*q[4]+p[3]*q[5]+p[5]];}
+function T(x,y){return [1,0,0,1,x,y];}function S(x,y){return [x,0,0,y===undefined?x:y,0,0];}function R(a){const c=Math.cos(a),s=Math.sin(a);return [c,s,-s,c,0,0];}
+function about(cx,cy,m){return mul(mul(T(cx,cy),m),T(-cx,-cy));}
+function fxAt(k,t,cx,cy,w,h){t=Math.max(0,Math.min(1,t));const out=1-Math.pow(1-t,3),span=Math.max(w,h,1),fade=Math.min(1,t/.35),all=[0,0,1,1],I=[1,0,0,1,0,0],P=Math.PI;
+switch(k){
+case 1:return {m:I,o:out,p:all};
+case 2:return {m:T(-(1-out)*span*1.6,0),o:fade,p:all};
+case 3:return {m:T((1-out)*span*1.6,0),o:fade,p:all};
+case 4:return {m:T(0,-(1-out)*span*1.6),o:fade,p:all};
+case 5:return {m:T(0,(1-out)*span*1.6),o:fade,p:all};
+case 6:return {m:about(cx,cy,S(.25+.75*out)),o:out,p:all};
+case 7:return {m:about(cx,cy,S(1+1.2*(1-out))),o:out,p:all};
+case 8:return {m:about(cx,cy,mul(R((1-out)*2*P),S(.3+.7*out))),o:fade,p:all};
+case 9:return {m:about(cx,cy,mul(R((1-out)*4*P),S(Math.max(.001,out)))),o:out,p:all};
+case 10:return {m:T(0,-(1-bounce(t))*span*1.2),o:fade,p:all};
+case 11:{const s=t>=1?1:1-Math.exp(-7*t)*Math.cos(t*18);return {m:about(cx,cy,S(Math.max(.001,s))),o:fade,p:all};}
+case 12:return {m:about(cx,cy,S(1+.18*Math.sin(t*P))),o:out,p:all};
+case 13:{const amp=span*.06*(1-t);return {m:T(Math.sin(t*55)*amp,Math.cos(t*41)*amp*.5),o:fade,p:all};}
+case 14:{const a=.45*(1-t)*Math.cos(t*16),py=cy-h/2;return {m:mul(mul(T(cx,py),R(a)),T(-cx,-py)),o:fade,p:all};}
+case 15:return {m:about(cx,cy,S(Math.max(.001,out),1)),o:fade,p:all};
+case 16:return {m:about(cx,cy,S(1,Math.max(.001,out))),o:fade,p:all};
+case 17:return {m:I,o:1,p:[0,0,out,1]};
+case 18:return {m:I,o:1,p:[0,0,1,out]};
+case 19:return {m:I,o:1,p:[.5-out/2,0,.5+out/2,1]};
+case 20:return {m:mul(T(0,-(1-out)*span*1.4),about(cx,cy,R(-(1-out)*.5))),o:fade,p:all};
+case 21:return {m:T(0,(1-out)*span*.35),o:out,p:all};}
+return {m:I,o:1,p:all};}
+function fxReset(vp){for(const id in vp.g){const x=vp.g[id];x.f.removeAttribute('transform');x.f.removeAttribute('opacity');x.f.removeAttribute('clip-path');}}
+// The layers of view `i` that come in with an effect, hidden until it starts.
+function fxHide(vp,i){fxReset(vp);const F=V[i].F||{};for(const id in F){const x=vp.g[id];if(x)x.f.setAttribute('opacity',0);}}
+let fxRun=0;
+function fxStart(vp,i){const run=++fxRun,F=V[i].F||{},ids=Object.keys(F);if(!ids.length){fxReset(vp);return;}const t0=performance.now(),box={};for(const l of LAY)box[l[0]]=l[4];
+function frame(now){if(run!=fxRun)return;const s=(now-t0)/1000;let busy=false;for(const id of ids){const x=vp.g[id];if(!x)continue;const q=F[id],b=box[id]||[0,0,1,1],w=b[2]-b[0],h=b[3]-b[1];if(s<q[1]){x.f.setAttribute('opacity',0);busy=true;continue;}const tt=Math.min(1,(s-q[1])/Math.max(.01,q[2]));if(tt<1)busy=true;const r=fxAt(q[0],tt,(b[0]+b[2])/2,(b[1]+b[3])/2,w,h);x.f.setAttribute('transform','matrix('+r.m.join(' ')+')');x.f.setAttribute('opacity',r.o);if(r.p[0]>0||r.p[1]>0||r.p[2]<1||r.p[3]<1){x.r.setAttribute('x',b[0]+w*r.p[0]);x.r.setAttribute('y',b[1]+h*r.p[1]);x.r.setAttribute('width',Math.max(0,w*(r.p[2]-r.p[0])));x.r.setAttribute('height',Math.max(0,h*(r.p[3]-r.p[1])));x.f.setAttribute('clip-path','url(#'+x.cid+')');}else x.f.removeAttribute('clip-path');}
+if(busy)requestAnimationFrame(frame);else fxReset(vp);}
+requestAnimationFrame(frame);}
 function ease(k,t){t=Math.max(0,Math.min(1,t));if(k==0)return t;if(k==2){const c=1.6;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2);}if(k==3)return t*t*t;if(k==4)return 1-Math.pow(1-t,3);if(k==5)return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;return t*t*(3-2*t);}
 function bounce(t){const n=7.5625,d=2.75;t=Math.max(0,Math.min(1,t));if(t<1/d)return n*t*t;if(t<2/d){t-=1.5/d;return n*t*t+.75;}if(t<2.5/d){t-=2.25/d;return n*t*t+.9375;}t-=2.625/d;return n*t*t+.984375;}
 function h01(n){const x=Math.sin(n*12.9898+78.233)*43758.5453;return x-Math.floor(x);}
@@ -171,9 +224,11 @@ function later(b){const a=b.auto>0?b.auto:D.auto;if(a>0&&(at+1<V.length||D.loop)
 function tell(i){try{if(window.opener)window.opener.postMessage({k:'at',i},'*');}catch(e){}}
 function go(i,quiet,now){if(!V.length)return;if(i<0)i=0;if(i>=V.length)i=D.loop?0:V.length-1;const b=V[i],to=lookOf(i),a=cur,run=++anim,d=Math.max(.01,b.d)*1000,t0=performance.now();
 at=i;show(i);clearTimeout(timer);plain();if(!quiet)tell(i);
-if(now||b.t==4||b.d<=0||!a){cur=to;put(PB,cur);later(b);return;}
+// Its layers with an effect of their own come in once it's there (hidden on the way).
+fxHide(PB,i);
+if(now||b.t==4||b.d<=0||!a){cur=to;put(PB,cur);fxStart(PB,i);later(b);return;}
 const cam=b.t==0||b.t==1;if(!cam){put(PA,a);pa.style.visibility='visible';put(PB,to);}
-function done(){plain();cur=to;put(PB,cur);later(b);}
+function done(){plain();cur=to;put(PB,cur);fxStart(PB,i);later(b);}
 function step(t){if(run!=anim)return;const k=Math.min(1,(t-t0)/d),e=ease(b.t==6?0:b.e,k);if(cam){cur=between(a,to,e,b.t==0?b.z:0);put(PB,cur);}else effect(b.t,k,e);if(k<1)requestAnimationFrame(step);else done();}
 requestAnimationFrame(step);}
 function toggleNotes(){if(!D.notes)return;wantNotes=!wantNotes;pn.style.display=(wantNotes&&V[at]&&V[at].o)?'block':'none';}
@@ -195,7 +250,7 @@ stage.addEventListener('touchstart',e=>{if(e.touches.length!=1){tx=null;return;}
 stage.addEventListener('touchend',e=>{if(tx===null)return;const t=e.changedTouches[0],dx=t.clientX-tx,dy=t.clientY-ty;tx=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.4){swiped=true;setTimeout(()=>{swiped=false;},400);go(dx<0?at+1:at-1);}},{passive:true});
 // What the Control page says.
 window.addEventListener('message',e=>{const m=e.data||{};if(m.k=='go')go(m.i,true,m.now);else if(m.k=='full')full();});
-if(V.length){put(PB,cur);show(0);later(V[0]);}
+if(V.length){put(PB,cur);show(0);fxHide(PB,0);fxStart(PB,0);later(V[0]);}
 try{if(window.opener)window.opener.postMessage({k:'ready'},'*');}catch(e){}
 }
 
@@ -203,6 +258,13 @@ try{if(window.opener)window.opener.postMessage({k:'ready'},'*');}catch(e){}
 function control(){
 document.body.className='ctl';$('ctl').style.display='flex';
 document.title='Control · '+document.title;$('ttl').textContent=D.title||'Presentación';
+// Full screen from the start: asked at once; where the browser wants a click first, at the first
+// click or key anywhere (not the ones that open or show the presentation's window).
+let wantFull=true;
+function enterFull(){if(!wantFull||document.fullscreenElement)return;wantFull=false;$('gofull').style.display='none';try{const p=document.documentElement.requestFullscreen();if(p&&p.catch)p.catch(()=>{wantFull=true;$('gofull').style.display='block';});}catch(e){wantFull=true;$('gofull').style.display='block';}}
+enterFull();
+document.addEventListener('pointerdown',e=>{if(e.target&&(e.target.id=='copen'||e.target.id=='cfull'))return;enterFull();},true);
+document.addEventListener('keydown',()=>enterFull(),true);
 const box=id=>document.querySelector('#'+id+' .box'),P=viewport(box('vprev')),N=viewport(box('vnow')),X=viewport(box('vnext'));
 let at=0,pres=null,t0=null,size=20;
 function near(i){if(i<0)return D.loop&&V.length>1?V.length-1:-1;if(i>=V.length)return D.loop&&V.length>1?0:-1;return i;}

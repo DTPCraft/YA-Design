@@ -110,6 +110,12 @@ impl App {
             Kind::Text(t) => self.tab().and_then(|tb| tb.doc.story(t.story)).and_then(|s| s.paras.first()).and_then(|p| p.runs.first()).map(|r| r.fmt.color).unwrap_or(Rgba::BLACK),
             _ => Rgba::BLACK,
         };
+        // «Relleno texto 1»'s own paint (when it isn't the letters' colour) and its opacity and
+        // blend mode.
+        let (letters_paint, letters_mix) = match &n.kind {
+            Kind::Text(t) => (t.opts.letters_paint.clone(), t.opts.letters_mix),
+            _ => (None, Mix::default()),
+        };
         let own = if fill { LookPick::Fill } else { LookPick::Stroke };
         // A text's letters' own stroke (the first chosen letter's): what Trazado works on first.
         let letters = (!fill && text).then(|| self.letters_stroke());
@@ -220,8 +226,14 @@ impl App {
         // A text: its letters' colour («Relleno texto 1»), then its frame's other backgrounds
         // (the last added on top).
         if text_fills {
-            let shown = if ink.a <= 0.0 { Paint::None } else { Paint::Solid(ink) };
-            let about = if ink.a <= 0.0 { "Ningún color".to_string() } else { crate::palettes::paint_name(&shown).to_string() };
+            // Its own paint over all the letters (a gradient, a pattern…), else their colour.
+            let shown = match &letters_paint {
+                Some(p) => p.clone(),
+                None if ink.a <= 0.0 => Paint::None,
+                None => Paint::Solid(ink),
+            };
+            let what = if letters_paint.is_none() && ink.a <= 0.0 { "Ningún color".to_string() } else { crate::palettes::paint_name(&shown).to_string() };
+            let about = [what, detail(letters_mix)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             row(ui, LookPick::TextInk, "Relleno texto 1".into(), about, false, &|pt, r| crate::theme::paint_chip(pt, r, &shown, 4.0));
             for k in (0..backs.len()).rev() {
                 let p = backs[k].clone();
@@ -313,13 +325,13 @@ impl App {
         let mix = match chosen {
             LookPick::Extra(k) => n.mix_of(k),
             LookPick::Letters => letters.as_ref().map(|l| l.mix).unwrap_or_default(),
+            LookPick::TextInk => letters_mix,
             _ if fill => Mix { opacity: n.fill_opacity, blend: n.fill_blend, blur: 0.0 },
             _ => Mix { opacity: n.stroke_opacity, blend: n.stroke_blend, blur: n.stroke_blur },
         };
         let mut m = mix;
-        // The letters' colour and a frame's other backgrounds have no opacity or blend of their
-        // own here (dimmed).
-        let mixable = !matches!(chosen, LookPick::TextInk | LookPick::Back(_));
+        // A frame's other backgrounds have no opacity or blend of their own (dimmed).
+        let mixable = !matches!(chosen, LookPick::Back(_));
         ui.add_enabled_ui(mixable, |ui| {
             let mut op = m.opacity * 100.0;
             if crate::theme::pslider(ui, "Opacidad", &mut op, 0.0..=100.0, " %", 0, false).changed() {
@@ -350,6 +362,12 @@ impl App {
                 if let Some(nd) = t.doc.get_mut(id) {
                     match pick {
                         LookPick::Extra(k) => nd.set_mix(k, m),
+                        // «Relleno texto 1»: the letters' own opacity and blend mode.
+                        LookPick::TextInk => {
+                            if let Kind::Text(tx) = &mut nd.kind {
+                                tx.opts.letters_mix = Mix { blur: 0.0, ..m };
+                            }
+                        }
                         _ if fill => {
                             nd.fill_opacity = m.opacity;
                             nd.fill_blend = m.blend;

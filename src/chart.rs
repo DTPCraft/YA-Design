@@ -240,8 +240,75 @@ pub enum LegendPos {
     InTopRight,
     InBottomLeft,
     InBottomRight,
+    /// Above or below the data, in the middle whatever the title does.
+    TopCenter,
+    BottomCenter,
 }
-named!(LegendPos { None => "Sin leyenda", Top => "Arriba", Bottom => "Abajo", Left => "Izquierda", Right => "Derecha", TopLeft => "Arriba a la izquierda", TopRight => "Arriba a la derecha", BottomLeft => "Abajo a la izquierda", BottomRight => "Abajo a la derecha", InTopLeft => "Dentro, arriba a la izquierda", InTopRight => "Dentro, arriba a la derecha", InBottomLeft => "Dentro, abajo a la izquierda", InBottomRight => "Dentro, abajo a la derecha" });
+named!(LegendPos { None => "Sin leyenda", Top => "Arriba", Bottom => "Abajo", Left => "Izquierda", Right => "Derecha", TopLeft => "Arriba a la izquierda", TopRight => "Arriba a la derecha", BottomLeft => "Abajo a la izquierda", BottomRight => "Abajo a la derecha", InTopLeft => "Dentro, arriba a la izquierda", InTopRight => "Dentro, arriba a la derecha", InBottomLeft => "Dentro, abajo a la izquierda", InBottomRight => "Dentro, abajo a la derecha", TopCenter => "Arriba centrada", BottomCenter => "Abajo centrada" });
+
+impl LegendPos {
+    /// The order the list shows them in: none; around the data (above, its middle and ends;
+    /// below, the same; the sides); over the data, in a corner. A separator before `[1]` and
+    /// `[11]`.
+    pub const LISTED: [LegendPos; 15] = [
+        LegendPos::None,
+        LegendPos::Top,
+        LegendPos::TopCenter,
+        LegendPos::TopLeft,
+        LegendPos::TopRight,
+        LegendPos::Bottom,
+        LegendPos::BottomCenter,
+        LegendPos::BottomLeft,
+        LegendPos::BottomRight,
+        LegendPos::Left,
+        LegendPos::Right,
+        LegendPos::InTopLeft,
+        LegendPos::InTopRight,
+        LegendPos::InBottomLeft,
+        LegendPos::InBottomRight,
+    ];
+}
+
+/// Where a chart's title goes (asked for on 2026-12-24): above, below, or turned up the left side
+/// or down the right one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TitlePos {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+named!(TitlePos { Top => "Arriba", Bottom => "Abajo", Left => "Izquierda", Right => "Derecha" });
+
+/// The shape of the legend's marks (asked for on 2026-12-24). `Auto`: square, or round with
+/// «round keys» (`Finish::round_keys`, as older charts were).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KeyMark {
+    #[default]
+    Auto,
+    Square,
+    Circle,
+    Triangle,
+    Diamond,
+    Star,
+    Hexagon,
+    Bar,
+}
+named!(KeyMark { Auto => "Automáticas", Square => "Cuadrados", Circle => "Círculos", Triangle => "Triángulos", Diamond => "Rombos", Star => "Estrellas", Hexagon => "Hexágonos", Bar => "Barras" });
+
+impl KeyMark {
+    /// The marks the list offers.
+    pub const LISTED: [KeyMark; 7] = [KeyMark::Square, KeyMark::Circle, KeyMark::Triangle, KeyMark::Diamond, KeyMark::Star, KeyMark::Hexagon, KeyMark::Bar];
+    /// The mark drawn (`Auto` as `round` says).
+    pub fn shown(self, round: bool) -> KeyMark {
+        match self {
+            KeyMark::Auto if round => KeyMark::Circle,
+            KeyMark::Auto => KeyMark::Square,
+            k => k,
+        }
+    }
+}
 
 impl LegendPos {
     /// Over the data area (it takes no room of the chart's).
@@ -624,6 +691,9 @@ pub struct Chart {
     pub title: String,
     pub show_title: bool,
     pub subtitle: String,
+    /// Where the title (and the subtitle with it) goes: above, below, or up the left or down the
+    /// right side (turned).
+    pub title_pos: TitlePos,
     pub legend: LegendPos,
     pub palette: usize,
     pub font: String,
@@ -732,6 +802,7 @@ impl Default for Chart {
             title: String::new(),
             show_title: true,
             subtitle: String::new(),
+            title_pos: TitlePos::Top,
             legend: LegendPos::Top,
             palette: 0,
             font: DEFAULT_FONT.into(),
@@ -1463,6 +1534,18 @@ fn ink_on(c: Rgba) -> Rgba {
     } else {
         Rgba::hex(0x1D1D1F)
     }
+}
+
+/// A five-pointed star round `c`, its points `outer` from it and its notches `inner`.
+fn star(c: Point, outer: f64, inner: f64) -> BezPath {
+    let pts: Vec<Point> = (0..10)
+        .map(|k| {
+            let a = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI / 5.0 * k as f64;
+            let r = if k % 2 == 0 { outer } else { inner };
+            c + kurbo::Vec2::from_angle(a) * r
+        })
+        .collect();
+    polygon(&pts)
 }
 
 fn polygon(pts: &[Point]) -> BezPath {
@@ -2203,6 +2286,12 @@ impl B<'_> {
             let f = c.fmt_of(Some(p));
             (f.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k()), f.space_before.unwrap_or(0.0), f.space_after.unwrap_or(0.0))
         };
+        // Below, or turned along a side: the title and the subtitle with it (asked for on
+        // 2026-12-24).
+        if c.title_pos != TitlePos::Top {
+            self.titles_aside(area);
+            return;
+        }
         // Lines it was written with stay lines, as far apart as its paragraph says (charttext.rs).
         if c.show_title && !lt.hidden && !c.title.trim().is_empty() {
             let (align, before, after) = place(Part::Title);
@@ -2223,6 +2312,67 @@ impl B<'_> {
         }
         if area.y0 > pad + 0.5 {
             area.y0 += c.size * 0.5;
+        }
+    }
+    /// The title and the subtitle below the chart (the title nearest the data), or turned up its
+    /// left side or down its right one (the title outermost), lined up along that side as their
+    /// paragraphs say; the data keep the rest.
+    fn titles_aside(&mut self, area: &mut Rect) {
+        let c = self.c;
+        let pos = c.title_pos;
+        let (lt, ls) = (c.look(Part::Title), c.look(Part::Subtitle));
+        let mut blocks: Vec<(Part, String, f64, Rgba, bool, f64)> = vec![];
+        if c.show_title && !lt.hidden && !c.title.trim().is_empty() {
+            blocks.push((Part::Title, c.title.trim().to_string(), self.psize(Part::Title, c.size * 1.45), c.ink, true, 1.32));
+        }
+        if !ls.hidden && !c.subtitle.trim().is_empty() {
+            blocks.push((Part::Subtitle, c.subtitle.trim().to_string(), self.psize(Part::Subtitle, c.size), self.muted(), false, 1.45));
+        }
+        if blocks.is_empty() {
+            return;
+        }
+        // Below: the subtitle under the title, both at the foot.
+        let lead_of = |p: Part, size: f64, s: &str| c.lead_of(Some(p), size) * s.split('\n').count().saturating_sub(1) as f64;
+        let gap = c.size * 0.5;
+        match pos {
+            TitlePos::Bottom => {
+                let total: f64 = blocks.iter().map(|(p, s, size, _, _, k)| {
+                    let f = c.fmt_of(Some(*p));
+                    f.space_before.unwrap_or(0.0) + size * k + lead_of(*p, *size, s) + f.space_after.unwrap_or(0.0)
+                }).sum::<f64>();
+                let mut y = area.y1 - total;
+                for (p, s, size, col, bold, k) in &blocks {
+                    let f = c.fmt_of(Some(*p));
+                    let align = f.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k());
+                    y += f.space_before.unwrap_or(0.0);
+                    let tx = area.x0 + area.width() * align;
+                    let more = self.lines_text(*p, s, Point::new(tx, y + size * 0.92), *size, *col, *bold, align, 0.0, Some(area.width()));
+                    y += size * k + more + f.space_after.unwrap_or(0.0);
+                }
+                area.y1 -= total + gap;
+            }
+            TitlePos::Left | TitlePos::Right => {
+                let left = pos == TitlePos::Left;
+                // Up the left side (read from the bottom), down the right one.
+                let angle = if left { -std::f64::consts::FRAC_PI_2 } else { std::f64::consts::FRAC_PI_2 };
+                let mut used = 0.0;
+                for (p, s, size, col, bold, k) in &blocks {
+                    let f = c.fmt_of(Some(*p));
+                    let align = f.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k());
+                    used += f.space_before.unwrap_or(0.0);
+                    // Where its line starts along the side (as its paragraph lines it up).
+                    let along = if left { area.y1 - area.height() * align } else { area.y0 + area.height() * align };
+                    let x = if left { area.x0 + used + size * 0.92 } else { area.x1 - used - size * 0.92 };
+                    let more = self.lines_text(*p, s, Point::new(x, along), *size, *col, *bold, align, angle, Some(area.height()));
+                    used += size * k + more + f.space_after.unwrap_or(0.0);
+                }
+                if left {
+                    area.x0 += used + gap;
+                } else {
+                    area.x1 -= used + gap;
+                }
+            }
+            TitlePos::Top => {}
         }
     }
     fn legend_entries(&self) -> Vec<Entry> {
@@ -2289,25 +2439,26 @@ impl B<'_> {
         let size = self.psize(Part::Legend, c.size * 0.95);
         let sizes: Vec<f64> = (0..entries.len()).map(|i| self.psize(Part::LegendEntry(i as u32), size)).collect();
         let size = sizes.iter().cloned().fold(size, f64::max);
-        let sw = size * 0.85;
+        let sw = self.key_side(size);
         let gap = size * 0.45;
         let item_gap = size * 1.3;
         let lf = c.fmt_of(Some(Part::Legend));
         // Its rows as far apart as its paragraph's line spacing (by default 155 %), inside its
         // indents.
-        let row_h = c.lead_of(Some(Part::Legend), size);
+        let row_h = c.lead_of(Some(Part::Legend), size).max(sw * 1.2);
         let (li, ri, _) = c.indents_of(Some(Part::Legend));
-        let widths: Vec<f64> = entries.iter().enumerate().map(|(i, e)| (if e.line { sw * 1.9 } else { sw }) + gap + self.ptw(Part::LegendEntry(i as u32), &e.name, sizes[i], false)).collect();
+        let widths: Vec<f64> = entries.iter().enumerate().map(|(i, e)| (if e.line { sw * 1.9 } else { self.key_w(sw) }) + gap + self.ptw(Part::LegendEntry(i as u32), &e.name, sizes[i], false)).collect();
         // The room its paragraph asks for before and after it.
         let (before, after) = (lf.space_before.unwrap_or(0.0), lf.space_after.unwrap_or(0.0));
         // Above or below at one end; else lined up as its paragraph (or the title) is.
         let align = match c.legend {
             LegendPos::TopLeft | LegendPos::BottomLeft => 0.0,
             LegendPos::TopRight | LegendPos::BottomRight => 1.0,
+            LegendPos::TopCenter | LegendPos::BottomCenter => 0.5,
             _ => lf.align.map(charttext::align_k).unwrap_or(c.finish.title_align.k()),
         };
         match c.legend {
-            LegendPos::Top | LegendPos::Bottom | LegendPos::TopLeft | LegendPos::TopRight | LegendPos::BottomLeft | LegendPos::BottomRight => {
+            LegendPos::Top | LegendPos::Bottom | LegendPos::TopLeft | LegendPos::TopRight | LegendPos::BottomLeft | LegendPos::BottomRight | LegendPos::TopCenter | LegendPos::BottomCenter => {
                 let maxw = (area.width() - li - ri).max(size);
                 let mut rows: Vec<Vec<usize>> = vec![vec![]];
                 let mut cur = 0.0;
@@ -2328,7 +2479,7 @@ impl B<'_> {
                 let most = ((area.height() / 3.0) / row_h).floor().max(1.0) as usize;
                 rows.truncate(most);
                 let total_h = rows.len() as f64 * row_h;
-                let top = matches!(c.legend, LegendPos::Top | LegendPos::TopLeft | LegendPos::TopRight);
+                let top = matches!(c.legend, LegendPos::Top | LegendPos::TopLeft | LegendPos::TopRight | LegendPos::TopCenter);
                 let y0 = if top { area.y0 + before } else { area.y1 - total_h - after };
                 for (r, row) in rows.iter().enumerate() {
                     let rw: f64 = row.iter().map(|i| widths[*i]).sum::<f64>() + item_gap * row.len().saturating_sub(1) as f64;
@@ -2377,9 +2528,9 @@ impl B<'_> {
         let size = self.psize(Part::Legend, c.size * 0.95);
         let sizes: Vec<f64> = (0..entries.len()).map(|i| self.psize(Part::LegendEntry(i as u32), size)).collect();
         let size = sizes.iter().cloned().fold(size, f64::max);
-        let (sw, gap) = (size * 0.85, size * 0.45);
-        let row_h = c.lead_of(Some(Part::Legend), size);
-        let widths: Vec<f64> = entries.iter().enumerate().map(|(i, e)| (if e.line { sw * 1.9 } else { sw }) + gap + self.ptw(Part::LegendEntry(i as u32), &e.name, sizes[i], false)).collect();
+        let (sw, gap) = (self.key_side(size), size * 0.45);
+        let row_h = c.lead_of(Some(Part::Legend), size).max(sw * 1.2);
+        let widths: Vec<f64> = entries.iter().enumerate().map(|(i, e)| (if e.line { sw * 1.9 } else { self.key_w(sw) }) + gap + self.ptw(Part::LegendEntry(i as u32), &e.name, sizes[i], false)).collect();
         let pad = size * 0.6;
         let margin = size * 0.5;
         let colw = widths.iter().cloned().fold(0.0, f64::max).min((inner.width() - 2.0 * (pad + margin)).max(size));
@@ -2422,13 +2573,38 @@ impl B<'_> {
             }
             x + sw * 1.9 + gap
         } else {
-            let r = Rect::new(x, cy - sw / 2.0, x + sw, cy + sw / 2.0);
-            self.fill(kurbo::RoundedRect::from_rect(r, if c.finish.round_keys { sw / 2.0 } else { sw * 0.22 }).to_path(0.1), e.color);
-            x + sw + gap
+            // Its mark: the shape chosen (asked for on 2026-12-24), as large as chosen.
+            let kw = self.key_w(sw);
+            let mid = Point::new(x + kw / 2.0, cy);
+            let r = Rect::from_center_size(mid, (kw, sw));
+            let path = match c.finish.key_mark.shown(c.finish.round_keys) {
+                KeyMark::Circle => kurbo::Circle::new(mid, sw / 2.0).to_path(0.05),
+                KeyMark::Triangle => marker_path(Marker::Triangle, mid, sw * 0.88),
+                KeyMark::Diamond => marker_path(Marker::Diamond, mid, sw * 0.86),
+                KeyMark::Star => star(mid, sw * 0.56, sw * 0.24),
+                KeyMark::Hexagon => polygon(&(0..6).map(|k| mid + kurbo::Vec2::from_angle(std::f64::consts::PI / 3.0 * k as f64) * (sw * 0.52)).collect::<Vec<_>>()),
+                KeyMark::Bar => kurbo::RoundedRect::from_rect(Rect::from_center_size(mid, (kw, sw * 0.42)), sw * 0.21).to_path(0.1),
+                _ => kurbo::RoundedRect::from_rect(r, sw * 0.22).to_path(0.1),
+            };
+            self.fill(path, e.color);
+            x + kw + gap
         };
         let (size, ink, bold, fmt) = self.rich_fmt(part, size, c.ink, false);
         let w = self.text_in(&e.name, Point::new(tx, base(cy, size)), size, ink, bold, 0.0, 0.0, fmt);
         self.regions.push(Region { part, rect: Rect::new(x - 2.0, cy - size * 0.75, tx + w + 2.0, cy + size * 0.75), index: Some(i) });
+    }
+    /// The side of the legend's marks for type `size`: the size chosen for them, in percent of
+    /// the legend's type.
+    fn key_side(&self, size: f64) -> f64 {
+        size * (self.c.finish.key_size / 100.0).clamp(0.2, 3.0)
+    }
+    /// How wide a legend mark of side `sw` is (a bar is longer than it's high).
+    fn key_w(&self, sw: f64) -> f64 {
+        if self.c.finish.key_mark == KeyMark::Bar {
+            sw * 1.6
+        } else {
+            sw
+        }
     }
 
     // -- What a chart on axes shows

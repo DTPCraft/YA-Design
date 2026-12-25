@@ -662,18 +662,51 @@ impl App {
                 changed |= ui.add(egui::TextEdit::multiline(&mut v.title).desired_rows(1).desired_width(f32::INFINITY).hint_text("Título del gráfico")).changed();
             });
             changed |= ui.add(egui::TextEdit::multiline(&mut v.subtitle).desired_rows(1).desired_width(f32::INFINITY).hint_text("Subtítulo")).changed();
+            // Where the title (and the subtitle) go: above, below, or turned along a side.
+            ui.add_enabled_ui(v.show_title || !v.subtitle.trim().is_empty(), |ui| {
+                ui.horizontal(|ui| {
+                    crate::theme::fit_label(ui, 52.0, "Posición");
+                    crate::theme::combo("chart-title-pos").width((ui.available_width() - 4.0).max(110.0)).selected_text(v.title_pos.name()).show_ui(ui, |ui| {
+                        for p in chart::TitlePos::ALL {
+                            let tip = match p {
+                                chart::TitlePos::Left => "En vertical, de abajo arriba",
+                                chart::TitlePos::Right => "En vertical, de arriba abajo",
+                                _ => "",
+                            };
+                            let r = ui.selectable_value(&mut v.title_pos, *p, p.name());
+                            changed |= if tip.is_empty() { r } else { r.on_hover_text(tip) }.changed();
+                        }
+                    });
+                });
+            });
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Leyenda").size(12.0));
-                crate::theme::combo("chart-legend").width((ui.available_width() - 4.0).max(120.0)).height(420.0).selected_text(v.legend.name()).show_ui(ui, |ui| {
-                    // None; around the data (its sides, then the ends of the top and the bottom);
-                    // over the data, in a corner.
-                    for (k, p) in LegendPos::ALL.iter().enumerate() {
-                        if k == 1 || k == 9 {
+                crate::theme::combo("chart-legend").width((ui.available_width() - 4.0).max(120.0)).height(460.0).selected_text(v.legend.name()).show_ui(ui, |ui| {
+                    // None; around the data (above, below, the sides); over the data, in a corner.
+                    for (k, p) in LegendPos::LISTED.iter().enumerate() {
+                        if k == 1 || k == 11 {
                             ui.separator();
                         }
                         changed |= ui.selectable_value(&mut v.legend, *p, p.name()).changed();
                     }
                 });
+            });
+            // The legend's marks: their shape and their size beside its type.
+            ui.add_enabled_ui(v.legend != LegendPos::None, |ui| {
+                ui.horizontal(|ui| {
+                    crate::theme::fit_label(ui, 52.0, "Marcas");
+                    let shown = v.finish.key_mark.shown(v.finish.round_keys);
+                    crate::theme::combo("chart-key-mark").width((ui.available_width() - 4.0).max(110.0)).selected_text(shown.name()).show_ui(ui, |ui| {
+                        for m in chart::KeyMark::LISTED {
+                            if ui.selectable_label(shown == m, m.name()).clicked() && shown != m {
+                                v.finish.key_mark = m;
+                                v.finish.round_keys = m == chart::KeyMark::Circle;
+                                changed = true;
+                            }
+                        }
+                    });
+                });
+                changed |= pslider(ui, "Tamaño de las marcas", &mut v.finish.key_size, 30.0..=300.0, " %", 0, false).tip("Su tamaño junto al del texto de la leyenda").changed();
             });
             // Where it is, moved by hand (as dragging it on the Lienzo does), back to its place.
             let lk = c.look(chart::Part::Legend);
@@ -721,12 +754,23 @@ impl App {
             changed |= pslider(ui, "Esquinas del fondo", &mut v.corner, 0.0..=40.0, " pt", 0, false).changed();
             // A picture behind the whole chart (src/chartmore.rs).
             changed |= self.pic_row(ui, "chart-bg-pic", "Imagen de fondo", &mut v.more.bg, crate::chartplus::PicTarget::Background(id), false);
+            // In 3D (its settings in «Vista 3D», below, while it's on).
+            let mut three = c.view3d.on;
+            let can3d = chart::chart3d::has_3d(c.kind);
+            if ui.add_enabled(can3d, crate::theme::Check::new(&mut three, "Vista 3D")).tip("En volumen, con luz y sombras; se ajusta en «Vista 3D»").changed() {
+                let nv = if three { c.view3d.turned_on(c.kind) } else { chart::chart3d::View3D { on: false, ..c.view3d.clone() } };
+                self.look_edit(id, if three { "Vista 3D" } else { "Vista plana" }, false, move |c| c.view3d = nv);
+            }
             if changed {
                 self.chart_live(id, "Estilo del gráfico", move |c| {
                     c.title = v.title;
                     c.show_title = v.show_title;
                     c.subtitle = v.subtitle;
+                    c.title_pos = v.title_pos;
                     c.legend = v.legend;
+                    c.finish.key_mark = v.finish.key_mark;
+                    c.finish.round_keys = v.finish.round_keys;
+                    c.finish.key_size = v.finish.key_size;
                     c.grid_color = v.grid_color;
                     c.plot_bg = v.plot_bg;
                     c.corner = v.corner;
