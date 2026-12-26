@@ -204,6 +204,14 @@ pub fn insert_text(s: &mut Story, at: Pos, text: &str, fmt: &CharFmt) -> Pos {
     if s.paras.is_empty() {
         s.paras.push(Para::new("", "[Párrafo básico]", fmt.clone(), ParaFmt::default()));
     }
+    // Typed letters are never an anchored object's character, whatever the caret's format.
+    let plain;
+    let fmt = if fmt.inline.is_some() {
+        plain = CharFmt { inline: None, ..fmt.clone() };
+        &plain
+    } else {
+        fmt
+    };
     let mut pos = (at.0.min(s.paras.len() - 1), at.1);
     // Never into an object anchored in the text: the letters go in a paragraph of their own
     // after it.

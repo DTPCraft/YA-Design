@@ -2273,28 +2273,98 @@ impl VectorFx {
         let side = b.width().max(b.height());
         self.warp_path_with(path, b, (side * 0.0015).max(0.01), side / 64.0)
     }
-    /// `warp_path` followed much more closely (for «Crear contornos»: the shape it has bent, as
-    /// exactly as can be), then fitted with smooth curves within a hair of it.
+    /// The path as it's bent, for «Crear contornos» (asked for on 2026-12-26): each of its
+    /// segments followed as the warp bends it and drawn again with Bézier curves within a hair of
+    /// it (never with short straight lines), split only where one curve can't follow it, so its
+    /// nodes stay where the shape had them, with few more. A segment the warp keeps straight (a
+    /// perspective's) stays a straight line.
     pub fn warp_path_exact(&self, path: &BezPath, b: Rect) -> BezPath {
+        if !self.warps() || b.width() <= 1e-9 || b.height() <= 1e-9 {
+            return path.clone();
+        }
         let side = b.width().max(b.height());
-        let fine = self.warp_path_with(path, b, (side * 0.00012).max(0.0015), side / 400.0);
-        let tol = (side * 0.00025).clamp(0.002, 0.03);
-        // Each outline fitted on its own.
+        let tol = (side * 0.0002).clamp(0.002, 0.05);
+        let map = |p: Point| {
+            let (u, v) = self.warp_uv((p.x - b.x0) / b.width(), (p.y - b.y0) / b.height());
+            Point::new(b.x0 + u * b.width(), b.y0 + v * b.height())
+        };
         let mut out = BezPath::new();
-        let mut piece = BezPath::new();
-        let mut flush = |piece: &mut BezPath, out: &mut BezPath| {
-            if !piece.elements().is_empty() {
-                out.extend(crate::curvefit::fit(piece, tol).elements().iter().copied());
-                *piece = BezPath::new();
+        let push = |out: &mut BezPath, seg: kurbo::PathSeg| {
+            use kurbo::ParamCurve as _;
+            let (a, z) = (seg.start(), seg.end());
+            let flat = match seg {
+                kurbo::PathSeg::Line(_) => true,
+                kurbo::PathSeg::Quad(q) => q.p1.distance(a) + q.p1.distance(z) < 1e-9 + a.distance(z) * (1.0 + 1e-12),
+                kurbo::PathSeg::Cubic(c) => c.p1.distance(a) < 1e-12 && c.p2.distance(z) < 1e-12,
+            };
+            if flat && a.distance(z) < 1e-12 {
+                return;
+            }
+            let fitted = kurbo::fit_to_bezpath(&Bent { seg, map: &map, side }, tol);
+            let mut from = map(a);
+            for el in fitted.elements().iter().skip(1) {
+                match *el {
+                    PathEl::CurveTo(c1, c2, p) => {
+                        // Straight when its handles lie on the line between its ends.
+                        let line = kurbo::Line::new(from, p);
+                        let off = |c: Point| {
+                            let d = p - from;
+                            let len = d.hypot();
+                            if len < 1e-12 { c.distance(from) } else { ((c - from).cross(d) / len).abs() }
+                        };
+                        let inside = |c: Point| {
+                            let d = p - from;
+                            let t = (c - from).dot(d) / d.hypot2().max(1e-24);
+                            (-1e-6..=1.0 + 1e-6).contains(&t)
+                        };
+                        if flat && off(c1) < tol * 0.05 && off(c2) < tol * 0.05 && inside(c1) && inside(c2) {
+                            out.line_to(line.p1);
+                        } else {
+                            out.curve_to(c1, c2, p);
+                        }
+                        from = p;
+                    }
+                    PathEl::LineTo(p) | PathEl::MoveTo(p) => {
+                        out.line_to(p);
+                        from = p;
+                    }
+                    PathEl::QuadTo(c, p) => {
+                        out.quad_to(c, p);
+                        from = p;
+                    }
+                    PathEl::ClosePath => {}
+                }
             }
         };
-        for el in fine.elements() {
-            if matches!(el, PathEl::MoveTo(_)) {
-                flush(&mut piece, &mut out);
+        let (mut start, mut last) = (Point::ZERO, Point::ZERO);
+        let mut open = false;
+        for el in path.elements() {
+            match *el {
+                PathEl::MoveTo(p) => {
+                    out.move_to(map(p));
+                    (start, last, open) = (p, p, true);
+                }
+                PathEl::LineTo(p) => {
+                    push(&mut out, kurbo::PathSeg::Line(kurbo::Line::new(last, p)));
+                    last = p;
+                }
+                PathEl::QuadTo(c, p) => {
+                    push(&mut out, kurbo::PathSeg::Quad(kurbo::QuadBez::new(last, c, p)));
+                    last = p;
+                }
+                PathEl::CurveTo(c1, c2, p) => {
+                    push(&mut out, kurbo::PathSeg::Cubic(kurbo::CubicBez::new(last, c1, c2, p)));
+                    last = p;
+                }
+                PathEl::ClosePath => {
+                    if open && last.distance(start) > 1e-9 {
+                        push(&mut out, kurbo::PathSeg::Line(kurbo::Line::new(last, start)));
+                    }
+                    out.close_path();
+                    last = start;
+                }
             }
-            piece.push(*el);
         }
-        flush(&mut piece, &mut out);
         out
     }
     /// `warp_path` with its flattening tolerance and the longest straight stretch kept whole.
@@ -2354,6 +2424,60 @@ impl VectorFx {
             }
         }
         r.unwrap_or(b)
+    }
+}
+
+/// One segment of a path as a warp bends it: what `warp_path_exact` fits Bézier curves to.
+struct Bent<'a, F: Fn(Point) -> Point> {
+    seg: kurbo::PathSeg,
+    map: &'a F,
+    /// The box's longest side, for the step the warp's slope is measured over.
+    side: f64,
+}
+
+impl<F: Fn(Point) -> Point> Bent<'_, F> {
+    fn seg_deriv(&self, t: f64) -> kurbo::Vec2 {
+        use kurbo::{ParamCurve as _, ParamCurveDeriv as _};
+        match self.seg {
+            kurbo::PathSeg::Line(l) => l.p1 - l.p0,
+            kurbo::PathSeg::Quad(q) => q.deriv().eval(t).to_vec2(),
+            kurbo::PathSeg::Cubic(c) => c.deriv().eval(t).to_vec2(),
+        }
+    }
+}
+
+impl<F: Fn(Point) -> Point> kurbo::ParamCurveFit for Bent<'_, F> {
+    fn sample_pt_tangent(&self, t: f64, sign: f64) -> kurbo::CurveFitSample {
+        let (p, d) = self.sample_pt_deriv(t);
+        if d.hypot2() > 1e-18 {
+            return kurbo::CurveFitSample { p, tangent: d };
+        }
+        // A handle lying on its node: the way the curve leaves it (or arrives).
+        use kurbo::ParamCurve as _;
+        let h = if sign < 0.0 { -1e-4 } else { 1e-4 };
+        let q = (self.map)(self.seg.eval(t + h));
+        kurbo::CurveFitSample { p, tangent: (q - p) / h }
+    }
+
+    fn sample_pt_deriv(&self, t: f64) -> (Point, kurbo::Vec2) {
+        use kurbo::ParamCurve as _;
+        let q = self.seg.eval(t);
+        let p = (self.map)(q);
+        let d = self.seg_deriv(t);
+        let len = d.hypot();
+        if len < 1e-12 {
+            return (p, kurbo::Vec2::ZERO);
+        }
+        // The warp's slope along the segment, over a tiny step either way.
+        let h = (self.side * 1e-5).max(1e-9);
+        let u = d / len;
+        let ahead = (self.map)(q + u * h);
+        let back = (self.map)(q - u * h);
+        (p, (ahead - back) * (len / (2.0 * h)))
+    }
+
+    fn break_cusp(&self, _range: std::ops::Range<f64>) -> Option<f64> {
+        None
     }
 }
 

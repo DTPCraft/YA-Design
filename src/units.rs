@@ -253,16 +253,27 @@ impl<'a> Num<'a> {
         self.formatter = Some(Box::new(f));
         self
     }
+    /// How typed text is read (a date, a duration…), instead of a number with its unit.
+    pub fn custom_parser(mut self, p: impl 'a + Fn(&str) -> Option<f64>) -> Self {
+        self.parser = Some(Box::new(p));
+        self
+    }
 }
 
 impl egui::Widget for Num<'_> {
+    /// The field, with the number fields' look (standing out from its card), its stepper (▲ ▼
+    /// always there) and its value dragged left and right or typed with a unit (asked for on
+    /// 2026-12-26 for every number field of every mode).
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        let Num { mut get_set, integral, range, speed, prefix, suffix, min_decimals, max_decimals, formatter, parser } = self;
+        let Num { get_set, integral, range, speed, prefix, suffix, min_decimals, max_decimals, formatter, parser } = self;
         let dpi = dpi();
         // A field in points inside a scope shows in the scope's unit.
         let shown = if integral || formatter.is_some() || parser.is_some() || unit_of_suffix(&suffix) != Some(Unit::Pt) { None } else { scope_unit().filter(|u| *u != Unit::Pt) };
         let k = shown.map(|u| u.pts(dpi)).unwrap_or(1.0);
-        let mut dv = egui::DragValue::from_get_set(move |v: Option<f64>| get_set(v.map(|x| x * k)) / k);
+        // The value, read and set by the field and by its arrows.
+        let value = std::rc::Rc::new(std::cell::RefCell::new(get_set));
+        let in_field = value.clone();
+        let mut dv = egui::DragValue::from_get_set(move |v: Option<f64>| (in_field.borrow_mut())(v.map(|x| x * k)) / k);
         if let Some((lo, hi)) = range {
             dv = dv.range(lo / k..=hi / k);
         }
@@ -282,23 +293,30 @@ impl egui::Widget for Num<'_> {
             // Feet and inches: the value is in inches, shown as 1′ 6″.
             let d = max_d.unwrap_or(2);
             dv = dv.custom_formatter(move |v, _| ft_in_text(v, d)).custom_parser(move |t| parse_length(t, Some(Unit::In), dpi).map(|pt| pt / 72.0));
-            return ui.add(dv);
-        }
-        let sfx = match shown {
-            Some(u) => format!(" {}", u.short()),
-            None => suffix,
-        };
-        if let Some(f) = formatter {
-            dv = dv.custom_formatter(f);
-        }
-        dv = match parser {
-            Some(p) => dv.custom_parser(p),
-            None => {
-                let s = sfx.clone();
-                dv.custom_parser(move |t| parse_field(t, &s, dpi))
+        } else {
+            let sfx = match shown {
+                Some(u) => format!(" {}", u.short()),
+                None => suffix,
+            };
+            if let Some(f) = formatter {
+                dv = dv.custom_formatter(f);
             }
+            dv = match parser {
+                Some(p) => dv.custom_parser(p),
+                None => {
+                    let s = sfx.clone();
+                    dv.custom_parser(move |t| parse_field(t, &s, dpi))
+                }
+            };
+            dv = dv.suffix(sfx);
+        }
+        let r = crate::theme::number_field(ui, dv);
+        let (lo, hi) = range.map(|(a, b)| (a / k, b / k)).unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+        let mut get = || (value.borrow_mut())(None) / k;
+        let mut set = |v: f64| {
+            (value.borrow_mut())(Some(v * k));
         };
-        ui.add(dv.suffix(sfx))
+        crate::theme::field_stepper(ui, r, integral, lo, hi, &mut get, &mut set)
     }
 }
 

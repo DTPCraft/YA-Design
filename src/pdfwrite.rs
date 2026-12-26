@@ -1826,9 +1826,16 @@ impl<'a> Em<'a> {
         self.fill(out, &frame_path, &t.fill, rect, fx, Rule::EvenOdd);
         self.alpha = a0;
         self.blend = b0;
-        // The frame's other backgrounds, over its own.
-        for back in &t.opts.backs {
+        // The frame's other backgrounds, over its own, each with its opacity and blend mode.
+        for (k, back) in t.opts.backs.iter().enumerate() {
+            let m = t.opts.back_mix_of(k);
+            self.alpha = a0 * m.opacity.clamp(0.0, 1.0);
+            if m.blend != Blend::Normal {
+                self.blend = m.blend;
+            }
             self.fill(out, &frame_path, back, rect, fx, Rule::EvenOdd);
+            self.alpha = a0;
+            self.blend = b0;
         }
         if n.vfx.warps() {
             // Bent by an envelope or perspective: every letter's outline bent with the box.

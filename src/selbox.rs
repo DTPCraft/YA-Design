@@ -684,6 +684,25 @@ thread_local! {
     pub(crate) static LOCK_AT: RefCell<Option<(egui::Rect, egui::Rect)>> = const { RefCell::new(None) };
 }
 
+/// «Bloquear aspecto»'s padlock (2026-12-26: much easier to see): a button `w` wide with a large
+/// padlock, closed and white on the accent colour when on, open and outlined when off.
+fn aspect_lock_button(ui: &mut egui::Ui, pal: &crate::theme::Pal, w: f32, locked: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::click());
+    let p = ui.painter();
+    let pressed = resp.is_pointer_button_down_on();
+    if locked {
+        let fill = if pressed { pal.accent.gamma_multiply(0.8) } else { pal.accent };
+        p.rect_filled(r, 6.0, fill);
+    } else {
+        p.rect_filled(r, 6.0, if pressed { pal.sel } else if resp.hovered() { pal.hover } else { pal.field });
+        p.rect_stroke(r, 6.0, egui::Stroke::new(1.0, if resp.hovered() { pal.muted } else { pal.faint }), egui::StrokeKind::Inside);
+    }
+    let icon = egui::Rect::from_center_size(r.center(), egui::vec2(16.0, 16.0));
+    crate::icons::paint(ui, if locked { "lock" } else { "lock-open" }, icon, if locked { egui::Color32::WHITE } else { pal.ink });
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, locked, "Bloquear aspecto"));
+    resp
+}
+
 impl App {
     /// Whether «Bloquear aspecto» is on.
     pub(crate) fn aspect_locked(ctx: &egui::Context) -> bool {
@@ -705,38 +724,40 @@ impl App {
         let mut locked = App::aspect_locked(&ctx);
         let mut v = was;
         let mut changed = false;
-        // The four fields share the card's width (the labels in narrow columns, the padlock just
-        // before «Al», between the two sizes), so the card never grows past the sidebar.
-        let kw = 18.0;
+        // The four fields share the card's width (the labels in narrow columns), so the card never
+        // grows past the sidebar; the padlock has a column of its own, centred between «An» and
+        // «Al» (asked for on 2026-12-26: much easier to see).
+        let kw = 26.0;
         let gap = if ui.available_width() < 210.0 { 4.0 } else { 6.0 };
         let text_w = |ui: &egui::Ui, s: &[&str]| s.iter().map(|s| crate::theme::text_w(ui, s, 13.0)).fold(0.0f32, f32::max).ceil() + 1.0;
         let lw = text_w(ui, &["X", "An"]);
-        let lw2 = kw + 2.0 + text_w(ui, &["Y", "Al"]);
-        let fw = ((ui.available_width() - lw - lw2 - 3.0 * gap) / 2.0).max(50.0);
+        let lw2 = text_w(ui, &["Y", "Al"]);
+        let fw = ((ui.available_width() - lw - kw - lw2 - 4.0 * gap) / 2.0).max(50.0);
         let mut at = (egui::Rect::NOTHING, egui::Rect::NOTHING);
-        egui::Grid::new("xf").num_columns(4).spacing([gap, 6.0]).min_col_width(0.0).show(ui, |ui| {
+        egui::Grid::new("xf").num_columns(5).spacing([gap, 6.0]).min_col_width(0.0).show(ui, |ui| {
             for row in 0..2usize {
                 let (a, b) = if row == 0 { ("X", "Y") } else { ("An", "Al") };
-                ui.add_sized([lw, 20.0], egui::Label::new(a));
-                let r = ui.add_sized([fw, 20.0], crate::units::Num::new(&mut v[row * 2]).speed(0.5).max_decimals(2).suffix(u.clone()));
+                ui.add_sized([lw, 22.0], egui::Label::new(a));
+                // Each field exactly as wide as its share (a long value in smaller type).
+                let r = crate::theme::fit_num(ui, fw, |ui| ui.add(crate::units::Num::new(&mut v[row * 2]).speed(0.5).max_decimals(2).suffix(u.clone())));
                 changed |= r.changed();
                 if row == 1 {
                     at.1 = r.rect;
-                }
-                ui.allocate_ui_with_layout(egui::vec2(lw2, 20.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    ui.label(b);
-                    if row == 1 {
-                        let tip = if locked { "Aspecto bloqueado\nEl ancho y el alto cambian juntos" } else { "Bloquear aspecto\nCerrado, el ancho y el alto cambian juntos" };
-                        let k = crate::theme::icon_button(ui, &pal, if locked { "lock" } else { "lock-open" }, kw, locked, tip);
-                        at.0 = k.rect;
-                        if k.clicked() {
-                            locked = !locked;
-                            App::set_aspect_lock(&ctx, locked);
-                        }
+                    let tip = if locked { "Aspecto bloqueado\nEl ancho y el alto cambian juntos" } else { "Bloquear aspecto\nCerrado, el ancho y el alto cambian juntos" };
+                    let k = {
+                        use crate::theme::Tip as _;
+                        aspect_lock_button(ui, &pal, kw, locked).tip(tip)
+                    };
+                    at.0 = k.rect;
+                    if k.clicked() {
+                        locked = !locked;
+                        App::set_aspect_lock(&ctx, locked);
                     }
-                });
-                changed |= ui.add_sized([fw, 20.0], crate::units::Num::new(&mut v[row * 2 + 1]).speed(0.5).max_decimals(2).suffix(u.clone())).changed();
+                } else {
+                    ui.allocate_exact_size(egui::vec2(kw, 22.0), egui::Sense::hover());
+                }
+                ui.add_sized([lw2, 22.0], egui::Label::new(b));
+                changed |= crate::theme::fit_num(ui, fw, |ui| ui.add(crate::units::Num::new(&mut v[row * 2 + 1]).speed(0.5).max_decimals(2).suffix(u.clone()))).changed();
                 ui.end_row();
             }
         });

@@ -269,7 +269,10 @@ impl App {
     /// A palette that springs open next to the options sidebar.
     pub fn spring_palette(&mut self, ctx: &egui::Context) {
         let Some(id) = self.spring else { return };
-        if !palettes(self.persona).contains(&id) {
+        // «Ajuste de texto» opens from the Texto menu in Draw and Pixel too (Opciones de ajuste…),
+        // though only Form keeps it in its bar.
+        let wrap_here = id == P_WRAP && matches!(self.persona, Persona::Vector | Persona::Pixel);
+        if !palettes(self.persona).contains(&id) && !wrap_here {
             self.spring = None;
             return;
         }

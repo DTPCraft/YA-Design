@@ -514,6 +514,23 @@ fn shape_para(fonts: &FontDb, p: &Para, marks: &Marks) -> ShapedPara {
             continue;
         }
         let f = &run.fmt;
+        // An object anchored as a character: its width in the line, its height above the
+        // baseline (the line grows to hold it); nothing drawn for it (src/anchors.rs).
+        if let Some(id) = f.inline {
+            let (w, h) = marks.objects.get(&id).copied().unwrap_or((0.0, 0.0));
+            for ci in start..end {
+                let first = ci == start;
+                sp.adv[ci] = if first { w } else { 0.0 };
+                sp.size[ci] = if first { ((h + f.size * 0.3) / 1.2).max(f.size) } else { f.size };
+                sp.ascent[ci] = if first { h } else { 0.0 };
+                sp.descent[ci] = 0.0;
+                sp.cap[ci] = if first { h } else { 0.0 };
+                sp.xheight[ci] = if first { h } else { 0.0 };
+                sp.fmt_idx[ci] = ri;
+            }
+            start = end;
+            continue;
+        }
         let size = effective_size(f);
         let Some(font) = fonts.face(&f.family, &f.style) else {
             start = end;
@@ -688,6 +705,8 @@ pub struct Marks {
     pub title: String,
     /// The section marker of the Lienzo (src/formpages.rs).
     pub section: String,
+    /// Objects anchored as characters: their width and height (points).
+    pub objects: std::collections::HashMap<u64, (f64, f64)>,
 }
 
 impl Marks {
@@ -723,6 +742,16 @@ impl Marks {
         m.pages = doc.pages.len().to_string();
         m.date = today();
         m.title = doc.title.clone();
+        // Objects anchored as characters take their own size in the line.
+        for p in &story.paras {
+            for r in &p.runs {
+                if let Some(id) = r.fmt.inline {
+                    if let Some(b) = doc.get(id).and_then(|n| n.page_bounds()) {
+                        m.objects.insert(id, (b.width().max(1.0), b.height().max(1.0)));
+                    }
+                }
+            }
+        }
         m
     }
     /// A note's number as its note starts with it.
@@ -1125,14 +1154,17 @@ pub fn frame_columns(t: &TextData) -> Vec<(f64, f64, f64, f64)> {
         .collect()
 }
 
-/// Rectangles other objects keep text away from, in frame `node`'s coordinates.
-pub fn wrap_exclusions(doc: &Document, node: u64) -> Vec<Rect> {
+/// What other objects keep text away from, in frame `node`'s coordinates: their box, their shape
+/// or a contour of their own, at their distance, on their side (src/anchors.rs).
+pub fn wrap_exclusions(doc: &Document, node: u64) -> Vec<crate::anchors::Excl> {
     let Some(path) = doc.find(node) else { return vec![] };
     let page = &doc.page_list(path.master)[path.page];
     let Some(frame) = doc.node(&path) else { return vec![] };
     let Some(fx) = frame.xf() else { return vec![] };
     let inv = fx.inverse();
     let mut out = vec![];
+    // Objects anchored in a text's flow have their place in it: their wrap doesn't push it.
+    let in_flow = crate::anchors::in_text_flow(doc);
     // Only objects above the frame in the layer stack push its text away.
     let mut above = false;
     let mut visit = |n: &crate::model::Node| {
@@ -1140,17 +1172,11 @@ pub fn wrap_exclusions(doc: &Document, node: u64) -> Vec<Rect> {
             above = true;
             return;
         }
-        if !above || !n.visible || n.wrap == WrapMode::None {
+        if !above || !n.visible || n.wrap == WrapMode::None || in_flow.contains(&n.id) {
             return;
         }
-        if let Some(b) = n.page_bounds() {
-            let b = b.inflate(n.wrap_offset, n.wrap_offset);
-            let mut r = inv.transform_rect_bbox(b);
-            if n.wrap == WrapMode::Jump {
-                r.x0 = -1.0e6;
-                r.x1 = 1.0e6;
-            }
-            out.push(r);
+        if let Some(e) = crate::anchors::exclusion(n, inv) {
+            out.push(e);
         }
     };
     for l in &page.layers {
@@ -1160,28 +1186,8 @@ pub fn wrap_exclusions(doc: &Document, node: u64) -> Vec<Rect> {
 }
 
 /// Free spans of [x0,x1] on the band y0..y1 once the exclusions are taken out.
-fn free_spans(x0: f64, x1: f64, y0: f64, y1: f64, ex: &[Rect]) -> Vec<(f64, f64)> {
-    let mut spans = vec![(x0, x1)];
-    for r in ex {
-        if r.y1 <= y0 || r.y0 >= y1 || r.x1 <= x0 || r.x0 >= x1 {
-            continue;
-        }
-        let mut next = vec![];
-        for (a, b) in spans {
-            if r.x1 <= a || r.x0 >= b {
-                next.push((a, b));
-                continue;
-            }
-            if r.x0 > a {
-                next.push((a, r.x0));
-            }
-            if r.x1 < b {
-                next.push((r.x1, b));
-            }
-        }
-        spans = next;
-    }
-    spans
+fn free_spans(x0: f64, x1: f64, y0: f64, y1: f64, ex: &[crate::anchors::Excl]) -> Vec<(f64, f64)> {
+    crate::anchors::free_spans(x0, x1, y0, y1, ex)
 }
 
 /// A column break and a frame break (break characters): the text after it starts
@@ -1921,15 +1927,27 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
                 let n_rows = rows_h.len().max(1);
                 if !split {
                     let h: f64 = rows_h.iter().sum();
-                    let (cx0, _cx1, _ctop, cbottom) = cols[col];
+                    let (cx0, cx1, _ctop, cbottom) = cols[col];
                     if !artistic && y + h > cbottom + 0.01 && !first_in_col {
                         if !next_column!() {
                             out.overset = true;
                             break 'paras;
                         }
                     }
-                    let (cx0, _, _, _) = if fi < frames.len() { cols[col] } else { (cx0, 0.0, 0.0, 0.0) };
-                    cur.anchors.push((aid, Point::new(cx0 + pf.left_indent, y), 0, n_rows));
+                    let (cx0, cx1, _, _) = if fi < frames.len() { cols[col] } else { (cx0, cx1, 0.0, 0.0) };
+                    // An object anchored with a paragraph (not a table) sits where its
+                    // paragraph's alignment says: at the left, in the middle or at the right.
+                    let room = (cx1 - cx0 - pf.left_indent - pf.right_indent - b.width()).max(0.0);
+                    let ox = if table.is_some() {
+                        0.0
+                    } else {
+                        match pf.align {
+                            Align::Center | Align::JustifyCenter => room / 2.0,
+                            Align::Right | Align::JustifyRight => room,
+                            _ => 0.0,
+                        }
+                    };
+                    cur.anchors.push((aid, Point::new(cx0 + pf.left_indent + ox, y), 0, n_rows));
                     y += h + pf.space_after;
                     first_in_col = false;
                     continue 'paras;
@@ -2064,6 +2082,10 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
 
         let mut i = 0usize; // next character to set
         let mut first_line = true;
+        // A part of a line just set on this band beside a wrapped object: the text goes on to its
+        // right, in the next free stretch of the same band (both sides of the object; 2026-12-26).
+        let mut beside: Option<f64> = None;
+        let mut beside_base: Option<f64> = None;
         loop {
             // Characters of this line.
             let indent_l = pf.left_indent + marker_w + if first_line { pf.first_indent } else { 0.0 } + if drop_lines_left > 0 { drop_w } else { 0.0 };
@@ -2089,9 +2111,12 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
                 continue;
             }
             let spans = if artistic { vec![(cx0, cx1)] } else { free_spans(cx0 + indent_l, cx1 - pf.right_indent, band_top, band_bottom, &excl) };
-            let span = spans.iter().copied().find(|(a, b)| b - a >= 24.0_f64.min(cx1 - cx0 - indent_l));
+            let min_w = 24.0_f64.min(cx1 - cx0 - indent_l);
+            let span = spans.iter().copied().find(|(a, b)| b - a >= min_w && beside.is_none_or(|x| *a >= x - 0.01));
+            let span_end = span.map(|s| s.1).unwrap_or(cx1);
             let Some((sx0, mut sx1)) = span else {
                 // Nothing fits beside the wrapped object: move down a line.
+                beside = None;
                 y += lh;
                 if !artistic && y > cbottom {
                     if !next_column!() {
@@ -2192,6 +2217,11 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
             // column when that takes it past the foot of this one.
             let on_grid = !artistic && (pf.grid == GridAlign::All || (pf.grid == GridAlign::First && first_line));
             let baseline = if on_grid { grid_snap(doc, &frames[fi], baseline) } else { baseline };
+            // The rest of a line beside a wrapped object sits on the same baseline as its start.
+            let baseline = match (beside, beside_base) {
+                (Some(_), Some(b)) => b,
+                _ => baseline,
+            };
             if on_grid && !first_of_col && baseline + desc > cbottom + 0.01 {
                 plan_k = plan_before;
                 if !next_column!() {
@@ -2514,6 +2544,17 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
             y = y.max(top + lh);
             // A column or frame break: what follows starts in the next column or frame.
             let brk = if end > start { sp.chars[end - 1] } else { ' ' };
+            // Room on this band to the right of a wrapped object: the text goes on there, on the
+            // same line height, before moving down.
+            let line_break = forces_break(brk) || brk == '\n';
+            if !is_last && !artistic && !line_break && spans.iter().any(|(a, b)| *a >= span_end - 0.01 && *a > sx0 + 0.5 && b - a >= min_w) {
+                beside = Some(span_end);
+                beside_base = Some(baseline);
+                y = band_top;
+                continue;
+            }
+            beside = None;
+            beside_base = None;
             if !artistic && (brk == COL_BREAK_C || brk == FRAME_BREAK_C) {
                 let this = fi;
                 if !next_column!() {

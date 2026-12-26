@@ -106,6 +106,11 @@ impl App {
             Kind::Text(t) if fill => t.opts.backs.clone(),
             _ => vec![],
         };
+        // Their opacity and blend mode («Fondo marco 2…», asked for on 2026-12-26).
+        let back_mix = |k: usize| match &n.kind {
+            Kind::Text(t) => t.opts.back_mix_of(k),
+            _ => Mix::default(),
+        };
         let ink = match &n.kind {
             Kind::Text(t) => self.tab().and_then(|tb| tb.doc.story(t.story)).and_then(|s| s.paras.first()).and_then(|p| p.runs.first()).map(|r| r.fmt.color).unwrap_or(Rgba::BLACK),
             _ => Rgba::BLACK,
@@ -237,7 +242,9 @@ impl App {
             row(ui, LookPick::TextInk, "Relleno texto 1".into(), about, false, &|pt, r| crate::theme::paint_chip(pt, r, &shown, 4.0));
             for k in (0..backs.len()).rev() {
                 let p = backs[k].clone();
-                row(ui, LookPick::Back(k), format!("Fondo marco {}", k + 2), crate::palettes::paint_name(&p).to_string(), true, &|pt, r| crate::theme::paint_chip(pt, r, &p, 4.0));
+                let what = if matches!(p, Paint::None) { "Ningún color".to_string() } else { crate::palettes::paint_name(&p).to_string() };
+                let about = [what, detail(back_mix(k))].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                row(ui, LookPick::Back(k), format!("Fondo marco {}", k + 2), about, true, &|pt, r| crate::theme::paint_chip(pt, r, &p, 4.0));
             }
         }
         // Its own fill or stroke: the bottom of the stack («Relleno 1», «Trazado 1», a text frame's
@@ -326,32 +333,28 @@ impl App {
             LookPick::Extra(k) => n.mix_of(k),
             LookPick::Letters => letters.as_ref().map(|l| l.mix).unwrap_or_default(),
             LookPick::TextInk => letters_mix,
+            LookPick::Back(k) => back_mix(k),
             _ if fill => Mix { opacity: n.fill_opacity, blend: n.fill_blend, blur: 0.0 },
             _ => Mix { opacity: n.stroke_opacity, blend: n.stroke_blend, blur: n.stroke_blur },
         };
         let mut m = mix;
-        // A frame's other backgrounds have no opacity or blend of their own (dimmed).
-        let mixable = !matches!(chosen, LookPick::Back(_));
-        ui.add_enabled_ui(mixable, |ui| {
-            let mut op = m.opacity * 100.0;
-            if crate::theme::pslider(ui, "Opacidad", &mut op, 0.0..=100.0, " %", 0, false).changed() {
-                m.opacity = (op / 100.0).clamp(0.0, 1.0);
-            }
-            if !fill {
-                crate::theme::pslider(ui, "Desenfoque", &mut m.blur, 0.0..=50.0, " pt", 1, false).tip("Difumina este trazado");
-            }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Fusión").size(12.0));
-                crate::theme::combo(("stack-blend", fill)).width((ui.available_width() - 4.0).max(120.0)).height(360.0).selected_text(m.blend.name()).show_ui(ui, |ui| {
-                    for b in LAYER_BLENDS {
-                        ui.selectable_value(&mut m.blend, b, b.name());
-                    }
-                });
+        // Every fill and background has its own opacity and blend mode (a frame's other
+        // backgrounds too, since 2026-12-26).
+        let mut op = m.opacity * 100.0;
+        if crate::theme::pslider(ui, "Opacidad", &mut op, 0.0..=100.0, " %", 0, false).changed() {
+            m.opacity = (op / 100.0).clamp(0.0, 1.0);
+        }
+        if !fill {
+            crate::theme::pslider(ui, "Desenfoque", &mut m.blur, 0.0..=50.0, " pt", 1, false).tip("Difumina este trazado");
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Fusión").size(12.0));
+            crate::theme::combo(("stack-blend", fill)).width((ui.available_width() - 4.0).max(120.0)).height(360.0).selected_text(m.blend.name()).show_ui(ui, |ui| {
+                for b in LAYER_BLENDS {
+                    ui.selectable_value(&mut m.blend, b, b.name());
+                }
             });
         });
-        if !mixable {
-            m = mix;
-        }
         let id = n.id;
         // The letters' own stroke: its opacity, blur and blend mode go to the chosen letters.
         if let (true, LookPick::Letters, Some(ls)) = (m != mix, chosen, &letters) {
@@ -366,6 +369,12 @@ impl App {
                         LookPick::TextInk => {
                             if let Kind::Text(tx) = &mut nd.kind {
                                 tx.opts.letters_mix = Mix { blur: 0.0, ..m };
+                            }
+                        }
+                        // «Fondo marco 2…»: that background's own.
+                        LookPick::Back(k) => {
+                            if let Kind::Text(tx) = &mut nd.kind {
+                                tx.opts.set_back_mix(k, m);
                             }
                         }
                         _ if fill => {
@@ -451,7 +460,7 @@ impl App {
                 let k = backs.len();
                 self.edit("Añadir fondo de marco", |t| {
                     if let Some(Kind::Text(td)) = t.doc.get_mut(id).map(|nd| &mut nd.kind) {
-                        td.opts.backs.push(Paint::Solid(Rgba::hex(0xFFD60A).with_a(0.5)));
+                        td.opts.push_back(Paint::Solid(Rgba::hex(0xFFD60A).with_a(0.5)));
                     }
                 });
                 chosen = LookPick::Back(k);
@@ -459,9 +468,7 @@ impl App {
             Some(StackAct::RemoveBack(k)) => {
                 self.edit("Quitar fondo de marco", |t| {
                     if let Some(Kind::Text(td)) = t.doc.get_mut(id).map(|nd| &mut nd.kind) {
-                        if k < td.opts.backs.len() {
-                            td.opts.backs.remove(k);
-                        }
+                        td.opts.remove_back(k);
                     }
                 });
                 chosen = own;
@@ -470,25 +477,32 @@ impl App {
             Some(StackAct::BackUp(k)) => {
                 self.edit("Cambiar el apilado", |t| {
                     if let Some(Kind::Text(td)) = t.doc.get_mut(id).map(|nd| &mut nd.kind) {
-                        if k + 1 < td.opts.backs.len() {
-                            td.opts.backs.swap(k, k + 1);
-                        }
+                        td.opts.swap_backs(k, k + 1);
                     }
                 });
                 chosen = LookPick::Back(k + 1);
             }
             // Down among the others; the lowest one and the frame's own («Fondo marco 1») change
-            // places (what's chosen goes with what moved).
+            // places with their opacity and blend mode (what's chosen goes with what moved).
             Some(StackAct::BackDown(k)) => {
                 self.edit("Cambiar el apilado", |t| {
-                    if let Some(Kind::Text(td)) = t.doc.get_mut(id).map(|nd| &mut nd.kind) {
+                    let Some(nd) = t.doc.get_mut(id) else { return };
+                    let own_mix = Mix { opacity: nd.fill_opacity, blend: nd.fill_blend, blur: 0.0 };
+                    let mut to_own = None;
+                    if let Kind::Text(td) = &mut nd.kind {
                         if k == 0 {
                             if let Some(b) = td.opts.backs.first_mut() {
                                 std::mem::swap(b, &mut td.fill);
+                                to_own = Some(td.opts.back_mix_of(0));
+                                td.opts.set_back_mix(0, own_mix);
                             }
                         } else if k < td.opts.backs.len() {
-                            td.opts.backs.swap(k, k - 1);
+                            td.opts.swap_backs(k, k - 1);
                         }
+                    }
+                    if let Some(m) = to_own {
+                        nd.fill_opacity = m.opacity;
+                        nd.fill_blend = m.blend;
                     }
                 });
                 chosen = match (k, chosen) {

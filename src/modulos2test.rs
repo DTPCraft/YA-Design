@@ -64,6 +64,10 @@ impl App {
         if h.starts_with("font") {
             self.m2_font_step(&h, n);
         }
+        // The requests of 26 December (src/pedidos1226.rs).
+        if h.starts_with("p1226") {
+            self.p1226_step(&h, n);
+        }
     }
 
     /// Deck: the sample with six named views, notes and times; then the strip of views, the
@@ -95,21 +99,26 @@ impl App {
                 }
                 self.deck_sel = Some(2);
             }
-            // m2-deck-mano: Mano with a view chosen, the Lienzo moved through it.
+            // m2-deck-mano: Mano with a view chosen and its top layer chosen in «Capas»: that
+            // layer moved through the view (2026-12-26).
             40 if h == "deck-mano" => {
                 self.set_tool(crate::tools::Tool::Hand);
+                let top = self.tab().and_then(|t| t.doc.pages.get(t.page)).and_then(|pg| pg.layers.last()).map(|l| l.id);
+                crate::deckview::choose_layer(top);
                 if let Some(t) = self.tab() {
                     let page = t.page;
                     let p = kurbo::Point::new(200.0, 200.0);
-                    if self.deck_press(page, p, true) {
+                    if self.deck_press(page, p, false) {
                         let ai = self.active;
                         let pos = crate::canvas::page_to_screen(&self.docs[ai], self.canvas_rect, page, p);
-                        let pan = match &self.drag {
-                            crate::tools::Drag::DeckPan { index, start, cx, cy } => Some((*index, *start, *cx, *cy)),
+                        let to = pos + eframe::egui::vec2(-120.0, -40.0);
+                        let moved = match &self.drag {
+                            crate::tools::Drag::DeckLayer { index, layer, start, dx, dy } => Some((*index, *start, Some((*layer, *dx, *dy)), (0.0, 0.0))),
+                            crate::tools::Drag::DeckPan { index, start, cx, cy } => Some((*index, *start, None, (*cx, *cy))),
                             _ => None,
                         };
-                        if let Some((index, start, cx, cy)) = pan {
-                            self.deck_viewer_drag(index, pos + eframe::egui::vec2(-120.0, -40.0), start, None, (cx, cy));
+                        if let Some((index, start, layer, cam)) = moved {
+                            self.deck_viewer_drag(index, to, start, layer, cam);
                         }
                         self.drag = crate::tools::Drag::None;
                     }

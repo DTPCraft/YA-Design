@@ -197,6 +197,10 @@ pub enum Action {
     TextMore(u8),
     TextFrameOptions,
     Wrap(WrapMode),
+    /// «Editar contorno de ajuste»: the chosen object's own wrap contour on the Lienzo.
+    WrapEdit,
+    /// «Anclar a texto»: 0 with the paragraph, 1 as a character, 2 to a text frame, 3 let go.
+    Anchor(u8),
     Unthread,
     ShowTab(u8, u8),
     /// The Color palette with its «Armonías» (the colour wheel): harmonies of a colour.
@@ -713,7 +717,32 @@ impl App {
                     S(),
                     a("Opciones de marco de texto…", A::TextFrameOptions, Some("Alt+Cmd+B")),
                     a("Desenlazar marco", A::Unthread, None),
-                    sub("Ajuste de texto", vec![a("Sin ajuste", A::Wrap(WrapMode::None), None), a("Ajustar al cuadro delimitador", A::Wrap(WrapMode::Box), None), a("Saltar objeto", A::Wrap(WrapMode::Jump), None)]),
+                    // Every way text can wrap round an object, its options and its own contour
+                    // edited on the Lienzo; then anchoring objects to the text (2026-12-26).
+                    sub(
+                        "Ajuste de texto",
+                        vec![
+                            a("Sin ajuste", A::Wrap(WrapMode::None), None),
+                            a("Ajustar al cuadro delimitador", A::Wrap(WrapMode::Box), None),
+                            a("Ajustar a la forma del objeto", A::Wrap(WrapMode::Contour), None),
+                            a("Saltar objeto", A::Wrap(WrapMode::Jump), None),
+                            a("Saltar a la columna siguiente", A::Wrap(WrapMode::Column), None),
+                            a("Contorno personalizado", A::Wrap(WrapMode::Custom), None),
+                            S(),
+                            a("Editar contorno de ajuste", A::WrapEdit, None),
+                            a("Opciones de ajuste…", A::ShowTab(0, crate::studio::P_WRAP), None),
+                        ],
+                    ),
+                    sub(
+                        "Anclar a texto",
+                        vec![
+                            a("Anclar con el párrafo", A::Anchor(0), None),
+                            a("Anclar como carácter", A::Anchor(1), None),
+                            a("Anclar a caja de texto", A::Anchor(2), None),
+                            S(),
+                            a("Desanclar de texto", A::Anchor(3), None),
+                        ],
+                    ),
                 ],
             ),
             (

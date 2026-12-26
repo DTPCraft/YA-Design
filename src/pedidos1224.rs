@@ -99,7 +99,7 @@ pub fn selftest_checks(fonts: &FontDb) -> Vec<(String, bool)> {
             _ => kurbo::BezPath::new(),
         };
         let res = crate::ops::outlined(&tab, &n, false);
-        let (is_path, unbent, close) = match res.as_ref().map(|m| (&m.kind, m.vfx.warps())) {
+        let (is_path, unbent, close, curves, lines) = match res.as_ref().map(|m| (&m.kind, m.vfx.warps())) {
             Some((Kind::Shape(ShapeData { geom: Geom::Path(p), .. }), w)) => {
                 let path = p.to_bez();
                 // Points of the bent outline, worked out very finely, all on the new path.
@@ -113,11 +113,38 @@ pub fn selftest_checks(fonts: &FontDb) -> Vec<(String, bool)> {
                         worst = worst.max(distance(&path, *q));
                     }
                 }
-                (true, !w, worst)
+                let curves = path.elements().iter().filter(|e| matches!(e, kurbo::PathEl::CurveTo(..))).count();
+                let lines = path.elements().iter().filter(|e| matches!(e, kurbo::PathEl::LineTo(..))).count();
+                (true, !w, worst, curves, lines)
             }
-            _ => (false, false, f64::MAX),
+            _ => (false, false, f64::MAX, 0, 0),
         };
-        out.push((format!("crear contornos de una forma deformada: un trazado ({is_path}) sin deformación ({unbent}) que sigue la forma deformada a {close:.3} pt como mucho"), is_path && unbent && close < 0.25));
+        // Its bent top and bottom are a few Bézier curves (2026-12-26), its sides (straight under
+        // an arc) two lines: no long run of short straight pieces.
+        out.push((
+            format!("crear contornos de una forma deformada: un trazado ({is_path}) sin deformación ({unbent}) que sigue la forma deformada a {close:.3} pt como mucho, con {curves} curvas y {lines} rectas"),
+            is_path && unbent && close < 0.1 && (2..=12).contains(&curves) && lines <= 2,
+        ));
+        // A bent rectangle's outline under each warp: within a hair of it, with few nodes.
+        {
+            let mut worst_d: f64 = 0.0;
+            let mut most = 0usize;
+            for kind in [WarpKind::Arc, WarpKind::Flag, WarpKind::Wave, WarpKind::Fisheye, WarpKind::Twist, WarpKind::Inflate, WarpKind::Rise] {
+                let mut m = n.clone();
+                m.vfx.warp = Some(Warp { kind, bend: 0.5, ..Default::default() });
+                let bent = m.vfx.warp_path_exact(&raw, lb);
+                let fine = m.vfx.warp_path_with(&raw, lb, 0.001, 0.5);
+                for (k, el) in fine.elements().iter().enumerate() {
+                    if k % 5 == 0 {
+                        if let kurbo::PathEl::LineTo(q) | kurbo::PathEl::MoveTo(q) = el {
+                            worst_d = worst_d.max(distance(&bent, *q));
+                        }
+                    }
+                }
+                most = most.max(bent.elements().len());
+            }
+            out.push((format!("contornos de 7 deformaciones de un rectángulo: a {worst_d:.3} pt como mucho, {most} nodos como mucho"), worst_d < 0.15 && most <= 60));
+        }
     }
     // «Crear contornos» of a bent text: its letters bent, as they're drawn.
     {

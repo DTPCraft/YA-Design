@@ -596,6 +596,8 @@ impl App {
             self.paint_move_distances(&painter);
             // A gradient colour chosen on the Lienzo: the Color palette edits it.
             self.grad_stop_sync(ui.ctx());
+            // Esc gives up anchoring and ends editing a wrap contour (src/anchors.rs).
+            self.anchors_keys(ui.ctx());
         }
         // A colour, fill, stroke, effects or style carried from a panel: the object it would
         // change, and the change when it's let go.
@@ -1273,6 +1275,9 @@ impl App {
         // A formula being edited: its caret and its box. Deck: the views.
         self.math_overlay(&painter, view, ui.ctx().input(|i| i.time));
         self.deck_overlay(&painter, view);
+        // Wrap boundaries, a wrap contour being edited, and choosing where to anchor
+        // (src/anchors.rs).
+        self.anchors_overlay(ui.ctx(), &painter, view);
         if self.math_edit.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
         }

@@ -202,13 +202,13 @@ fn parse_days(t: &str) -> Option<f64> {
 fn day_field(ui: &mut egui::Ui, w: f32, v: &mut f64, first: Option<i64>) -> egui::Response {
     let near = *v;
     crate::theme::fit_num(ui, w, |ui| {
-        crate::theme::num_field!(ui, &mut *v, 0.0..=36500.0, ui.add(egui::DragValue::new(&mut *v).range(0.0..=36500.0).speed(0.15).custom_formatter(move |x, _| day_text(first, x)).custom_parser(move |t| parse_project_day(first, t, near))))
+        crate::theme::num_field!(ui, &mut *v, 0.0..=36500.0, ui.add(crate::units::Num::new(&mut *v).range(0.0..=36500.0).speed(0.15).custom_formatter(move |x, _| day_text(first, x)).custom_parser(move |t| parse_project_day(first, t, near))))
     })
 }
 
 /// How many days a task lasts, in a field `w` wide with its stepper.
 fn days_field(ui: &mut egui::Ui, w: f32, v: &mut f64) -> egui::Response {
-    crate::theme::fit_num(ui, w, |ui| crate::theme::num_field!(ui, &mut *v, 0.0..=3650.0, ui.add(egui::DragValue::new(&mut *v).range(0.0..=3650.0).speed(0.1).max_decimals(1).custom_formatter(|x, _| days_text(x)).custom_parser(parse_days))))
+    crate::theme::fit_num(ui, w, |ui| crate::theme::num_field!(ui, &mut *v, 0.0..=3650.0, ui.add(crate::units::Num::new(&mut *v).range(0.0..=3650.0).speed(0.1).max_decimals(1).custom_formatter(|x, _| days_text(x)).custom_parser(parse_days))))
 }
 
 /// The part of a task's bar at `q` (diagram units): its ends stretch it (a task's, not a
@@ -578,7 +578,7 @@ impl App {
                 crate::theme::fit_label(ui, lw, RichText::new("Primer día").size(12.0));
                 let hoy_w = 44.0;
                 let fw = (ui.available_width() - hoy_w - 8.0).max(60.0);
-                typed = crate::theme::fit_num(ui, fw, |ui| crate::theme::num_field!(ui, &mut v, -1.0e6..=1.0e6, ui.add(egui::DragValue::new(&mut v).range(-1.0e6..=1.0e6).speed(0.15).custom_formatter(|x, _| full_date(x.round() as i64)).custom_parser(move |t| parse_date(t, f).map(|x| x as f64)))))
+                typed = crate::theme::fit_num(ui, fw, |ui| crate::theme::num_field!(ui, &mut v, -1.0e6..=1.0e6, ui.add(crate::units::Num::new(&mut v).range(-1.0e6..=1.0e6).speed(0.15).custom_formatter(|x, _| full_date(x.round() as i64)).custom_parser(move |t| parse_date(t, f).map(|x| x as f64)))))
                     .tip("El día en que empieza el proyecto: las tareas se mueven con él")
                     .changed();
                 today = crate::theme::fit_button(ui, hoy_w, "Hoy").tip("El proyecto empieza hoy").clicked();

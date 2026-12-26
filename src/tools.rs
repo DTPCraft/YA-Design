@@ -556,6 +556,9 @@ pub enum Drag {
     /// then), or one of its layers (its move then).
     DeckPan { index: usize, start: Pos2, cx: f64, cy: f64 },
     DeckLayer { index: usize, layer: u64, start: Pos2, dx: f64, dy: f64 },
+    /// «Ajuste de texto»: a node of an object's own wrap contour moved on its Lienzo
+    /// (src/anchors.rs).
+    WrapNode { page: usize, id: u64, index: usize },
     Pan { start_pan: Vec2, start: Pos2 },
     Marquee { page: usize, start: Point, cur: Point, add: bool },
     MoveSel { page: usize, start: Point, orig: Vec<(u64, Node)>, bounds: kurbo::Rect, moved: bool, was_dirty: bool },

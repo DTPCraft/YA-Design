@@ -946,6 +946,49 @@ Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
 - Límites: la página web usa el Lienzo de la primera vista; las imágenes de la web llevan sus
   propios píxeles.
 
+## Pedidos del 26 de diciembre de 2026 (hechos el mismo día)
+
+- «Crear contornos» de un objeto deformado (Arco, Arco inferior…): cada tramo se sigue tal como lo
+  dobla la deformación y se vuelve a trazar con curvas Bézier ajustadas a una centésima de punto
+  aproximadamente, sin tramos de rectas cortas; los nodos quedan donde estaban, con pocos más, y lo
+  que la deformación deja recto (una perspectiva, los lados de un arco) sigue siendo una recta.
+- Deck: la Mano mueve la capa elegida en «Capas» a través de la vista («Toda la vista»: todo el
+  Lienzo); «Capas» se muestra también con la Mano. Bajo «Efecto», «Duración» con su campo numérico
+  (también en la presentación y en la página web).
+- «Relleno texto 2» en adelante: cualquier tipo de relleno, Opacidad, Fusión y «Ningún color» en
+  sus campos de color. «Fondo marco 2» en adelante: igual, y su opacidad y fusión van con él al
+  subirlo, bajarlo o quitarlo (también en PDF y SVG).
+- Campos numéricos de todos los modos: un fondo que resalta sobre su sección, ▲ ▼ siempre a la
+  derecha (⇧: pasos de 10, ⌥: de una décima), se arrastran a izquierda y derecha, y aceptan las
+  unidades escritas tras el número (5pc, 6pt, 5mm, 5cm, 1in, 1p6…); también el valor de los
+  deslizadores.
+- El candado de «Bloquear aspecto» es un botón grande y centrado entre «An» y «Al»: azul con el
+  candado cerrado en blanco cuando está activo.
+- Redimensionar una caja de texto de párrafo con ⇧⌘ (⇧ Ctrl en Windows y Linux): crecen con ella
+  las letras, sangrías, espacios, márgenes interiores y medianil, y las tablas, gráficos e imágenes
+  anclados en su texto; soltar las teclas durante el arrastre deja el texto como estaba.
+- «Anclar a texto» (menú Texto de Draw, Form y Pixel, y menú contextual, tras «Ajuste de texto»):
+  - «Anclar con el párrafo»: cursor de texto, el párrafo bajo el puntero se ilumina y al hacer clic
+    el objeto queda antes del párrafo (si estaba por encima de su mitad) o después, en un párrafo
+    propio que fluye con el texto a otras columnas y cajas enlazadas;
+  - «Anclar como carácter»: el objeto ocupa su ancho en la línea, se apoya en la línea base y se
+    desplaza con el texto (la línea crece para que quepa);
+  - «Anclar a caja de texto»: flecha de selección roja y la caja bajo el puntero iluminada; el
+    objeto sigue a la caja (también a otro Lienzo) conservando su posición, y se puede mover por su
+    cuenta;
+  - «Desanclar de texto»; Esc cancela la elección. El objeto conserva todas sus propiedades.
+- «Ajuste de texto»: Cuadro delimitador, Forma del objeto, Saltar objeto, Saltar a la columna
+  siguiente y Contorno personalizado; lados (ambos, izquierdo, derecho, el más ancho): con «Ambos
+  lados» el texto sigue a la derecha del objeto en la misma línea; distancia (una o una por lado);
+  el contorno se edita en el Lienzo como un trazado: se arrastran sus nodos, un clic en su línea
+  añade uno y ⌥ clic lo quita. Con un objeto elegido se ve su contorno de ajuste. «Opciones de
+  ajuste…» abre la paleta también en Draw y Pixel.
+- Página web de Deck: en «Control» la vista actual, la anterior y la siguiente conservan la
+  proporción de la presentación al tamaño que quepa.
+- Compilaciones en GitHub: YA! Design se compila en 16 partes en paralelo (con LTO fino) y las dos
+  bibliotecas propias (vendor/) y egui salen de la caché en lugar de compilarse en cada envío
+  (packaging/vendor-outside.sh); la caché se guarda aunque falle un paso posterior.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

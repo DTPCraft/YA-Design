@@ -617,7 +617,23 @@ impl App {
             if has_text {
                 items.push(a("Opciones de marco de texto…", A::TextFrameOptions));
             }
-            items.push(sub("Ajuste de texto", vec![a("Sin ajuste", A::Wrap(WrapMode::None)), a("Cuadro delimitador", A::Wrap(WrapMode::Box)), a("Saltar objeto", A::Wrap(WrapMode::Jump))]));
+            items.push(sub(
+                "Ajuste de texto",
+                vec![
+                    a("Sin ajuste", A::Wrap(WrapMode::None)),
+                    a("Cuadro delimitador", A::Wrap(WrapMode::Box)),
+                    a("Forma del objeto", A::Wrap(WrapMode::Contour)),
+                    a("Saltar objeto", A::Wrap(WrapMode::Jump)),
+                    a("Saltar a la columna siguiente", A::Wrap(WrapMode::Column)),
+                    a("Contorno personalizado", A::Wrap(WrapMode::Custom)),
+                    MItem::Sep,
+                    a("Editar contorno de ajuste", A::WrapEdit),
+                    a("Opciones de ajuste…", A::ShowTab(0, crate::studio::P_WRAP)),
+                ],
+            ));
+            // Anchored to a text: with a paragraph, as a character, to a text frame, or let go
+            // (asked for on 2026-12-26).
+            items.push(sub("Anclar a texto", vec![a("Anclar con el párrafo", A::Anchor(0)), a("Anclar como carácter", A::Anchor(1)), a("Anclar a caja de texto", A::Anchor(2)), MItem::Sep, a("Desanclar de texto", A::Anchor(3))]));
             items.push(sub("Efectos", vec![a("Sombra paralela", A::DropShadow), a("Resplandor exterior", A::OuterGlow), a("Borrar efectos", A::ClearEffects)]));
         } else {
             items.extend([a("Pegar", A::Paste), a("Colocar…", A::Place), a("Seleccionar todo", A::SelectAll), MItem::Sep, a("Encajar Lienzo en la ventana", A::FitPage), a("Añadir Lienzo", A::AddPage)]);

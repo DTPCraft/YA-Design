@@ -235,6 +235,17 @@ impl App {
         if self.rich_press(pos, mods) {
             return;
         }
+        // «Anclar a texto» waiting for its text: the click anchors there (src/anchors.rs).
+        if self.anchor_pick.is_some() && tool != Tool::Hand {
+            let now = ctx.input(|i| i.time);
+            self.anchor_pick_press(pos, now);
+            return;
+        }
+        // A wrap contour being edited: its nodes move, its line takes new ones; a press anywhere
+        // else ends it and goes on to the tool.
+        if self.wrap_edit.is_some() && tool != Tool::Hand && self.wrap_edit_press(pos, mods.alt) {
+            return;
+        }
         // A guide in rotation mode: its centre point and handles; a press anywhere else ends it
         // (panning with Space keeps it).
         if tool != Tool::Hand && self.guide_turn_press(pos, mods) {
@@ -497,6 +508,9 @@ impl App {
         match crate::tools::handle_zone(&corners, pos) {
             Some(crate::tools::HandleZone::Scale(i)) => {
                 self.docs[self.active].snapshot("Escalar");
+                // A paragraph frame's content, kept for ⇧⌘ (src/framescale.rs).
+                let ids: Vec<u64> = orig.iter().map(|(id, _)| *id).collect();
+                self.keep_frame_content(&ids);
                 self.drag = Drag::Scale { page, handle: i, frame, bounds: b, orig };
                 true
             }
@@ -997,6 +1011,12 @@ impl App {
             Drag::Pan { start_pan, start } => {
                 self.docs[ai].pan = *start_pan + (pos - *start);
             }
+            // A node of a wrap contour (src/anchors.rs).
+            Drag::WrapNode { page, id, index } => {
+                let (id, index) = (*id, *index);
+                let pt = self.to_page(*page, pos);
+                self.wrap_node_drag(id, index, pt);
+            }
             Drag::Skew { page, handle, frame, bounds, start, orig } => {
                 // Slanted in the box's own units (a turned object slants along its own sides).
                 let inv = frame.inverse();
@@ -1127,6 +1147,12 @@ impl App {
                 let k = tab.doc.unit.pts(tab.doc.dpi);
                 let (wv, hv) = (frame * kurbo::Point::new(x1 - x0, 0.0) - frame * kurbo::Point::ZERO, frame * kurbo::Point::new(0.0, y1 - y0) - frame * kurbo::Point::ZERO);
                 self.hint = format!("An {:.1}  Al {:.1} {}", wv.hypot() / k, hv.hypot() / k, tab.doc.unit.short());
+                // ⇧⌘ (⇧ Ctrl): a paragraph frame's text, tables, charts and pictures grow or
+                // shrink with it (asked for on 2026-12-26); without, it flows again as before.
+                if self.scale_text_orig.is_some() {
+                    let (sx, sy) = (to.width() / b.width().max(1e-9), to.height() / b.height().max(1e-9));
+                    self.scale_frame_content(mods.shift && mods.command, sx, sy);
+                }
             }
             Drag::Rotate { page, center, start_angle, orig } => {
                 let pt = self.to_page(*page, pos);
@@ -1541,6 +1567,7 @@ impl App {
             }
             Drag::Scale { orig, .. } => {
                 self.hint.clear();
+                self.scale_text_orig = None;
                 // An artistic text scaled: its letters take the size it shows (Tamaño says it).
                 let mut arts = vec![];
                 for (_, n) in &orig {

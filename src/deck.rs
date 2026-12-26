@@ -33,11 +33,29 @@ pub struct ViewLayer {
     /// 2026-12-24).
     #[serde(skip_serializing_if = "LayerFx::is_none")]
     pub effect: LayerFx,
+    /// How long its effect lasts, seconds (asked for on 2026-12-26); 0, the effect's own.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fx_secs: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl Default for ViewLayer {
     fn default() -> Self {
-        ViewLayer { id: 0, visible: true, zoom: 100.0, dx: 0.0, dy: 0.0, effect: LayerFx::None }
+        ViewLayer { id: 0, visible: true, zoom: 100.0, dx: 0.0, dy: 0.0, effect: LayerFx::None, fx_secs: 0.0 }
+    }
+}
+
+impl ViewLayer {
+    /// How long its effect lasts, seconds: its own duration, or the effect's.
+    pub fn effect_secs(&self) -> f64 {
+        if self.fx_secs > 0.0 {
+            self.fx_secs.clamp(0.05, 60.0)
+        } else {
+            self.effect.secs()
+        }
     }
 }
 
@@ -503,8 +521,8 @@ impl App {
         self.deck_set("Nueva vista", d);
     }
 
-    /// The Vistas tool (and Mano, `whole`: the whole Lienzo through the view) on the Lienzo's
-    /// place: its viewer (src/deckview.rs).
+    /// The Vistas tool and Mano on the Lienzo's place: its viewer (src/deckview.rs); `whole`
+    /// moves the whole Lienzo through the view, whatever layer is chosen.
     pub(crate) fn deck_press(&mut self, page: usize, p: kurbo::Point, whole: bool) -> bool {
         let Some(tab) = self.tab() else { return false };
         let pos = crate::canvas::page_to_screen(tab, self.canvas_rect, page, p);
@@ -659,8 +677,8 @@ impl App {
             });
         });
         // The chosen view's layers: with the Vistas tool, which show, how large and how they
-        // come in.
-        if self.tool() == crate::tools::Tool::Deck {
+        // come in; with Mano too, to choose the layer it moves.
+        if matches!(self.tool(), crate::tools::Tool::Deck | crate::tools::Tool::Hand) {
             section(ui, &pal, "Capas", None, |ui| self.deck_layers_card(ui, &mut d));
         }
         if dup_sel {
@@ -1008,11 +1026,11 @@ impl App {
         if let (true, Some((list, _)), Some(t)) = (way.resting, coming, show.texes.get(&way.page)) {
             let since = way.since.max(0.0);
             let fx = |id: u64| -> Option<crate::deckview::LayerNow> {
-                let (_, e, delay, b) = list.iter().find(|x| x.0 == id)?;
+                let (_, e, delay, secs, b) = list.iter().find(|x| x.0 == id)?;
                 if since < *delay {
                     return Some((kurbo::Affine::IDENTITY, 0.0, [0.0, 0.0, 1.0, 1.0], *b));
                 }
-                let (m, a, part) = e.at((since - delay) / e.secs().max(0.01), b.center(), b.width(), b.height());
+                let (m, a, part) = e.at((since - delay) / secs.max(0.01), b.center(), b.width(), b.height());
                 Some((m, a, part, *b))
             };
             crate::deckview::draw_look_fx(&painter.with_clip_rect(screen), screen, &way.look, d.aspect, t, &fx);
@@ -1023,7 +1041,7 @@ impl App {
         } else if way.camera_way {
             if let Some(t) = show.texes.get(&way.page) {
                 // The layers that come in with an effect, hidden on the way.
-                let hidden: Vec<(u64, kurbo::Rect)> = effects.as_ref().map(|(l, _)| l.iter().map(|x| (x.0, x.3)).collect()).unwrap_or_default();
+                let hidden: Vec<(u64, kurbo::Rect)> = effects.as_ref().map(|(l, _)| l.iter().map(|x| (x.0, x.4)).collect()).unwrap_or_default();
                 let fx = |id: u64| -> Option<crate::deckview::LayerNow> { hidden.iter().find(|x| x.0 == id).map(|x| (kurbo::Affine::IDENTITY, 0.0, [0.0, 0.0, 1.0, 1.0], x.1)) };
                 crate::deckview::draw_look_fx(&painter.with_clip_rect(screen), screen, &way.look, d.aspect, t, &fx);
             }

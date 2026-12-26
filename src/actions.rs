@@ -534,11 +534,17 @@ impl App {
                 self.edit("Ajuste de texto", |t| {
                     for id in ids {
                         if let Some(n) = t.doc.get_mut(id) {
-                            n.wrap = m;
+                            crate::anchors::set_wrap(n, m);
                         }
                     }
                 });
+                // A contour of its own: shown on the Lienzo to change at once.
+                if m == WrapMode::Custom {
+                    self.wrap_edit_start(now);
+                }
             }
+            A::WrapEdit => self.wrap_edit_start(now),
+            A::Anchor(k) => self.anchor_start(k, now),
             A::Unthread => self.unthread(),
             A::ShowTab(_, panel) => self.show_tab(panel),
             A::ColorHarmony => self.open_harmony(ctx),

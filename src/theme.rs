@@ -647,7 +647,7 @@ pub fn toggle_in(ui: &mut Ui, pal: &Pal, r: Rect, on: &mut bool) -> Response {
         *on = !*on;
         resp.mark_changed();
     }
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CheckBox, ui.is_enabled(), *on, ""));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *on, ""));
     paint_check(ui, pal, Rect::from_center_size(r.center(), Vec2::splat(CHECK_SIZE)), *on, &resp);
     resp
 }
@@ -689,7 +689,7 @@ impl egui::Widget for Check<'_> {
             resp.mark_changed();
         }
         let label = galley.as_ref().map(|g| g.text().to_string()).unwrap_or_default();
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CheckBox, ui.is_enabled(), *on, &label));
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *on, &label));
         if ui.is_rect_visible(rect) {
             let pal = Pal::new(ui.visuals().dark_mode);
             let square = Rect::from_center_size(Pos2::new(rect.left() + CHECK_SIZE / 2.0, rect.center().y), Vec2::splat(CHECK_SIZE));
@@ -822,22 +822,17 @@ fn pslider_body<N: egui::emath::Numeric>(ui: &mut Ui, w: f32, label: &str, v: &m
     let log = log && lo > 0.0 && hi > lo;
     let ink = ui.visuals().text_color();
     let mut changed = false;
-    // The name, and the value as plain text that drags or takes typing.
-    ui.allocate_ui_with_layout(Vec2::new(w, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+    // The name, and the value: a number field like every other (it drags, takes typing with
+    // units and has its arrows; 2026-12-26).
+    ui.allocate_ui_with_layout(Vec2::new(w, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         if !label.is_empty() {
             ui.label(egui::RichText::new(label).size(12.0).color(ink));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let wv = &mut ui.visuals_mut().widgets;
-            wv.inactive.weak_bg_fill = Color32::TRANSPARENT;
-            wv.inactive.bg_fill = Color32::TRANSPARENT;
-            wv.inactive.bg_stroke = Stroke::NONE;
+            ui.spacing_mut().interact_size.y = 20.0;
             let speed = (hi - lo) / 400.0;
             let dv = crate::units::Num::new(v).range(range.clone()).suffix(suffix).speed(if N::INTEGRAL { speed.max(0.05) } else { speed }).max_decimals(if N::INTEGRAL { 0 } else { decimals });
-            let pad = stepper_room(ui);
-            let r = ui.add(dv);
-            ui.spacing_mut().button_padding = pad;
-            if stepper_after(ui, v, r, lo, hi).changed() {
+            if ui.add(dv).changed() {
                 changed = true;
             }
         });
@@ -970,32 +965,22 @@ pub fn paint_chip(p: &egui::Painter, r: Rect, paint: &crate::model::Paint, radiu
     // No border: the chip is its colour alone (the person asked for chips without an edge).
 }
 
-/// A number field with its stepper (see [`stepper_after`]): `$add` adds the field (an
-/// `egui::DragValue` of `$v`), then `$v` is borrowed again for the arrows; `$range` its limits.
+/// A number field: `$add` adds it (a [`crate::units::Num`] of `$v`, which brings its own stepper,
+/// its look and its units since 2026-12-26); `$v` and `$range` are what it was written with.
 macro_rules! num_field {
     ($ui:expr, $v:expr, $range:expr, $add:expr) => {{
-        let __pad = $crate::theme::stepper_room($ui);
         let __r = $add;
-        $ui.spacing_mut().button_padding = __pad;
-        let __rg = $range;
-        $crate::theme::stepper_after($ui, $v, __r, eframe::egui::emath::Numeric::to_f64(*__rg.start()), eframe::egui::emath::Numeric::to_f64(*__rg.end()))
+        let _ = $v;
+        let _ = $range;
+        __r
     }};
     ($ui:expr, $v:expr, $add:expr) => {{
-        let __pad = $crate::theme::stepper_room($ui);
         let __r = $add;
-        $ui.spacing_mut().button_padding = __pad;
-        $crate::theme::stepper_after($ui, $v, __r, f64::NEG_INFINITY, f64::INFINITY)
+        let _ = $v;
+        __r
     }};
 }
 pub(crate) use num_field;
-
-/// Makes room inside the right edge of the next number field for the stepper's arrows (they
-/// never cover the value); returns the padding to put back after it.
-pub fn stepper_room(ui: &mut Ui) -> Vec2 {
-    let pad = ui.spacing().button_padding;
-    ui.spacing_mut().button_padding.x = pad.x + STEPPER_W / 2.0;
-    pad
-}
 
 // Rows that share the tool options' width: a name, a field or a button laid exactly as wide as
 // its share, so nothing runs past the card (and the cards below don't widen with it).
@@ -1046,7 +1031,7 @@ pub fn fit_num(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui) -> Response) -> Re
     // fits (the field's margins and stepper stay as they are).
     if let Some(need) = r.intrinsic_size().map(|s| s.x).filter(|x| x.is_finite() && *x > 0.0) {
         if !r.has_focus() {
-            let pad = 2.0 * ui.spacing().button_padding.x + STEPPER_W;
+            let pad = 2.0 * number_pad(ui.spacing().button_padding.x);
             let per_pt = (need - pad).max(1.0) / size;
             let fits = (((w - pad) / per_pt).clamp(9.0, usual) * 2.0).floor() / 2.0;
             if (fits - size).abs() > 0.01 {
@@ -1099,8 +1084,46 @@ pub fn option_tile(ui: &mut Ui, pal: &Pal, w: f32, icon: &str, label: &str, on: 
     resp.tip(tip)
 }
 
-/// The width of a number field's stepper.
-const STEPPER_W: f32 = 9.0;
+/// The width of a number field's stepper (its ▲ ▼ inside the field's right edge).
+pub(crate) const STEPPER_W: f32 = 13.0;
+
+/// Number fields' own look (asked for on 2026-12-26): a fill that stands out from the card they're
+/// on, with an edge that reads, a shade darker under the pointer and while dragged.
+fn number_field_look(ui: &mut Ui) {
+    let dark = ui.visuals().dark_mode;
+    let (fill, hover, press, edge, edge_hover) = if dark {
+        (Color32::from_rgb(0x43, 0x43, 0x4A), Color32::from_rgb(0x4C, 0x4C, 0x54), Color32::from_rgb(0x55, 0x55, 0x5D), Color32::from_rgb(0x6E, 0x6E, 0x77), Color32::from_rgb(0x88, 0x88, 0x91))
+    } else {
+        (Color32::from_rgb(0xEE, 0xEE, 0xF2), Color32::from_rgb(0xE7, 0xE7, 0xEC), Color32::from_rgb(0xDF, 0xDF, 0xE5), Color32::from_rgb(0xB0, 0xB0, 0xB9), Color32::from_rgb(0x94, 0x94, 0x9E))
+    };
+    let w = &mut ui.visuals_mut().widgets;
+    for (s, f, e) in [(&mut w.inactive, fill, Some(edge)), (&mut w.hovered, hover, Some(edge_hover)), (&mut w.active, press, None)] {
+        s.weak_bg_fill = f;
+        s.bg_fill = f;
+        if let Some(e) = e {
+            s.bg_stroke = Stroke::new(1.0, e);
+        }
+    }
+}
+
+/// A number field's padding on each side, from the buttons' `pad`: a little less than theirs, plus
+/// half the stepper (the value, centred, stays clear of the arrows on its right).
+pub fn number_pad(pad: f32) -> f32 {
+    (pad - 2.0).max(4.0) + STEPPER_W / 2.0
+}
+
+/// Adds number field `dv` with the number fields' look and room inside its right edge for its
+/// stepper (the value never goes under the arrows).
+pub fn number_field(ui: &mut Ui, dv: egui::DragValue<'_>) -> Response {
+    let saved = ui.visuals().widgets.clone();
+    let pad = ui.spacing().button_padding;
+    number_field_look(ui);
+    ui.spacing_mut().button_padding.x = number_pad(pad.x);
+    let r = ui.add(dv);
+    ui.visuals_mut().widgets = saved;
+    ui.spacing_mut().button_padding = pad;
+    r
+}
 
 /// How much a stepper's arrow adds: a whole one for counts and wide ranges, less for narrow
 /// ones (×10 with ⇧, ÷10 with ⌥).
@@ -1129,42 +1152,57 @@ pub fn step_for(integral: bool, lo: f64, hi: f64, mods: egui::Modifiers) -> f64 
     base * k
 }
 
-/// The stepper of a number field, as the Mac's: with the pointer over the
-/// field, a little ▲ ▼ shows inside its right edge; a click on ▲ adds a step, on ▼ takes one
-/// (held down, it keeps going), ⇧ makes the step ten times larger and ⌥ ten times smaller. The
-/// field still drags, takes typing and steps with the arrow keys. Returns the field's response,
-/// marked changed when an arrow changed the value.
-pub fn stepper_after<N: egui::emath::Numeric>(ui: &mut Ui, v: &mut N, r: Response, lo: f64, hi: f64) -> Response {
+/// The stepper of a number field (always there since 2026-12-26): ▲ and ▼ inside its right edge,
+/// in a column of their own; a click on ▲ adds a step, on ▼ takes one (held down, it keeps going),
+/// ⇧ makes the step ten times larger and ⌥ ten times smaller. The field itself still drags left
+/// and right, takes typing (with units) and steps with the arrow keys. `get` reads the value and
+/// `set` puts a new one. Returns the field's response, marked changed when an arrow changed it.
+pub fn field_stepper(ui: &mut Ui, r: Response, integral: bool, lo: f64, hi: f64, get: &mut dyn FnMut() -> f64, set: &mut dyn FnMut(f64)) -> Response {
     let rect = r.rect;
-    if rect.width() < 30.0 || rect.height() < 12.0 || !ui.is_enabled() {
+    // Being typed in, the field is a text box: no arrows over the text.
+    if rect.width() < 30.0 || rect.height() < 12.0 || r.has_focus() {
         return r;
     }
     let sr = Rect::from_min_max(egui::pos2(rect.right() - 1.0 - STEPPER_W, rect.top() + 1.0), egui::pos2(rect.right() - 1.0, rect.bottom() - 1.0));
     let id = r.id.with("stepper");
-    let resp = ui.interact(sr, id, Sense::click_and_drag());
+    let enabled = ui.is_enabled();
+    let resp = ui.interact(sr, id, if enabled { Sense::click_and_drag() } else { Sense::hover() });
     let mut r = r;
-    let editing = r.has_focus();
-    let show = (r.hovered() || resp.hovered() || resp.is_pointer_button_down_on()) && !editing;
-    if !show {
-        return r;
-    }
     let vis = ui.visuals().clone();
     let p = ui.painter();
-    p.rect_filled(sr, 3.0, vis.widgets.inactive.weak_bg_fill.gamma_multiply(1.2));
     let hover = resp.hover_pos();
     let up_half = |y: f32| y < sr.center().y;
+    // Their column: a shade apart from the field, with a hairline at its left.
+    let (col_fill, col_hover) = if vis.dark_mode { (Color32::from_rgb(0x50, 0x50, 0x58), Color32::from_rgb(0x5C, 0x5C, 0x65)) } else { (Color32::from_rgb(0xE0, 0xE0, 0xE7), Color32::from_rgb(0xD5, 0xD5, 0xDD)) };
+    let corner = CornerRadius { nw: 0, sw: 0, ne: 5, se: 5 };
+    p.rect_filled(sr, corner, col_fill);
+    if let Some(q) = hover.filter(|_| enabled) {
+        // The half under the pointer, lit.
+        let half = if up_half(q.y) { Rect::from_min_max(sr.min, egui::pos2(sr.right(), sr.center().y)) } else { Rect::from_min_max(egui::pos2(sr.left(), sr.center().y), sr.max) };
+        let c = if up_half(q.y) { CornerRadius { nw: 0, sw: 0, ne: 5, se: 0 } } else { CornerRadius { nw: 0, sw: 0, ne: 0, se: 5 } };
+        p.rect_filled(half, c, col_hover);
+    }
+    p.line_segment([sr.left_top(), sr.left_bottom()], Stroke::new(1.0, vis.widgets.inactive.bg_stroke.color.gamma_multiply(0.8)));
     let ink = vis.text_color();
-    let hot = vis.selection.bg_fill;
+    let hot = vis.selection.stroke.color;
     // The host system's own chevrons (macOS's thin round ones, Windows' and Linux's), up and
-    // down.
-    let tri = |up: bool| {
-        let c = egui::pos2(sr.center().x, if up { sr.top() + sr.height() * 0.3 } else { sr.top() + sr.height() * 0.7 });
-        let on = hover.is_some_and(|q| up_half(q.y) == up);
-        let col = if on { hot } else { ink.gamma_multiply(0.8) };
-        chevron(p, c, 6.0, if up { Dir::Up } else { Dir::Down }, col);
-    };
-    tri(true);
-    tri(false);
+    // down, in each half.
+    let size = (STEPPER_W - 5.0).min(sr.height() * 0.42);
+    for up in [true, false] {
+        let c = egui::pos2(sr.center().x, if up { sr.top() + sr.height() * 0.29 } else { sr.top() + sr.height() * 0.71 });
+        let on = enabled && hover.is_some_and(|q| up_half(q.y) == up);
+        let col = if on && resp.is_pointer_button_down_on() {
+            hot
+        } else if on {
+            ink
+        } else {
+            ink.gamma_multiply(0.7)
+        };
+        chevron(p, c, size, if up { Dir::Up } else { Dir::Down }, col);
+    }
+    if !enabled {
+        return r;
+    }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -1187,16 +1225,14 @@ pub fn stepper_after<N: egui::emath::Numeric>(ui: &mut Ui, v: &mut N, r: Respons
     if fire {
         if let Some(q) = resp.interact_pointer_pos().or(hover) {
             let mods = ui.input(|i| i.modifiers);
-            let step = step_for(N::INTEGRAL, lo, hi, mods);
-            let cur = v.to_f64();
+            let step = step_for(integral, lo, hi, mods);
+            let cur = get();
             let mut nv = if up_half(q.y) { cur + step } else { cur - step };
             // Onto the step's grid, so the numbers stay round.
-            if !N::INTEGRAL {
-                nv = (nv / step).round() * step;
-            }
+            nv = if integral { nv.round() } else { (nv / step).round() * step };
             let nv = nv.clamp(lo, hi);
             if (nv - cur).abs() > 1e-12 {
-                *v = N::from_f64(nv);
+                set(nv);
                 r.mark_changed();
             }
         }

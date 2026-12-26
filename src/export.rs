@@ -777,10 +777,10 @@ fn svg_node(tab: &DocTab, n: &Node, out: &mut String, defs: &mut String, next: &
                 let fill = paint_attr(&t.fill, rect, defs, next, "fill");
                 out.push_str(&format!("<path transform=\"{}\" d=\"{fd}\" {fill} stroke=\"none\"{}/>", affine_attr(t.xf.a()), mix_attrs(Mix { opacity: n.fill_opacity, blend: n.fill_blend, blur: 0.0 })));
             }
-            for back in &t.opts.backs {
+            for (k, back) in t.opts.backs.iter().enumerate() {
                 if !back.is_none() {
                     let fill = paint_attr(back, rect, defs, next, "fill");
-                    out.push_str(&format!("<path transform=\"{}\" d=\"{fd}\" {fill} stroke=\"none\"/>", affine_attr(t.xf.a())));
+                    out.push_str(&format!("<path transform=\"{}\" d=\"{fd}\" {fill} stroke=\"none\"{}/>", affine_attr(t.xf.a()), mix_attrs(t.opts.back_mix_of(k))));
                 }
             }
             // A contour round the letters (bent with them): outside steps behind them, inside

@@ -43,8 +43,8 @@ pub fn html(tab: &DocTab, deck: &Deck) -> String {
             }
             // The layers that come in with an effect: its number, when it starts and how long.
             let mut fx = serde_json::Map::new();
-            for (id, e, delay, _) in crate::deckview::layer_effects(f, pg).0 {
-                fx.insert(id.to_string(), json!([e.code(), delay, e.secs()]));
+            for (id, e, delay, secs, _) in crate::deckview::layer_effects(f, pg).0 {
+                fx.insert(id.to_string(), json!([e.code(), delay, secs]));
             }
             json!({
                 "cx": f.cx, "cy": f.cy, "w": f.w.max(1.0), "a": f.angle,
@@ -101,7 +101,7 @@ body.pres:hover #bar{opacity:1}
 #ctl button.main{background:#0a84ff;border-color:#0a84ff}
 #views{flex:1;min-height:0;display:grid;grid-template-columns:3fr 1fr;gap:18px}
 #vnow{min-height:0}
-#vnow .box{flex:1;width:100%;aspect-ratio:auto;min-height:0}
+#vnow .box,#side .box{flex:none;align-self:center}
 #side{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
 .view{display:flex;flex-direction:column;gap:6px;min-width:0}
 .box{position:relative;width:100%;aspect-ratio:@@ASPECT@@;background:@@BG@@;border-radius:6px;overflow:hidden;outline:1px solid rgba(255,255,255,.14)}
@@ -283,7 +283,22 @@ window.addEventListener('message',e=>{const m=e.data||{};if(m.k=='ready'){send({
 document.addEventListener('keydown',e=>{if(['ArrowRight','ArrowDown','PageDown',' ','Enter'].includes(e.key)){go(at+1);e.preventDefault();}else if(['ArrowLeft','ArrowUp','PageUp','Backspace'].includes(e.key)){go(at-1);e.preventDefault();}else if(e.key=='Home')go(0);else if(e.key=='End')go(V.length-1);else if(e.key=='f')$('cfull').onclick();});
 function tick(){const s=t0===null?0:(Date.now()-t0)/1000,plan=D.plan*60;$('clock').textContent=clock(s)+(plan>0?' / '+clock(plan):'');$('clock').style.color=plan>0&&s>plan?'#ff6b5b':(plan>0&&s>plan*.85?'#ffb84d':'#eeeef0');$('hour').textContent=new Date().toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'});}
 setInterval(tick,500);tick();show();
+// The active, previous and next views each as large as they fit with the presentation's own
+// proportions (asked for on 2026-12-26): the active one in its three quarters, the other two in
+// the side's column, the notes keeping the rest.
+function fitBox(id,W,H){const b=box(id);if(!b)return;let w=Math.max(0,W),h=w/A;if(h>H){h=Math.max(0,H);w=h*A;}b.style.width=Math.floor(w)+'px';b.style.height=Math.floor(h)+'px';}
+function labs(id){let s=0;document.querySelectorAll('#'+id+' .lab').forEach(l=>{s+=l.offsetHeight+6;});return s;}
+function fitAll(){const vn=$('vnow'),sd=$('side');fitBox('vnow',vn.clientWidth,vn.clientHeight-labs('vnow'));const sw=sd.clientWidth,nb=$('notesbar').offsetHeight,room=sd.clientHeight-nb-60-12*3-labs('vprev')-labs('vnext');const each=Math.max(20,Math.min(sw/A,room/2));fitBox('vprev',sw,each);fitBox('vnext',sw,each);}
+window.addEventListener('resize',fitAll);if(window.ResizeObserver)new ResizeObserver(fitAll).observe($('views'));fitAll();
 }
 if(location.hash.indexOf('#presentacion')==0)presentation();else control();
 </script></body></html>
 "##;
+
+/// Self-check: the page's Control sizes the active, previous and next views to the presentation's
+/// proportions (each as large as fits, never stretched), whatever the window.
+pub fn control_page_checks(tab: &DocTab) -> bool {
+    let deck = Deck { aspect: 16.0 / 9.0, frames: vec![crate::deck::DeckFrame { page: 0, w: 400.0, ..Default::default() }], ..Default::default() };
+    let page = html(tab, &deck);
+    ["function fitBox(", "fitBox('vnow'", "fitBox('vprev'", "fitBox('vnext'", "ResizeObserver(fitAll)", "aspect-ratio:1.7778"].iter().all(|s| page.contains(s)) && !page.contains("aspect-ratio:auto")
+}

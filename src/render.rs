@@ -721,9 +721,15 @@ fn draw_content(ctx: &Ctx, n: &Node, target: &mut Pixmap, xf: Affine, clip: Opti
                 let fb = if n.vfx.warps() { n.vfx.warped_box(rect) } else { rect };
                 let dev = fx.transform_rect_bbox(fb).inflate(2.0, 2.0);
                 mixed(target, crate::model::Mix { opacity: n.fill_opacity, blend: n.fill_blend, blur: 0.0 }, dev, clip, |pm, off, c| crate::paints::fill_path(pm, &rpath, &frame_path, &tdata.fill, rect, off * fx, c));
-                // The frame's other backgrounds, over its own («Fondo marco 2»…).
-                for back in &tdata.opts.backs {
-                    crate::paints::fill_path(target, &rpath, &frame_path, back, rect, fx, clip);
+                // The frame's other backgrounds, over its own («Fondo marco 2»…), each with its
+                // own opacity and blend mode.
+                for (k, back) in tdata.opts.backs.iter().enumerate() {
+                    let m = tdata.opts.back_mix_of(k);
+                    if m.plain() {
+                        crate::paints::fill_path(target, &rpath, &frame_path, back, rect, fx, clip);
+                    } else {
+                        mixed(target, m, dev, clip, |pm, off, c| crate::paints::fill_path(pm, &rpath, &frame_path, back, rect, off * fx, c));
+                    }
                 }
             }
             if n.vfx.warps() {

@@ -540,6 +540,10 @@ impl DocTab {
                 }
             }
         }
+        // Objects anchored as characters sit on their lines; those anchored to a text frame go
+        // with it (src/anchors.rs).
+        crate::anchors::place_inline(&mut self.doc, &self.layouts);
+        crate::anchors::follow_frames(&mut self.doc);
         // Artistic text takes the size of what it holds.
         let mut sizes = vec![];
         for (sid, l) in &self.layouts {
@@ -1090,6 +1094,13 @@ pub struct App {
     pub grad_stop: Option<(u64, Option<usize>, usize)>,
     /// A gradient colour was just chosen: the Color palette opens with it (`grad_stop_sync`).
     pub grad_bind: bool,
+    /// «Anclar a texto» waiting for a click on the text: how, and the objects (src/anchors.rs).
+    pub anchor_pick: Option<(crate::anchors::AnchorKind, Vec<u64>)>,
+    /// The object whose own wrap contour is being edited on the Lienzo (src/anchors.rs).
+    pub wrap_edit: Option<u64>,
+    /// A paragraph frame being resized: its content as it was at the press, for ⇧⌘
+    /// (src/framescale.rs).
+    pub scale_text_orig: Option<crate::framescale::ScaleOrig>,
     /// The Capas palette was clicked last (a row chosen there): ↑ and ↓ move what's chosen
     /// forward and back in the stack, from layer to layer; `layers_frame`, the frame it was last
     /// drawn in (hidden, the keys nudge again).
@@ -1273,6 +1284,9 @@ impl App {
             fill_anchor: HashMap::new(),
             grad_stop: None,
             grad_bind: false,
+            anchor_pick: None,
+            wrap_edit: None,
+            scale_text_orig: None,
             layers_keys: false,
             layers_frame: 0,
             grad_moved: false,

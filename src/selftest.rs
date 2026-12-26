@@ -3188,6 +3188,9 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (n, ok) in crate::tools::bake_checks() { check(&n, ok, r); } // artistic text scaled: its size
     for (n, ok) in crate::chart::legend_checks(fonts) { check(&n, ok, r); } // the legend's places
     for (n, ok) in crate::pedidos1224::selftest_checks(fonts) { check(&n, ok, r); } // 24 Dec, second round
+    for (n, ok) in crate::anchors::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec: anchoring and wrapping
+    for (n, ok) in crate::framescale::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec: ⇧⌘ scales a frame with its content
+    for (n, ok) in crate::pedidos1226::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec: fills, Deck, units, web Control
     for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
     for (n, ok) in crate::graphplus::test::selftest_checks(fonts) { check(&n, ok, r); }

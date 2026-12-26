@@ -105,7 +105,7 @@ impl App {
             A::MakeArrow => self.arrow_source_ok(),
             A::Undo => !tab.undo.is_empty(),
             A::Redo => !tab.redo.is_empty(),
-            A::Cut | A::Copy | A::Delete | A::Duplicate | A::Deselect | A::Lock | A::Hide | A::FlipH | A::FlipV | A::Rotate(_) | A::FreeTransform | A::TransformDialog | A::Arrange(_) | A::AlignObjects(_) | A::ShowSection(_) | A::DropShadow | A::OuterGlow | A::ClearEffects | A::Wrap(_) | A::AddToShapes(_) => any,
+            A::Cut | A::Copy | A::Delete | A::Duplicate | A::Deselect | A::Lock | A::Hide | A::FlipH | A::FlipV | A::Rotate(_) | A::FreeTransform | A::TransformDialog | A::Arrange(_) | A::AlignObjects(_) | A::ShowSection(_) | A::DropShadow | A::OuterGlow | A::ClearEffects | A::Wrap(_) | A::WrapEdit | A::Anchor(_) | A::AddToShapes(_) => any,
             A::Repeat(Some(_)) => any,
             A::Repeat(None) | A::ExpandRepeat => s.repeats,
             A::Group => s.count >= 2,

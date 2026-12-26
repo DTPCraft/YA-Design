@@ -116,6 +116,13 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# YA! Design itself is one very large crate compiled again on every build: in 16 parts its
+# optimisation runs on all the computer's cores at once instead of on one, several times faster,
+# and thin LTO still optimises across the parts. The libraries keep one part each (they're
+# compiled once and kept in GitHub's cache).
+[profile.release.package.yadesign]
+codegen-units = 16
+
 # winit with a mouse that reports its buttons on Android (a right click opens the context menu
 # instead of tapping); everything else is winit 0.30.13 as published (vendor/winit).
 [patch.crates-io]

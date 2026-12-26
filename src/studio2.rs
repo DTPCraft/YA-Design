@@ -1373,24 +1373,82 @@ impl App {
         });
     }
 
+    /// «Ajuste de texto» (more modes, sides and distances, and a contour of the object's own
+    /// edited on the Lienzo: asked for on 2026-12-26).
     pub(crate) fn panel_wrap(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
-        let Some((id, mode, off)) = self.tab().and_then(|t| t.first_selected()).map(|n| (n.id, n.wrap, n.wrap_offset)) else {
+        let Some(n) = self.tab().and_then(|t| t.first_selected()).cloned() else {
             crate::theme::empty_state(ui, &pal, "Sin selección", "Selecciona un objeto para que el texto lo rodee.");
             return;
         };
-        let (mut m, mut o) = (mode, off);
-        crate::theme::segmented(ui, &pal, &mut m, &[(WrapMode::None, "Ninguno"), (WrapMode::Box, "Cuadro"), (WrapMode::Jump, "Saltar")], ui.available_width());
+        let id = n.id;
+        let before = (n.wrap, n.wrap_offset, n.wrap_side, n.wrap_sides);
+        let (mut m, mut off, mut side, mut sides) = before;
+        // How: none, its box, its shape, jumping it, the next column, a contour of its own.
         ui.horizontal(|ui| {
-            ui.label("Desplazamiento");
-            crate::theme::num_field!(ui, &mut o, 0.0..=200.0, ui.add(crate::units::Num::new(&mut o).range(0.0..=200.0).suffix(" pt")));
+            crate::theme::fit_label(ui, 52.0, "Ajuste");
+            crate::theme::combo("wrap-mode").width((ui.available_width() - 4.0).max(120.0)).selected_text(m.name()).show_ui(ui, |ui| {
+                for (k, w) in WrapMode::ALL.iter().enumerate() {
+                    if k == 1 || k == 5 {
+                        ui.separator();
+                    }
+                    ui.selectable_value(&mut m, *w, w.name());
+                }
+            });
         });
-        if m != mode || o != off {
+        let on = m != WrapMode::None;
+        ui.add_enabled_ui(on && !matches!(m, WrapMode::Jump | WrapMode::Column), |ui| {
+            ui.horizontal(|ui| {
+                crate::theme::fit_label(ui, 52.0, "Lados");
+                crate::theme::combo("wrap-side").width((ui.available_width() - 4.0).max(120.0)).selected_text(side.name()).show_ui(ui, |ui| {
+                    for s in WrapSide::ALL {
+                        ui.selectable_value(&mut side, s, s.name());
+                    }
+                });
+            });
+        });
+        // How far from the object the text keeps: one distance, or one for each side (its box).
+        ui.add_enabled_ui(on && m != WrapMode::Custom, |ui| {
+            let per_side = sides.is_some() && m != WrapMode::Contour;
+            if !per_side {
+                crate::theme::num_row(ui, "Distancia", &mut off, 0.0..=500.0, " pt", 1).on_hover_text("A qué distancia del objeto empieza el espacio que el texto deja libre");
+            }
+            if m != WrapMode::Contour {
+                let mut each = sides.is_some();
+                if crate::theme::checkbox(ui, &mut each, "Distinta en cada lado").changed() {
+                    sides = if each { Some([off; 4]) } else { None };
+                }
+                if let Some(s) = sides.as_mut() {
+                    for (k, name) in ["Arriba", "Derecha", "Abajo", "Izquierda"].iter().enumerate() {
+                        crate::theme::num_row(ui, name, &mut s[k], 0.0..=500.0, " pt", 1);
+                    }
+                }
+            }
+        });
+        // Its own contour: edited on the Lienzo (made from the boundary it has now).
+        ui.add_space(2.0);
+        ui.add_enabled_ui(on, |ui| {
+            let editing = self.wrap_edit == Some(id);
+            let label = if editing { "Terminar de editar el contorno" } else { "Editar contorno en el Lienzo" };
+            if ui.add_sized([ui.available_width(), 22.0], egui::Button::new(label)).on_hover_text("Mueve sus nodos; un clic en su línea añade uno,\n⌥ clic en un nodo lo quita").clicked() {
+                if editing {
+                    self.wrap_edit = None;
+                    self.hint.clear();
+                } else {
+                    let now = ui.input(|i| i.time);
+                    self.wrap_edit_start(now);
+                }
+            }
+        });
+        if (m, off, side, sides) != before {
             self.live_edit("Ajuste de texto", |t| {
                 if let Some(n) = t.doc.get_mut(id) {
-                    n.wrap = m;
-                    n.wrap_offset = o;
+                    crate::anchors::set_wrap(n, m);
+                    n.wrap_offset = off.max(0.0);
+                    n.wrap_side = side;
+                    n.wrap_sides = sides.map(|s| s.map(|v| v.max(0.0)));
                 }
+                t.touch();
             });
         }
     }

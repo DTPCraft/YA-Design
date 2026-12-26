@@ -33,7 +33,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Bibliotecas propias en la caché
+        # packaging/vendor-outside.sh: winit and egui's text painting (vendor/) kept in the cache,
+        # so neither they nor egui are compiled again on every build.
+        shell: bash
+        run: bash packaging/vendor-outside.sh
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A change in vendor/ starts a new cache; one is kept even when a later step fails.
+          key: vendor-${{ hashFiles('vendor/**') }}
+          cache-on-failure: true
       - name: Compilar la app universal y el .dmg
         run: bash packaging/macos/build-dmg.sh
       - name: Comprobaciones
@@ -55,7 +64,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
+      - name: Bibliotecas propias en la caché
+        # packaging/vendor-outside.sh: winit and egui's text painting (vendor/) kept in the cache,
+        # so neither they nor egui are compiled again on every build.
+        shell: bash
+        run: bash packaging/vendor-outside.sh
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A change in vendor/ starts a new cache; one is kept even when a later step fails.
+          key: vendor-${{ hashFiles('vendor/**') }}
+          cache-on-failure: true
       - name: Compilar para x64 y ARM64
         shell: bash
         run: |
@@ -91,7 +109,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+      - name: Bibliotecas propias en la caché
+        # packaging/vendor-outside.sh: winit and egui's text painting (vendor/) kept in the cache,
+        # so neither they nor egui are compiled again on every build.
+        shell: bash
+        run: bash packaging/vendor-outside.sh
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A change in vendor/ starts a new cache; one is kept even when a later step fails.
+          key: vendor-${{ hashFiles('vendor/**') }}
+          cache-on-failure: true
       - name: Bibliotecas y compilador cruzado
         run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
       - name: Compilar los dos programas y el .deb
@@ -118,7 +145,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
+      - name: Bibliotecas propias en la caché
+        # packaging/vendor-outside.sh: winit and egui's text painting (vendor/) kept in the cache,
+        # so neither they nor egui are compiled again on every build.
+        shell: bash
+        run: bash packaging/vendor-outside.sh
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A change in vendor/ starts a new cache; one is kept even when a later step fails.
+          key: vendor-${{ hashFiles('vendor/**') }}
+          cache-on-failure: true
       - name: Compilar la app y el .ipa
         run: bash packaging/ipados/build-ipa.sh
       - name: Probar el .ipa
@@ -136,7 +172,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android, x86_64-linux-android
+      - name: Bibliotecas propias en la caché
+        # packaging/vendor-outside.sh: winit and egui's text painting (vendor/) kept in the cache,
+        # so neither they nor egui are compiled again on every build.
+        shell: bash
+        run: bash packaging/vendor-outside.sh
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A change in vendor/ starts a new cache; one is kept even when a later step fails.
+          key: vendor-${{ hashFiles('vendor/**') }}
+          cache-on-failure: true
       - name: cargo-apk
         # The version that was checked to build YA! Design's APK.
         run: cargo install cargo-apk --version 0.10.0 --locked

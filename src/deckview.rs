@@ -40,19 +40,22 @@ pub fn layer_box(layer: &Node, page: &Page) -> kurbo::Rect {
     r.unwrap_or(page.rect())
 }
 
-/// The layers of view `f` that come in with an effect of their own once it's shown: each with
-/// its effect, when it starts (one after another, bottom first) and its box; and how long they
-/// take together (seconds).
-pub fn layer_effects(f: &DeckFrame, page: &Page) -> (Vec<(u64, crate::deck::LayerFx, f64, kurbo::Rect)>, f64) {
-    let mut out = vec![];
+/// A layer that comes into a view with an effect of its own: its id, its effect, when it starts
+/// (seconds after the view is shown), how long it lasts (seconds) and its box.
+pub type LayerEffect = (u64, crate::deck::LayerFx, f64, f64, kurbo::Rect);
+
+/// The layers of view `f` that come in with an effect of their own once it's shown, one after
+/// another, bottom first; and how long they take together (seconds).
+pub fn layer_effects(f: &DeckFrame, page: &Page) -> (Vec<LayerEffect>, f64) {
+    let mut out: Vec<LayerEffect> = vec![];
     for l in &page.layers {
         let vl = f.layer(l.id, l.visible);
         if vl.visible && !vl.effect.is_none() {
             let delay = out.len() as f64 * 0.18;
-            out.push((l.id, vl.effect, delay, layer_box(l, page)));
+            out.push((l.id, vl.effect, delay, vl.effect_secs(), layer_box(l, page)));
         }
     }
-    let total = out.iter().map(|(_, e, d, _)| d + e.secs()).fold(0.0, f64::max);
+    let total = out.iter().map(|(_, _, d, s, _)| d + s).fold(0.0, f64::max);
     (out, total)
 }
 
@@ -343,10 +346,11 @@ impl App {
         }
     }
 
-    /// The layer the viewer moves and zooms now: the one chosen in «Capas» with the Vistas tool;
-    /// with Mano and Zoom, none (the whole Lienzo through the view).
+    /// The layer the viewer moves and zooms now: the one chosen in «Capas», with the Vistas tool
+    /// and with Mano (asked for on 2026-12-26); with Zoom, or «Toda la vista» chosen, none (the
+    /// whole Lienzo through the view).
     fn moved_layer(&self) -> Option<u64> {
-        (self.tool() == crate::tools::Tool::Deck).then(chosen_layer).flatten()
+        matches!(self.tool(), crate::tools::Tool::Deck | crate::tools::Tool::Hand).then(chosen_layer).flatten()
     }
 
     /// The chosen view (its number, a copy of it, its Lienzo and the presentation).
@@ -387,8 +391,9 @@ impl App {
         painter.text(Pos2::new(frame.left(), frame.top() - 10.0), egui::Align2::LEFT_BOTTOM, what, egui::FontId::proportional(12.5), pal.muted);
     }
 
-    /// A press in the viewer: a drag moves the chosen layer within the view, or the whole view;
-    /// `whole` (Mano, or Space held) the whole Lienzo through the view, whatever is chosen.
+    /// A press in the viewer (the Vistas tool and Mano): a drag moves the layer chosen in «Capas»
+    /// within the view, or, with «Toda la vista», the whole Lienzo through it; `whole` the whole
+    /// Lienzo, whatever is chosen.
     pub(crate) fn deck_viewer_press(&mut self, pos: Pos2, whole: bool) -> bool {
         if !self.deck_viewer_on() {
             return false;
@@ -615,6 +620,17 @@ impl App {
                 .on_hover_text("Cómo entra la capa elegida al mostrarse la vista,\naparte de la transición de la vista");
                 if let (Some(fx), Some((id, shown))) = (picked, now) {
                     f.layer_mut(id, shown).effect = fx;
+                }
+            });
+            // How long the chosen layer's effect lasts, right under it (asked for on 2026-12-26).
+            let has_fx = now.is_some_and(|(id, shown)| !f.layer(id, shown).effect.is_none());
+            ui.add_enabled_ui(has_fx, |ui| {
+                let mut secs = now.map(|(id, shown)| f.layer(id, shown).effect_secs()).unwrap_or(0.8);
+                let r = crate::theme::num_row(ui, "Duración", &mut secs, 0.1..=30.0, " s", 1).on_hover_text("Lo que tarda el efecto de la capa elegida");
+                if r.changed() {
+                    if let Some((id, shown)) = now {
+                        f.layer_mut(id, shown).fx_secs = secs.clamp(0.1, 30.0);
+                    }
                 }
             });
         });

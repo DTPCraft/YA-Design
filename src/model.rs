@@ -1714,7 +1714,15 @@ pub struct CharFmt {
     /// the text sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<[f64; 6]>,
+    /// An object anchored as this character (Anclar como carácter, asked for on 2026-12-26): the
+    /// character (`OBJECT_CHAR`) takes the object's width in its line and the object moves with
+    /// it (src/anchors.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline: Option<u64>,
 }
+
+/// The character that holds the place of an object anchored as a character.
+pub const OBJECT_CHAR: char = '\u{FFFC}';
 
 /// A stroke round letters: the line itself (its colour or gradient, width, dashes, ends,
 /// corners, inside, centred or outside, more lines, patterns...) and its own opacity, blur and
@@ -1788,6 +1796,7 @@ impl Default for CharFmt {
             link: None,
             stroke: None,
             place: None,
+            inline: None,
         }
     }
 }
@@ -2186,6 +2195,8 @@ impl Para {
     pub fn typing_fmt(&self, i: usize) -> CharFmt {
         let mut f = if i == 0 { self.fmt_at(0).clone() } else { self.fmt_at(i - 1).clone() };
         f.place = None;
+        // After an object anchored as a character, letters again.
+        f.inline = None;
         f
     }
     pub fn normalize(&mut self) {
@@ -2491,6 +2502,10 @@ pub struct FrameOpts {
     /// on top: «Fondo marco 2», «Fondo marco 3»… (src/looks.rs).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub backs: Vec<Paint>,
+    /// Each of those backgrounds' opacity and blend mode (asked for on 2026-12-26), in the same
+    /// order; one missing is plain.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub back_mix: Vec<Mix>,
     /// The letters' first fill («Relleno texto 1») when it isn't their own colour: any paint
     /// (a gradient, a pattern, a texture…) over all of them instead of each character's colour.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2501,6 +2516,52 @@ pub struct FrameOpts {
     /// Artistic text: where its letters were drawn when last laid out (src/selbox.rs; never saved).
     #[serde(skip)]
     pub ink: crate::selbox::Ink,
+}
+
+impl FrameOpts {
+    /// Background `k`'s («Fondo marco k + 2») opacity and blend mode.
+    pub fn back_mix_of(&self, k: usize) -> Mix {
+        self.back_mix.get(k).copied().unwrap_or_default()
+    }
+    /// The same, set (the list kept as long as the backgrounds).
+    pub fn set_back_mix(&mut self, k: usize, m: Mix) {
+        if k >= self.backs.len() {
+            return;
+        }
+        if self.back_mix.len() < self.backs.len() {
+            self.back_mix.resize(self.backs.len(), Mix::default());
+        }
+        self.back_mix[k] = Mix { blur: 0.0, ..m };
+        if self.back_mix.iter().all(Mix::plain) {
+            self.back_mix.clear();
+        }
+    }
+    /// One more background on top, plain.
+    pub fn push_back(&mut self, p: Paint) {
+        self.backs.push(p);
+        if !self.back_mix.is_empty() {
+            self.back_mix.resize(self.backs.len(), Mix::default());
+        }
+    }
+    /// Background `k` taken away, with its opacity and blend mode.
+    pub fn remove_back(&mut self, k: usize) {
+        if k < self.backs.len() {
+            self.backs.remove(k);
+        }
+        if k < self.back_mix.len() {
+            self.back_mix.remove(k);
+        }
+    }
+    /// Backgrounds `a` and `b` change places, with their opacity and blend mode.
+    pub fn swap_backs(&mut self, a: usize, b: usize) {
+        if a < self.backs.len() && b < self.backs.len() {
+            self.backs.swap(a, b);
+            if !self.back_mix.is_empty() {
+                self.back_mix.resize(self.backs.len(), Mix::default());
+                self.back_mix.swap(a, b);
+            }
+        }
+    }
 }
 
 /// Text along a path: the letters follow the path from its start bracket to its end bracket.
@@ -3140,6 +3201,70 @@ pub enum WrapMode {
     Box,
     /// Text jumps over the object (nothing beside it).
     Jump,
+    /// Text flows around the object's own shape (asked for on 2026-12-26).
+    Contour,
+    /// The text after the object's top goes on in the next column.
+    Column,
+    /// Text flows around a contour of the person's own, edited on the Lienzo as a path whose
+    /// nodes move and multiply (`Node::wrap_path`).
+    Custom,
+}
+
+impl WrapMode {
+    pub const ALL: [WrapMode; 6] = [WrapMode::None, WrapMode::Box, WrapMode::Contour, WrapMode::Jump, WrapMode::Column, WrapMode::Custom];
+    pub fn name(self) -> &'static str {
+        match self {
+            WrapMode::None => "Sin ajuste",
+            WrapMode::Box => "Cuadro delimitador",
+            WrapMode::Contour => "Forma del objeto",
+            WrapMode::Jump => "Saltar objeto",
+            WrapMode::Column => "Saltar a la columna siguiente",
+            WrapMode::Custom => "Contorno personalizado",
+        }
+    }
+}
+
+/// Which side of an object the text flows on when it wraps round it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum WrapSide {
+    /// Both sides.
+    #[default]
+    Both,
+    /// Only on its left (nothing to its right).
+    Left,
+    /// Only on its right.
+    Right,
+    /// On the side with more room, line by line.
+    Largest,
+}
+
+impl WrapSide {
+    pub const ALL: [WrapSide; 4] = [WrapSide::Both, WrapSide::Left, WrapSide::Right, WrapSide::Largest];
+    pub fn name(self) -> &'static str {
+        match self {
+            WrapSide::Both => "Ambos lados",
+            WrapSide::Left => "Lado izquierdo",
+            WrapSide::Right => "Lado derecho",
+            WrapSide::Largest => "Lado más ancho",
+        }
+    }
+    pub fn both(&self) -> bool {
+        *self == WrapSide::Both
+    }
+}
+
+/// An object anchored to a text frame (Anclar a caja de texto, asked for on 2026-12-26): it keeps
+/// its place relative to the frame, follows it to other Lienzos and may still be moved on its own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FrameAnchor {
+    /// The text frame.
+    pub frame: u64,
+    /// Where the frame's corner was last seen on its Lienzo (page units).
+    pub at: [f64; 2],
+    /// Where the object's box was last seen (so one moved on its own isn't moved back, and one
+    /// moved with its frame isn't moved twice).
+    #[serde(default)]
+    pub obj: [f64; 2],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3177,7 +3302,21 @@ pub struct Node {
     pub effects: Effects,
     pub mask: Option<MaskData>,
     pub wrap: WrapMode,
+    /// How far from the object the text keeps (points).
     pub wrap_offset: f64,
+    /// The side the text flows on round it.
+    #[serde(default, skip_serializing_if = "WrapSide::both")]
+    pub wrap_side: WrapSide,
+    /// Its own distance on each side (top, right, bottom, left) instead of `wrap_offset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_sides: Option<[f64; 4]>,
+    /// «Contorno personalizado»: the outline text keeps out of, its nodes as fractions of the
+    /// object's box (so it moves and grows with it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_path: Option<Vec<[f64; 2]>>,
+    /// Anchored to a text frame (src/anchors.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_anchor: Option<FrameAnchor>,
     pub expanded: bool,
     /// Live vector effects: fading transparency, extrusion, envelope, perspective.
     #[serde(default)]
@@ -3493,6 +3632,10 @@ impl Node {
             mask: None,
             wrap: WrapMode::None,
             wrap_offset: 8.0,
+            wrap_side: WrapSide::Both,
+            wrap_sides: None,
+            wrap_path: None,
+            frame_anchor: None,
             expanded: true,
             vfx: VectorFx::default(),
             appearance: vec![],
