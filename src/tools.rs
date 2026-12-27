@@ -246,8 +246,9 @@ const CUT: Group = Group { name: "Cortar", tools: &[Tool::Crop, Tool::Knife, Too
 // sharpening with the tone tools (dodge, burn, sponge, solarize).
 const MARQUEE: Group = Group { name: "Selección de píxeles", tools: &[Tool::MarqueeRect, Tool::MarqueeEllipse, Tool::Lasso, Tool::PolyLasso, Tool::Wand] };
 const BRUSH: Group = Group { name: "Pincel", tools: &[Tool::Brush, Tool::PixelPencil, Tool::Eraser, Tool::Bucket] };
-const CLONE: Group = Group { name: "Clonar y corregir", tools: &[Tool::Clone, Tool::Heal] };
-const RETOUCH: Group = Group { name: "Retoque", tools: &[Tool::Blur, Tool::Smudge, Tool::Sharpen, Tool::Dodge, Tool::Burn, Tool::Sponge, Tool::Solarize] };
+// Tampón de clonar and Pincel corrector with the retouching ones nested in them (asked for on
+// 2026-12-27): Desenfocar, Dedo, Enfocar, Sobreexponer, Subexponer, Esponja and Solarizar.
+const CLONE: Group = Group { name: "Clonar y retocar", tools: &[Tool::Clone, Tool::Heal, Tool::Blur, Tool::Smudge, Tool::Sharpen, Tool::Dodge, Tool::Burn, Tool::Sponge, Tool::Solarize] };
 // 8 — View.
 // The hand and the zoom on one button.
 const VIEW: Group = Group { name: "Mano", tools: &[Tool::Hand, Tool::Zoom] };
@@ -370,7 +371,7 @@ pub fn groups_for(p: Persona) -> Vec<Option<&'static Group>> {
     match p {
         Persona::Vector => common(false).into_iter().chain(view).collect(),
         Persona::Layout => common(true).into_iter().chain(view).collect(),
-        Persona::Pixel => common(false).into_iter().chain([None, Some(&MARQUEE), Some(&BRUSH), Some(&CLONE), Some(&RETOUCH)]).chain(view).collect(),
+        Persona::Pixel => common(false).into_iter().chain([None, Some(&MARQUEE), Some(&BRUSH), Some(&CLONE)]).chain(view).collect(),
         Persona::Trace => own(&[&TRACE]),
         // Graph: the diagram and link tools (whole diagrams chosen with the selection, as in Draw).
         Persona::Graph => own(&[&DIAGRAM, &LINK]),

@@ -57,14 +57,43 @@ pub struct ShowMore {
     pub window: bool,
     pub open: bool,
     pub fullscreen: bool,
-    /// Si esta ventana (los Controles) estaba a pantalla completa antes de presentar (se pone a
-    /// pantalla completa mientras se presenta y vuelve como estaba al terminar).
-    pub was_full: Option<bool>,
+    /// La ventana de la presentación pasa al frente en el próximo fotograma (al abrirla, y con
+    /// «Abrir presentación» si ya está abierta).
+    pub focus: bool,
+    /// El reloj detenido con «Pausar»: el tiempo que marcaba (pedido del 27 de diciembre de 2026,
+    /// como en la página Control del archivo HTML).
+    pub held: Option<f64>,
 }
 
 impl Default for ShowMore {
     fn default() -> Self {
-        ShowMore { presenter: false, black: false, overview: false, paused: false, t0: -1.0, notes_size: 18.0, window: false, open: true, fullscreen: false, was_full: None }
+        ShowMore { presenter: false, black: false, overview: false, paused: false, t0: -1.0, notes_size: 20.0, window: false, open: true, fullscreen: false, focus: true, held: None }
+    }
+}
+
+impl ShowMore {
+    /// Lo que marca el reloj en `now`.
+    pub fn elapsed(&self, now: f64) -> f64 {
+        self.held.unwrap_or(if self.t0 < 0.0 { 0.0 } else { now - self.t0 })
+    }
+    /// «Pausar» o «Continuar»: el avance automático y el reloj, detenidos o en marcha.
+    pub fn toggle_pause(&mut self, now: f64) {
+        if self.paused {
+            if let Some(h) = self.held.take() {
+                self.t0 = now - h;
+            }
+            self.paused = false;
+        } else {
+            self.held = Some(self.elapsed(now));
+            self.paused = true;
+        }
+    }
+    /// «Reiniciar reloj»: a cero (detenido si estaba en pausa).
+    pub fn reset_clock(&mut self, now: f64) {
+        self.t0 = now;
+        if self.paused {
+            self.held = Some(0.0);
+        }
     }
 }
 
@@ -105,12 +134,6 @@ pub fn bg_color(d: &Deck) -> Color32 {
     Color32::from_rgb((d.background.r * 255.0) as u8, (d.background.g * 255.0) as u8, (d.background.b * 255.0) as u8)
 }
 
-/// Un rectángulo de `aspect` que cabe en `r`, centrado.
-fn fit_rect(r: Rect, aspect: f32) -> Rect {
-    let (w, h) = if r.width() / r.height().max(1.0) > aspect { (r.height() * aspect, r.height()) } else { (r.width(), r.width() / aspect) };
-    Rect::from_center_size(r.center(), Vec2::new(w, h))
-}
-
 /// Lo que se pidió en la consola o en la vista general.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShowAct {
@@ -130,11 +153,20 @@ pub enum ShowAct {
     CloseOverview,
 }
 
-/// La consola del presentador (los Controles) sobre toda la ventana (pedido del 24 de diciembre
-/// de 2026): arriba, el nombre de la presentación (grande), el reloj y los botones (reiniciar el
-/// reloj, anterior, siguiente, abrir la presentación, pantalla completa); debajo, la vista activa
-/// en ¾ del ancho y, en el ¼ restante, la vista anterior, la siguiente debajo y las notas en todo
-/// el alto que queda (con barra de desplazamiento si no caben).
+/// Un trozo de una fila de la consola: un texto, o un botón (su estilo: 0 normal, 1 el principal
+/// en azul, 2 encendido en ámbar, 3 el de terminar, en rojo) con lo que pide y su ayuda.
+enum Piece {
+    Text(Arc<egui::Galley>),
+    Button(String, u8, Option<ShowAct>, &'static str),
+}
+
+/// La consola del presentador (los Controles) sobre toda la ventana, dispuesta como la página
+/// Control del archivo HTML (pedido del 27 de diciembre de 2026): la vista activa en ¾ del ancho,
+/// tan grande como quepa en sus proporciones, y debajo, en dos filas centradas, su nombre, dónde
+/// está, el reloj, «Pausar» y «Reiniciar reloj»; luego «Anterior», «Siguiente», «Abrir
+/// presentación», «Pantalla completa» y «Terminar». En el ¼ restante, la vista anterior, la
+/// siguiente debajo y las notas en todo el alto que queda (con barra de desplazamiento si no
+/// caben).
 #[allow(clippy::too_many_arguments)]
 pub fn console(ctx: &egui::Context, screen: Rect, pal: &Pal, d: &Deck, title: &str, at: usize, now_look: &Look, scene: &Scene, more: &ShowMore, elapsed: f64, next_in: Option<f64>) -> Vec<ShowAct> {
     let mut acts = vec![];
@@ -147,107 +179,153 @@ pub fn console(ctx: &egui::Context, screen: Rect, pal: &Pal, d: &Deck, title: &s
         let p = ui.painter().clone();
         let ink = Color32::from_rgb(0xEE, 0xEE, 0xF0);
         let muted = Color32::from_rgb(0x9A, 0x9A, 0xA2);
-        let line = egui::Stroke::new(1.0, Color32::from_white_alpha(40));
+        let line = egui::Stroke::new(1.0, Color32::from_white_alpha(36));
         p.rect_filled(rect, 0.0, Color32::from_rgb(0x16, 0x16, 0x18));
-        // The top: the presentation's name (large), where it is, the clock and the buttons.
-        let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 58.0));
-        let name = if title.trim().is_empty() { "Presentación" } else { title.trim() };
-        let name_g = p.layout_no_wrap(name.to_string(), crate::theme::semibold(22.0), ink);
-        let name_w = name_g.size().x.min(rect.width() * 0.24);
-        p.with_clip_rect(Rect::from_min_size(bar.min, Vec2::new(18.0 + name_w, bar.height()))).galley(Pos2::new(bar.left() + 18.0, bar.center().y - name_g.size().y / 2.0), name_g, ink);
-        p.text(Pos2::new(bar.left() + 30.0 + name_w, bar.center().y + 1.0), egui::Align2::LEFT_CENTER, format!("Vista {} de {}", at + 1, n), egui::FontId::proportional(13.0), muted);
-        let plan = d.plan_minutes * 60.0;
-        let over = plan > 0.0 && elapsed > plan;
-        let tcol = if over { Color32::from_rgb(0xFF, 0x6B, 0x5B) } else if plan > 0.0 && elapsed > plan * 0.85 { Color32::from_rgb(0xFF, 0xB8, 0x4D) } else { ink };
-        let timer = if plan > 0.0 { format!("{} / {}", clock(elapsed), clock(plan)) } else { clock(elapsed) };
-        let mut x = bar.right() - 16.0;
-        let btn = |ui: &mut egui::Ui, x: &mut f32, label: &str, w: f32, main: bool| -> bool {
-            let r = Rect::from_min_size(Pos2::new(*x - w, bar.center().y - 14.0), Vec2::new(w, 28.0));
-            *x -= w + 8.0;
-            let b = egui::Button::new(RichText::new(label).size(12.5).color(if main { Color32::WHITE } else { ink }));
-            ui.put(r, if main { b.fill(pal.accent) } else { b }).clicked()
-        };
-        // From the right: end, the presentation's window (full screen, open again), forward,
-        // back, the clock to zero, pausing moving on by itself.
-        if btn(ui, &mut x, "Terminar (Esc)", 108.0, false) {
-            acts.push(ShowAct::End);
-        }
-        if more.window {
-            if btn(ui, &mut x, if more.fullscreen { "Restaurar (F)" } else { "Pantalla completa (F)" }, 156.0, false) {
-                acts.push(ShowAct::ToggleFullscreen);
-            }
-            if btn(ui, &mut x, "Abrir presentación", 130.0, false) {
-                acts.push(ShowAct::Open);
-            }
-        } else if btn(ui, &mut x, "Cerrar consola (P)", 124.0, false) {
-            acts.push(ShowAct::Close);
-        }
+        // Two columns, three quarters and one, 18 points apart (as the page's grid).
+        let body = Rect::from_min_max(rect.min + Vec2::new(18.0, 14.0), rect.max - Vec2::new(18.0, 14.0));
+        let gap = 18.0;
+        let left_w = ((body.width() - gap) * 0.75).floor();
+        let left = Rect::from_min_size(body.min, Vec2::new(left_w, body.height()));
+        let right = Rect::from_min_max(Pos2::new(left.right() + gap, body.top()), body.max);
         let prev = at.checked_sub(1).or_else(|| (d.loops && n > 1).then_some(n - 1));
         let next = (at + 1 < n).then_some(at + 1).or_else(|| (d.loops && n > 1).then_some(0));
-        if btn(ui, &mut x, "Siguiente  ›", 110.0, true) && next.is_some() {
-            acts.push(ShowAct::Next);
+        // The rows under the active view: its name, where it is (and when it moves on by
+        // itself), the clock and the time of day, «Pausar» and «Reiniciar reloj»; then the
+        // buttons.
+        let plan = d.plan_minutes * 60.0;
+        let tcol = if plan > 0.0 && elapsed > plan { Color32::from_rgb(0xFF, 0x6B, 0x5B) } else if plan > 0.0 && elapsed > plan * 0.85 { Color32::from_rgb(0xFF, 0xB8, 0x4D) } else { ink };
+        let timer = if plan > 0.0 { format!("{} / {}", clock(elapsed), clock(plan)) } else { clock(elapsed) };
+        let name = if f.name.trim().is_empty() { format!("Vista {}", at + 1) } else { f.name.trim().to_string() };
+        let mut job = egui::text::LayoutJob::simple_singleline(name, crate::theme::semibold(20.0), ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(left_w * 0.46);
+        let auto = f.auto > 0.0 || d.auto_default > 0.0;
+        let state = if more.paused && auto && n > 1 {
+            " · en pausa".to_string()
+        } else if let Some(s) = next_in {
+            format!(" · sigue en {} s", s.ceil() as i64)
+        } else {
+            String::new()
+        };
+        let hour = {
+            let t = local_time();
+            format!("{:02}:{:02}", t.0, t.1)
+        };
+        let row1 = vec![
+            Piece::Text(p.layout_job(job)),
+            Piece::Text(p.layout_no_wrap(format!("{} de {}{}", at + 1, n, state), egui::FontId::proportional(13.0), muted)),
+            Piece::Text(p.layout_no_wrap(timer, egui::FontId::monospace(24.0), tcol)),
+            Piece::Text(p.layout_no_wrap(hour, egui::FontId::proportional(14.0), muted)),
+            Piece::Button(if more.paused { "Continuar".into() } else { "Pausar".into() }, if more.paused { 2 } else { 0 }, Some(ShowAct::TogglePause), "Detiene el reloj y el avance automático, o los sigue (A)"),
+            Piece::Button("Reiniciar reloj".into(), 0, Some(ShowAct::ResetTimer), "El reloj a cero (R)"),
+        ];
+        let mut row2 = vec![
+            Piece::Button("‹ Anterior".into(), 0, prev.map(|_| ShowAct::Prev), "Vista anterior (←)"),
+            Piece::Button("Siguiente ›".into(), 1, next.map(|_| ShowAct::Next), "Vista siguiente (→)"),
+        ];
+        if more.window {
+            row2.push(Piece::Button("Abrir presentación".into(), 0, Some(ShowAct::Open), "La ventana de la presentación, al frente (o abierta de nuevo si se cerró)"));
+            row2.push(Piece::Button("Pantalla completa".into(), 0, Some(ShowAct::ToggleFullscreen), "La ventana de la presentación a pantalla completa, o como estaba (F)"));
+        } else {
+            row2.push(Piece::Button("Cerrar consola".into(), 0, Some(ShowAct::Close), "Solo las vistas (P)"));
         }
-        if btn(ui, &mut x, "‹  Anterior", 104.0, false) && prev.is_some() {
-            acts.push(ShowAct::Prev);
-        }
-        if btn(ui, &mut x, "Reiniciar reloj", 112.0, false) {
-            acts.push(ShowAct::ResetTimer);
-        }
-        if btn(ui, &mut x, if more.paused { "Seguir (A)" } else { "Pausar (A)" }, 92.0, false) {
-            acts.push(ShowAct::TogglePause);
-        }
-        // The clock, between the name and the buttons (smaller where the window is narrow).
-        let from = bar.left() + 30.0 + name_w + 86.0;
-        let room = (x - from).max(0.0);
-        let big = p.layout_no_wrap(timer.clone(), egui::FontId::monospace(26.0), tcol).size().x;
-        let size = if big + 16.0 <= room { 26.0 } else { (26.0 * room / (big + 16.0)).clamp(13.0, 26.0) };
-        p.text(Pos2::new(from + room / 2.0, bar.center().y), egui::Align2::CENTER_CENTER, timer, egui::FontId::monospace(size), tcol);
-        // The body in four: the active view in three quarters, the one before, the one after and
-        // the notes in the last one.
-        let body = Rect::from_min_max(rect.min + Vec2::new(18.0, 70.0), rect.max - Vec2::new(18.0, 40.0));
-        let gap = 18.0;
-        let col = ((body.width() - gap) / 4.0).floor();
-        let left = Rect::from_min_size(body.min, Vec2::new(col * 3.0, body.height()));
-        let right = Rect::from_min_max(Pos2::new(left.right() + gap, body.top()), body.max);
-        p.text(left.min + Vec2::new(0.0, 8.0), egui::Align2::LEFT_CENTER, "Vista activa", crate::theme::semibold(12.0), muted);
-        let room = Rect::from_min_max(left.min + Vec2::new(0.0, 20.0), left.max - Vec2::new(0.0, 26.0));
-        let cur_r = fit_rect(room, aspect as f32);
-        let cur_r = Rect::from_min_size(Pos2::new(room.left(), room.top()), cur_r.size());
+        row2.push(Piece::Button("Terminar".into(), 3, Some(ShowAct::End), "Termina la presentación (Esc)"));
+        // Each row in lines centred under the view, 10 points apart, the next line where they
+        // don't fit (as the page's rows wrap).
+        let btn_font = egui::FontId::proportional(14.0);
+        let width_of = |pc: &Piece| match pc {
+            Piece::Text(g) => g.size().x,
+            Piece::Button(label, ..) => p.layout_no_wrap(label.clone(), btn_font.clone(), ink).size().x + 32.0,
+        };
+        let split = |pieces: Vec<Piece>| -> Vec<Vec<(Piece, f32)>> {
+            let mut lines: Vec<Vec<(Piece, f32)>> = vec![vec![]];
+            let mut used = 0.0;
+            for pc in pieces {
+                let w = width_of(&pc);
+                let last = lines.last_mut().expect("a line");
+                if !last.is_empty() && used + 10.0 + w > left_w {
+                    lines.push(vec![]);
+                    used = 0.0;
+                }
+                let last = lines.last_mut().expect("a line");
+                used += if last.is_empty() { w } else { 10.0 + w };
+                last.push((pc, w));
+            }
+            lines
+        };
+        let rows = [split(row1), split(row2)];
+        let line_h = 34.0;
+        let rows_h: f32 = rows.iter().map(|r| r.len() as f32 * (line_h + 6.0)).sum();
+        // The active view: as wide as its column, or as tall as the room left, its proportions
+        // kept, centred.
+        let label_h = 22.0;
+        let room_h = (left.height() - label_h - rows_h).max(40.0);
+        let (bw, bh) = if left_w / aspect as f32 > room_h { (room_h * aspect as f32, room_h) } else { (left_w, left_w / aspect as f32) };
+        let cur_r = Rect::from_min_size(Pos2::new(left.center().x - bw / 2.0, left.top() + label_h), Vec2::new(bw, bh));
+        p.text(Pos2::new(left.left(), left.top() + 8.0), egui::Align2::LEFT_CENTER, "Vista activa", egui::FontId::proportional(12.0), muted);
         scene.draw(&p, cur_r, aspect, now_look, scene.pages.get(at).copied().unwrap_or(f.page), bg_color(d));
-        p.rect_stroke(cur_r, 0.0, egui::Stroke::new(2.0, pal.accent), egui::StrokeKind::Outside);
-        // A click on it moves on; how long until it moves on by itself, under it.
+        p.rect_stroke(cur_r, 6.0, egui::Stroke::new(2.0, pal.accent), egui::StrokeKind::Outside);
+        // A click on it moves on.
         if ui.interact(cur_r, egui::Id::unique("deck-console-view"), egui::Sense::click()).clicked() {
             acts.push(ShowAct::Next);
         }
-        let status = if n < 2 {
-            "Una sola vista".to_string()
-        } else if more.paused && (f.auto > 0.0 || d.auto_default > 0.0) {
-            "Avance automático en pausa".to_string()
-        } else if let Some(s) = next_in {
-            format!("Pasa sola a la siguiente en {} s", s.ceil() as i64)
-        } else {
-            "Espera una tecla o un clic".to_string()
-        };
-        let label = format!("{}{} · {}", at + 1, if f.name.is_empty() { String::new() } else { format!(" · {}", f.name) }, status);
-        p.text(Pos2::new(cur_r.left(), cur_r.bottom() + 14.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.0), muted);
-        // The one before, and the one after under it, as wide as the column.
-        let thumb_h = right.width() / aspect as f32;
+        let mut y = cur_r.bottom() + 6.0;
+        for row in rows {
+            for line in row {
+                let total: f32 = line.iter().map(|(_, w)| *w).sum::<f32>() + 10.0 * line.len().saturating_sub(1) as f32;
+                let mut x = left.center().x - total / 2.0;
+                let mid = y + line_h / 2.0;
+                for (pc, w) in line {
+                    match pc {
+                        Piece::Text(g) => {
+                            let at_y = mid - g.size().y / 2.0;
+                            p.galley(Pos2::new(x, at_y), g, ink);
+                        }
+                        Piece::Button(label, kind, act, tip) => {
+                            let (fill, edge, text) = match kind {
+                                1 => (pal.accent, pal.accent, Color32::WHITE),
+                                2 => (Color32::from_rgb(0xFF, 0x9F, 0x0A), Color32::from_rgb(0xFF, 0x9F, 0x0A), Color32::from_rgb(0x1C, 0x1C, 0x1E)),
+                                3 => (Color32::from_rgb(0x2C, 0x2C, 0x30), Color32::from_rgb(0xFF, 0x45, 0x3A), Color32::from_rgb(0xFF, 0x6B, 0x5B)),
+                                _ => (Color32::from_rgb(0x2C, 0x2C, 0x30), Color32::from_rgb(0x3A, 0x3A, 0x40), ink),
+                            };
+                            let b = egui::Button::new(RichText::new(label).font(btn_font.clone()).color(text)).fill(fill).stroke(egui::Stroke::new(1.0, edge)).corner_radius(8.0).wrap_mode(egui::TextWrapMode::Extend);
+                            let r = Rect::from_min_size(Pos2::new(x, mid - 16.0), Vec2::new(w, 32.0));
+                            if ui.put(r, b).on_hover_text(tip).clicked() {
+                                if let Some(a) = act {
+                                    acts.push(a);
+                                }
+                            }
+                        }
+                    }
+                    x += w + 10.0;
+                }
+                y += line_h + 6.0;
+            }
+        }
+        // The one before and the one after, as large as fits in the column while the notes keep
+        // some room, centred; each with its name under it.
+        let small = |s: &str| p.layout_no_wrap(s.to_string(), egui::FontId::proportional(12.0), muted).size().y + 6.0;
+        let notes_bar = 26.0;
+        let labels = (small("Vista anterior") + small("1")) * 2.0;
+        let room = right.height() - notes_bar - 60.0 - 12.0 * 3.0 - labels;
+        let each_h = (right.width() / aspect as f32).min(room / 2.0).max(20.0);
+        let each_w = each_h * aspect as f32;
         let mut y = right.top();
         let mut thumb = |ui: &mut egui::Ui, y: &mut f32, title: &str, which: Option<usize>, act: ShowAct, none: &str| {
-            p.text(Pos2::new(right.left(), *y + 8.0), egui::Align2::LEFT_CENTER, title, crate::theme::semibold(12.0), muted);
-            let r = Rect::from_min_size(Pos2::new(right.left(), *y + 20.0), Vec2::new(right.width(), thumb_h));
+            p.text(Pos2::new(right.left(), *y + 8.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(12.0), muted);
+            let r = Rect::from_min_size(Pos2::new(right.center().x - each_w / 2.0, *y + 20.0), Vec2::new(each_w, each_h));
             match which.and_then(|i| d.frames.get(i).map(|vf| (i, vf))) {
                 Some((i, vf)) => {
                     scene.view(&p, r, aspect, i, bg_color(d));
-                    p.rect_stroke(r, 0.0, line, egui::StrokeKind::Outside);
+                    p.rect_stroke(r, 6.0, line, egui::StrokeKind::Outside);
                     if ui.interact(r, egui::Id::unique(("deck-console-thumb", title)), egui::Sense::click()).clicked() {
                         acts.push(act);
                     }
-                    p.text(Pos2::new(r.left(), r.bottom() + 11.0), egui::Align2::LEFT_CENTER, format!("{}{}", i + 1, if vf.name.is_empty() { String::new() } else { format!(" · {}", vf.name) }), egui::FontId::proportional(12.0), muted);
+                    p.text(Pos2::new(right.left(), r.bottom() + 11.0), egui::Align2::LEFT_CENTER, format!("{}{}", i + 1, if vf.name.is_empty() { String::new() } else { format!(" · {}", vf.name) }), egui::FontId::proportional(12.0), muted);
                 }
                 None => {
-                    p.rect_filled(r, 6.0, Color32::from_white_alpha(14));
-                    p.text(r.center(), egui::Align2::CENTER_CENTER, none, egui::FontId::proportional(12.0), muted);
+                    p.rect_filled(r, 6.0, Color32::from_rgb(0x20, 0x20, 0x24));
+                    p.rect_stroke(r, 6.0, line, egui::StrokeKind::Outside);
+                    p.text(r.center(), egui::Align2::CENTER_CENTER, none, egui::FontId::proportional(13.0), muted);
                 }
             }
             *y = r.bottom() + 26.0;
@@ -257,34 +335,90 @@ pub fn console(ctx: &egui::Context, screen: Rect, pal: &Pal, d: &Deck, title: &s
         // The notes of the active view, in all the height left (scrolling when they don't fit).
         let notes_top = y + 8.0;
         p.text(Pos2::new(right.left(), notes_top), egui::Align2::LEFT_CENTER, "Notas", crate::theme::semibold(12.0), muted);
-        let r1 = Rect::from_min_size(Pos2::new(right.right() - 34.0, notes_top - 11.0), Vec2::new(34.0, 22.0));
-        let r0 = Rect::from_min_size(Pos2::new(right.right() - 72.0, notes_top - 11.0), Vec2::new(34.0, 22.0));
-        if ui.put(r0, egui::Button::new(RichText::new("A−").size(11.0)).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text("Letra más pequeña").clicked() {
+        let small_btn = |label: &str| egui::Button::new(RichText::new(label).size(13.0).color(ink)).fill(Color32::from_rgb(0x2C, 0x2C, 0x30)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x3A, 0x3A, 0x40))).corner_radius(8.0).wrap_mode(egui::TextWrapMode::Extend);
+        let r1 = Rect::from_min_size(Pos2::new(right.right() - 42.0, notes_top - 13.0), Vec2::new(42.0, 26.0));
+        let r0 = Rect::from_min_size(Pos2::new(right.right() - 92.0, notes_top - 13.0), Vec2::new(42.0, 26.0));
+        if ui.put(r0, small_btn("A−")).on_hover_text("Letra más pequeña").clicked() {
             acts.push(ShowAct::NotesSmaller);
         }
-        if ui.put(r1, egui::Button::new(RichText::new("A+").size(11.0)).wrap_mode(egui::TextWrapMode::Extend)).on_hover_text("Letra más grande").clicked() {
+        if ui.put(r1, small_btn("A+")).on_hover_text("Letra más grande").clicked() {
             acts.push(ShowAct::NotesBigger);
         }
-        let notes_r = Rect::from_min_max(Pos2::new(right.left(), notes_top + 14.0), Pos2::new(right.right(), right.bottom().max(notes_top + 60.0)));
-        p.rect_filled(notes_r, 8.0, Color32::from_white_alpha(10));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(notes_r.shrink(10.0)), |ui| {
+        let notes_r = Rect::from_min_max(Pos2::new(right.left(), notes_top + 18.0), Pos2::new(right.right(), right.bottom().max(notes_top + 78.0)));
+        p.rect_filled(notes_r, 10.0, Color32::from_white_alpha(13));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(notes_r.shrink2(Vec2::new(16.0, 12.0))), |ui| {
             egui::ScrollArea::vertical().id_salt("deck-console-notes").auto_shrink([false, false]).show(ui, |ui| {
                 if f.notes.trim().is_empty() {
-                    ui.label(RichText::new("Esta vista no tiene notas.").size(more.notes_size * 0.8).color(muted));
+                    ui.label(RichText::new("Esta vista no tiene notas.").size(more.notes_size).color(muted));
                 } else {
                     ui.add(egui::Label::new(RichText::new(&f.notes).size(more.notes_size).color(ink)).wrap());
                 }
             });
         });
-        // The progress and the keys.
-        let prog = Rect::from_min_size(Pos2::new(rect.left() + 18.0, rect.bottom() - 26.0), Vec2::new(rect.width() - 36.0, 3.0));
-        p.rect_filled(prog, 1.5, Color32::from_white_alpha(28));
-        let k = (at as f32 + 1.0) / n.max(1) as f32;
-        p.rect_filled(Rect::from_min_size(prog.min, Vec2::new(prog.width() * k, 3.0)), 1.5, pal.accent);
-        let keys = if more.window { "← → avanzar · G todas las vistas · B pantalla negra · F pantalla completa · Esc terminar" } else { "← → avanzar · G todas las vistas · B pantalla negra · P cerrar la consola · Esc terminar" };
-        p.text(Pos2::new(rect.center().x, rect.bottom() - 11.0), egui::Align2::CENTER_CENTER, keys, egui::FontId::proportional(11.0), muted);
+        let _ = title;
     });
     acts
+}
+
+/// La hora del día (horas y minutos, la hora local del sistema), para el reloj de la consola,
+/// como el de la página Control.
+pub fn local_time() -> (u32, u32) {
+    use std::ffi::c_int;
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    #[cfg(unix)]
+    {
+        use std::ffi::{c_char, c_long};
+        // The C library's broken-down time (the same fields on macOS, iOS, Linux and Android).
+        #[repr(C)]
+        struct Tm {
+            sec: c_int,
+            min: c_int,
+            hour: c_int,
+            mday: c_int,
+            mon: c_int,
+            year: c_int,
+            wday: c_int,
+            yday: c_int,
+            isdst: c_int,
+            gmtoff: c_long,
+            zone: *const c_char,
+        }
+        extern "C" {
+            fn localtime_r(t: *const c_long, out: *mut Tm) -> *mut Tm;
+        }
+        let t = secs as c_long;
+        let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: std::ptr::null() };
+        // SAFETY: localtime_r reads the time given and writes only into `tm`, which is as large
+        // as the library's own struct.
+        if !unsafe { localtime_r(&t, &mut tm) }.is_null() {
+            return (tm.hour.clamp(0, 23) as u32, tm.min.clamp(0, 59) as u32);
+        }
+    }
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Tm {
+            sec: c_int,
+            min: c_int,
+            hour: c_int,
+            mday: c_int,
+            mon: c_int,
+            year: c_int,
+            wday: c_int,
+            yday: c_int,
+            isdst: c_int,
+        }
+        extern "C" {
+            fn _localtime64_s(out: *mut Tm, t: *const i64) -> c_int;
+        }
+        let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0 };
+        // SAFETY: _localtime64_s reads the time given and writes only into `tm`.
+        if unsafe { _localtime64_s(&mut tm, &secs) } == 0 {
+            return (tm.hour.clamp(0, 23) as u32, tm.min.clamp(0, 59) as u32);
+        }
+    }
+    let day = secs.rem_euclid(86_400);
+    ((day / 3600) as u32, ((day / 60) % 60) as u32)
 }
 
 /// La vista general: todas las vistas como miniaturas; un clic va a una.

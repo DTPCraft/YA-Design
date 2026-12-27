@@ -6,15 +6,13 @@
 //! (render.rs, which PNG and print use too), PDF (pdfwrite.rs) and SVG (export.rs) draw it round the
 //! letter's outline over the letters, as an object's stroke is drawn.
 //!
-//! It's edited with the Trazado panel itself: in the text tools' «Trazado» card (the chosen
-//! characters, the chosen texts, or new text) and in the Trazado tool's stack, where a text's
-//! «Trazado de las letras» comes before its frame's.
+//! It's edited with the Trazado panel itself, in the Trazado tool's stack, where a text's
+//! «Trazado de las letras» comes before its frame's (the text tools' own «Trazado» card went on
+//! 2026-12-27).
 
 use crate::app::{App, DocTab};
 use crate::model::*;
 use crate::text::FrameLayout;
-use crate::theme::Tip;
-use eframe::egui;
 use kurbo::{Affine, BezPath, Rect};
 use std::cell::Cell;
 use std::sync::Arc;
@@ -112,35 +110,9 @@ impl App {
         matches!(n.kind, Kind::Text(_)) && self.look_sel == Some((n.id, crate::palettes::LookPick::Letters))
     }
 
-    /// The text tools' «Trazado» card: the letters' own stroke (the chosen characters', or the
-    /// chosen texts' or new text's) — its opacity, blur and blend mode (dimmed until it shows),
-    /// then every option of the Trazado.
-    pub(crate) fn letters_stroke_card(&mut self, ui: &mut egui::Ui) {
-        let cur = self.letters_stroke();
-        let mut m = cur.mix;
-        ui.add_enabled_ui(cur.style.visible(), |ui| {
-            let mut op = m.opacity * 100.0;
-            if crate::theme::pslider(ui, "Opacidad", &mut op, 0.0..=100.0, " %", 0, false).changed() {
-                m.opacity = (op / 100.0).clamp(0.0, 1.0);
-            }
-            crate::theme::pslider(ui, "Desenfoque", &mut m.blur, 0.0..=50.0, " pt", 1, false).tip("Difumina el trazado de las letras");
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Fusión").size(12.0));
-                crate::theme::combo("letters-blend").width((ui.available_width() - 4.0).max(120.0)).height(360.0).selected_text(m.blend.name()).show_ui(ui, |ui| {
-                    for b in crate::looks::LAYER_BLENDS {
-                        ui.selectable_value(&mut m.blend, b, b.name());
-                    }
-                });
-            });
-        });
-        m.blur = m.blur.max(0.0);
-        if m != cur.mix {
-            self.set_letters_stroke(cur.style.clone(), m);
-        }
-        ui.add_space(4.0);
-        letters_scope(true, || self.panel_outline(ui));
-    }
-
+    /// (The text tools' own «Trazado» card is gone, asked for on 2026-12-27: the letters' stroke
+    /// is set with the Trazado tool, «Trazado de las letras» in its stack.)
+    ///
     /// YADESIGN_TEST=trazotexto: a text whose letters have three strokes (a gradient outside them,
     /// two lines, dashes) and a frame whose last word has a blurred one, the dashed letters chosen
     /// in the text (the text tool's options show no «Trazado» card then: the Trazado tool has the

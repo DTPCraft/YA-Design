@@ -843,14 +843,9 @@ impl App {
         if window {
             show.more.presenter = true;
         }
-        // The Controls full screen while presenting (as they were, after; not in the captures).
-        if show.more.was_full.is_none() {
-            let was = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-            show.more.was_full = Some(was);
-            if window && !was && std::env::var_os("YADESIGN_TEST").is_none() && self.screenshot.is_none() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-            }
-        }
+        // (The Controls stay as they are: put full screen at the same moment, on macOS they took
+        // a space of their own and the new window of the presentation was left out of sight;
+        // 2026-12-27, as the web page's «Abrir presentación» opens it.)
         let last_page = self.tab().map(|t| t.doc.pages.len().saturating_sub(1)).unwrap_or(0);
         let target = d.frames[show.at].clone();
         let page = target.page.min(last_page);
@@ -903,7 +898,12 @@ impl App {
             let mut theirs = ShowKeys::default();
             let mut closed = false;
             let mut full: Option<bool> = None;
+            // Opened (or asked for again with «Abrir presentación»), it comes to the front.
+            let focus = std::mem::take(&mut show.more.focus);
             ctx.show_viewport_immediate(id, builder, |vctx, _| {
+                if focus {
+                    vctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
                 let vscreen = vctx.content_rect();
                 let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("deck-window"));
                 let painter = vctx.layer_painter(layer);
@@ -946,7 +946,6 @@ impl App {
             next = next.or(Some(1));
         }
         if keys.close {
-            self.deck_show_end(ctx, &show);
             return;
         }
         if keys.presenter && !window {
@@ -963,10 +962,10 @@ impl App {
             show.more.black = !show.more.black;
         }
         if keys.pause {
-            show.more.paused = !show.more.paused;
+            show.more.toggle_pause(now);
         }
         if keys.reset {
-            show.more.t0 = now;
+            show.more.reset_clock(now);
         }
         let mut toggle_full = keys.full && window;
         // Over a black screen a click only brings the view back; a key does what it says too.
@@ -987,7 +986,7 @@ impl App {
             crate::deckmore::overview(ctx, screen, &d, show.at, &scene)
         } else if show.more.presenter {
             let title = self.tab().map(|t| t.doc.title.clone()).unwrap_or_default();
-            crate::deckmore::console(ctx, screen, &self.pal, &d, &title, show.at, &look_now, &scene, &show.more, now - show.more.t0, next_in)
+            crate::deckmore::console(ctx, screen, &self.pal, &d, &title, show.at, &look_now, &scene, &show.more, show.more.elapsed(now), next_in)
         } else {
             vec![]
         };
@@ -997,21 +996,25 @@ impl App {
                 A::Next => next = Some(1),
                 A::Prev => next = Some(-1),
                 // Closed, it opens again first.
-                A::ToggleFullscreen if !show.more.open => show.more.open = true,
+                A::ToggleFullscreen if !show.more.open => {
+                    show.more.open = true;
+                    show.more.focus = true;
+                }
                 A::ToggleFullscreen => toggle_full = true,
-                A::Open => show.more.open = true,
+                // Open, it comes to the front; closed, it opens again (as the web page's).
+                A::Open => {
+                    show.more.open = true;
+                    show.more.focus = true;
+                }
                 A::Jump(i) => {
                     jump = Some(i);
                     show.more.overview = false;
                 }
                 A::Close => show.more.presenter = false,
                 A::CloseOverview => show.more.overview = false,
-                A::End => {
-                    self.deck_show_end(ctx, &show);
-                    return;
-                }
-                A::TogglePause => show.more.paused = !show.more.paused,
-                A::ResetTimer => show.more.t0 = now,
+                A::End => return,
+                A::TogglePause => show.more.toggle_pause(now),
+                A::ResetTimer => show.more.reset_clock(now),
                 A::NotesBigger => show.more.notes_size = (show.more.notes_size + 2.0).min(48.0),
                 A::NotesSmaller => show.more.notes_size = (show.more.notes_size - 2.0).max(10.0),
             }
@@ -1048,13 +1051,6 @@ impl App {
         }
         ctx.request_repaint();
         self.deck_show = Some(show);
-    }
-
-    /// The presentation ended: the Controls' window as it was before (full screen or not).
-    fn deck_show_end(&mut self, ctx: &egui::Context, show: &Show) {
-        if show.more.window && show.more.was_full == Some(false) && std::env::var_os("YADESIGN_TEST").is_none() && self.screenshot.is_none() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-        }
     }
 
     /// The views as the presentation shows them in `screen`: the view at rest drawn whole at the

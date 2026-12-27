@@ -1029,28 +1029,101 @@ impl SnapTargets {
     /// edited is left out of the targets, the nodes that move with it).
     /// A guide being moved (2026-12-26): where a vertical one (`across`: its x) or a horizontal one
     /// (its y) at `v` snaps — the lines across or down that snap (edges, margins, other guides,
-    /// the grid's lines) and the points that snap (nodes of every kind, corners, centres…), the
-    /// nearest within `tol`, leaving out `own` (where the guide is now). The place and what it is.
-    pub fn snap_axis(&self, across: bool, v: f64, tol: f64, own: f64) -> Option<(f64, SnapKind)> {
-        let mut best: Option<(f64, SnapKind, f64)> = None;
-        let mut consider = |c: f64, k: SnapKind| {
+    /// the grid's lines), the points that snap (nodes of every kind, corners, centres…) and, as
+    /// asked on 2026-12-27, the paths where the guide just touches them and where two cross —
+    /// the nearest within `tol`, leaving out `own` (where the guide is now). The place, what it
+    /// is and, when it is a point, the point (of those on one line, the nearest to `along`, the
+    /// pointer's place along the guide), to show it.
+    pub fn snap_axis(&self, across: bool, v: f64, tol: f64, own: f64, along: f64) -> Option<(f64, SnapKind, Option<Point>)> {
+        let mut best: Option<(f64, SnapKind, Option<Point>, f64, f64)> = None;
+        let coord = |q: Point| if across { q.x } else { q.y };
+        let side = |q: Point| if across { q.y } else { q.x };
+        let mut consider = |c: f64, k: SnapKind, at: Option<Point>| {
             let d = (c - v).abs();
-            if d <= tol && (c - own).abs() > 1e-9 && best.is_none_or(|b| d < b.2) {
-                best = Some((c, k, d));
+            if d > tol || (c - own).abs() <= 1e-9 {
+                return;
+            }
+            // Of equals, a point near the pointer before a line (it can be shown where it is).
+            let far = at.map_or(f64::INFINITY, |q| (side(q) - along).abs());
+            let better = best.is_none_or(|b| d < b.3 - 1e-9 || (d <= b.3 + 1e-9 && far < b.4));
+            if better {
+                best = Some((c, k, at, d, far));
             }
         };
         let (lines, kinds) = if across { (&self.xs, &self.xk) } else { (&self.ys, &self.yk) };
         for (i, c) in lines.iter().enumerate() {
-            consider(*c, kinds.get(i).copied().unwrap_or(SnapKind::Guide));
+            consider(*c, kinds.get(i).copied().unwrap_or(SnapKind::Guide), None);
         }
         for (i, q) in self.pts.iter().enumerate() {
-            consider(if across { q.x } else { q.y }, self.pk.get(i).copied().unwrap_or(SnapKind::Cusp));
+            consider(coord(*q), self.pk.get(i).copied().unwrap_or(SnapKind::Cusp), Some(*q));
+        }
+        // Paths: where the guide just touches a curve (its leftmost, rightmost, highest or lowest
+        // point there). What each curve is, from its pieces.
+        let mut curve_kind = vec![SnapKind::Path; self.curves.len()];
+        for s in &self.segs {
+            if let Some(k) = curve_kind.get_mut(s.4) {
+                *k = s.3;
+            }
+        }
+        for (ci, c) in self.curves.iter().enumerate() {
+            let k = curve_kind[ci];
+            if !self.path_kind_on(k) {
+                continue;
+            }
+            let (lo, hi) = {
+                let b = kurbo::ParamCurveExtrema::bounding_box(c);
+                if across { (b.x0, b.x1) } else { (b.y0, b.y1) }
+            };
+            if lo > v + tol || hi < v - tol {
+                continue;
+            }
+            for t in kurbo::ParamCurveExtrema::extrema(c) {
+                let flat_here = match c {
+                    kurbo::PathSeg::Line(_) => false,
+                    kurbo::PathSeg::Quad(q) => {
+                        let dq = kurbo::ParamCurveDeriv::deriv(q).eval(t).to_vec2();
+                        (if across { dq.x } else { dq.y }).abs() <= 1e-6 * dq.hypot().max(1e-12)
+                    }
+                    kurbo::PathSeg::Cubic(cb) => {
+                        let dq = kurbo::ParamCurveDeriv::deriv(cb).eval(t).to_vec2();
+                        (if across { dq.x } else { dq.y }).abs() <= 1e-6 * dq.hypot().max(1e-12)
+                    }
+                };
+                if flat_here {
+                    let q = c.eval(t);
+                    consider(coord(q), k, Some(q));
+                }
+            }
+        }
+        // Where two outlines cross, near the guide's line.
+        if self.on.crossings {
+            let band: Vec<&(usize, Point, Point, SnapKind, usize)> = self
+                .segs
+                .iter()
+                .filter(|(_, a, b, ..)| {
+                    let (x0, x1) = (coord(*a).min(coord(*b)), coord(*a).max(coord(*b)));
+                    x0 <= v + tol && x1 >= v - tol
+                })
+                .take(400)
+                .collect();
+            for i in 0..band.len() {
+                for j in i + 1..band.len() {
+                    let (a, b) = (band[i], band[j]);
+                    if a.4 == b.4 || (a.0 == b.0 && (a.2.distance(b.1) < 1e-9 || b.2.distance(a.1) < 1e-9 || a.1.distance(b.1) < 1e-9 || a.2.distance(b.2) < 1e-9)) {
+                        continue;
+                    }
+                    if let Some(x) = crossing(a.1, a.2, b.1, b.2) {
+                        let x = self.exact_crossing(a.4, b.4, x);
+                        consider(coord(x), SnapKind::Crossing, Some(x));
+                    }
+                }
+            }
         }
         if let Some((step, zero)) = self.grid.filter(|_| self.grid_lines || self.grid_pts) {
             let z = if across { zero.x } else { zero.y };
-            consider(z + ((v - z) / step).round() * step, SnapKind::GridLine);
+            consider(z + ((v - z) / step).round() * step, SnapKind::GridLine, None);
         }
-        best.map(|(c, k, _)| (c, k))
+        best.map(|(c, k, at, ..)| (c, k, at))
     }
 
     pub fn own_nodes(&mut self, nodes: &[(Point, u8)], points: bool) {
@@ -1679,7 +1752,8 @@ impl crate::app::App {
         // What it snapped to, named beside the point (or the pointer).
         let label = match hover {
             Some((_, h)) => h.label(),
-            None if !matches!(self.drag, Drag::None) && (self.snap_node.is_some() || !self.snap_lines.is_empty()) => SnapHit { kind: self.snap_kind, kind2: self.snap_kind2, ..Default::default() }.label(),
+            // While something is dragged (a guide out of a ruler too).
+            None if (!matches!(self.drag, Drag::None) || self.guide_drag.is_some()) && (self.snap_node.is_some() || !self.snap_lines.is_empty()) => SnapHit { kind: self.snap_kind, kind2: self.snap_kind2, ..Default::default() }.label(),
             None => None,
         };
         // On lines only (a box moved onto them): by them, level with the pointer (where two

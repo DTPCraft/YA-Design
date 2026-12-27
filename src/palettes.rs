@@ -1749,7 +1749,8 @@ impl App {
                         }
                     });
                 } else {
-                    pslider(ui, "Radio", r, 0.0..=200.0, " pt", 1, false);
+                    // A number field only, no slider (asked for on 2026-12-27).
+                    crate::theme::num_row(ui, "Radio", r, 0.0..=10000.0, " pt", 1);
                 }
                 crate::theme::note(ui, "Arrastra los rombos naranjas de las esquinas; ⇧ clic elige esquinas para cambiar solo esas, ⌥ arrastra solo una.");
                 if editor {
@@ -2321,22 +2322,13 @@ impl App {
             // A table chosen with a text tool (a click in its cells): Tabla's cards.
             Tool::ArtText | Tool::FrameText if table.is_some() && sel.len() == 1 && !editing_text => self.table_palette(ui),
             _ if matches!(tool, Tool::ArtText | Tool::FrameText) || editing_text => {
-                // With nothing chosen they set the next text's look; with only objects that hold
-                // no text chosen they don't show.
-                if sel.is_empty() || self.texts_chosen() {
-                    section(ui, &pal, "Carácter", None, |ui| self.panel_character(ui));
-                    // A chart's piece of one line has no paragraph (src/modetext.rs).
-                    if self.text_host().is_none_or(|h| self.host_has_paragraphs(h)) {
-                        section(ui, &pal, "Párrafo", None, |ui| self.panel_paragraph(ui));
-                    }
-                }
-                // The letters' own stroke: open when they have one. It's the look of the next text
-                // only: with a text chosen (or typed in) the card isn't shown, the Trazado tool
-                // has the letters' stroke.
-                let stroked = self.letters_stroke().style.visible();
-                // A chart's, a diagram's, a table's or a formula's text has no letters' stroke.
-                if self.text_host().is_none() && !self.texts_chosen() {
-                    fold_section(ui, &pal, "prop-letters-stroke", "Trazado", stroked, |ui| self.letters_stroke_card(ui));
+                // The chosen texts' look, or (nothing chosen, or only objects that hold no text)
+                // the next text's. No «Trazado» card any more (asked for on 2026-12-27: the
+                // letters' stroke is the Trazado tool's), so these always show.
+                section(ui, &pal, "Carácter", None, |ui| self.panel_character(ui));
+                // A chart's piece of one line has no paragraph (src/modetext.rs).
+                if self.text_host().is_none_or(|h| self.host_has_paragraphs(h)) {
+                    section(ui, &pal, "Párrafo", None, |ui| self.panel_paragraph(ui));
                 }
             }
             // A table chosen with the selection: Tabla's cards, then its place (no effects).

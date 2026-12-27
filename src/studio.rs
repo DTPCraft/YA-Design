@@ -232,23 +232,58 @@ impl App {
         self.tab().filter(|t| t.text.is_some()).map(|_| self.current_char_fmt().color)
     }
 
-    /// The first chosen object's uniform fill and stroke colours (a text's: its letters').
+    /// The chosen objects' uniform fill and stroke colours (a text's: its letters'): the first
+    /// one's; with a group (or several objects) chosen, the colour every object in it shares
+    /// (asked for on 2026-12-27: a group all of one colour showed another), else the first one's.
     pub(crate) fn selection_uniform_colors(&self) -> Option<(Option<Rgba>, Option<Rgba>)> {
-        let tab = self.tab()?;
-        let n = tab.first_selected()?;
-        let solid = |p: &Paint| if let Paint::Solid(c) = p { Some(*c) } else { None };
-        match &n.kind {
-            Kind::Shape(s) => Some((solid(&s.fill), if s.stroke.visible() { solid(&s.stroke.paint) } else { None })),
-            Kind::Text(t) => {
-                let over = n.appearance.iter().find_map(|a| if let Appearance::Fill(p) = a { solid(p) } else { None });
-                let ink = tab.doc.story(t.story).and_then(|s| s.paras.first()).and_then(|p| p.runs.first()).map(|r| r.fmt.color);
-                let line = n.appearance.iter().find_map(|a| if let Appearance::Stroke(st) = a { if st.visible() { solid(&st.paint) } else { None } } else { None });
-                Some((over.or(ink), line))
-            }
-            _ => None,
-        }
+        uniform_colors(self.tab()?)
     }
+}
 
+/// The chosen objects' uniform fill and stroke colours in `tab` (see `selection_uniform_colors`).
+pub(crate) fn uniform_colors(tab: &crate::app::DocTab) -> Option<(Option<Rgba>, Option<Rgba>)> {
+    {
+        let sel = tab.selected();
+        let first = *sel.first()?;
+        let solid = |p: &Paint| if let Paint::Solid(c) = p { Some(*c) } else { None };
+        let one = |n: &Node| -> Option<(Option<Rgba>, Option<Rgba>)> {
+            match &n.kind {
+                Kind::Shape(s) => Some((solid(&s.fill), if s.stroke.visible() { solid(&s.stroke.paint) } else { None })),
+                Kind::Text(t) => {
+                    let over = n.appearance.iter().find_map(|a| if let Appearance::Fill(p) = a { solid(p) } else { None });
+                    let ink = tab.doc.story(t.story).and_then(|s| s.paras.first()).and_then(|p| p.runs.first()).map(|r| r.fmt.color);
+                    let line = n.appearance.iter().find_map(|a| if let Appearance::Stroke(st) = a { if st.visible() { solid(&st.paint) } else { None } } else { None });
+                    Some((over.or(ink), line))
+                }
+                _ => None,
+            }
+        };
+        if sel.len() == 1 && !first.is_group() && first.children.is_empty() {
+            return one(first);
+        }
+        // Every object inside (not the groups, frames and clipping masks that hold them).
+        let mut each: Vec<(Option<Rgba>, Option<Rgba>)> = vec![];
+        for n in &sel {
+            n.walk(&mut |c| {
+                if c.children.is_empty() && !c.is_group() {
+                    if let Some(x) = one(c) {
+                        each.push(x);
+                    }
+                }
+            });
+        }
+        let shared = |v: Vec<Option<Rgba>>| -> Option<Rgba> {
+            let f = v.first().copied().flatten()?;
+            v.iter().all(|x| *x == Some(f)).then_some(f)
+        };
+        let (Some(f0), Some(s0)) = (each.first().map(|x| x.0), each.first().map(|x| x.1)) else { return one(first) };
+        let fill = shared(each.iter().map(|x| x.0).collect()).or(f0);
+        let stroke = shared(each.iter().map(|x| x.1).collect()).or(s0);
+        Some((fill, stroke))
+    }
+}
+
+impl App {
     pub fn set_edit_color(&mut self, c: Rgba) {
         if self.pixel_paints() {
             self.fg = c;

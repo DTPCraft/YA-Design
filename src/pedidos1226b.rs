@@ -160,9 +160,10 @@ pub fn selftest_checks(fonts: &FontDb) -> Vec<(String, bool)> {
         let once = |t: T| groups.iter().flatten().filter(|g| g.tools.contains(&t)).count() == 1;
         let marquee = has(&[T::MarqueeRect, T::MarqueeEllipse, T::Lasso, T::PolyLasso, T::Wand]);
         let brush = has(&[T::Brush, T::PixelPencil, T::Eraser, T::Bucket]);
-        let retouch = has(&[T::Blur, T::Smudge, T::Sharpen, T::Dodge, T::Burn, T::Sponge, T::Solarize]);
-        let single = [T::Bucket, T::Lasso, T::Wand, T::Dodge, T::Solarize].into_iter().all(once);
-        out.push((format!("Pixel: lazos y varita con los marcos ({marquee}), bote con los pinceles ({brush}), sobreexponer a solarizar con desenfocar ({retouch})"), marquee && brush && retouch && single));
+        // (27 Dec: the retouching ones nested with Tampón de clonar and Pincel corrector.)
+        let retouch = has(&[T::Clone, T::Heal, T::Blur, T::Smudge, T::Sharpen, T::Dodge, T::Burn, T::Sponge, T::Solarize]);
+        let single = [T::Bucket, T::Lasso, T::Wand, T::Dodge, T::Solarize, T::Blur, T::Heal].into_iter().all(once);
+        out.push((format!("Pixel: lazos y varita con los marcos ({marquee}), bote con los pinceles ({brush}), desenfocar a solarizar con el tampón de clonar y el pincel corrector ({retouch})"), marquee && brush && retouch && single));
     }
     // «Pinceles»: the new brushes follow a pressure pen; the paper's grain and the dabs' scatter.
     {
@@ -207,9 +208,9 @@ pub fn selftest_checks(fonts: &FontDb) -> Vec<(String, bool)> {
         let mut o = crate::snapping::SnapOpts::none();
         o.bounds = true;
         let t = crate::snapping::snap_targets(&tab, 0, &[], &o, false);
-        let across = t.snap_axis(true, 101.5, 4.0, f64::INFINITY);
-        let down = t.snap_axis(false, 118.0, 4.0, f64::INFINITY);
-        let far = t.snap_axis(true, 125.0, 4.0, f64::INFINITY);
+        let across = t.snap_axis(true, 101.5, 4.0, f64::INFINITY, 90.0).map(|(v, k, _)| (v, k));
+        let down = t.snap_axis(false, 118.0, 4.0, f64::INFINITY, 120.0).map(|(v, k, _)| (v, k));
+        let far = t.snap_axis(true, 125.0, 4.0, f64::INFINITY, 90.0);
         let ok = across.is_some_and(|(v, _)| (v - 100.0).abs() < 1e-9) && down.is_some_and(|(v, _)| (v - 120.0).abs() < 1e-9) && far.is_none();
         out.push((format!("las guías se ajustan a lo que ajusta el Lienzo: {across:?}, {down:?}"), ok));
     }

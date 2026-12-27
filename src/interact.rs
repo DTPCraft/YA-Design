@@ -415,7 +415,7 @@ impl App {
             // or their outline with ⌥); in Pixel the brushes paint with it too (the main colour,
             // or the second one with ⌥).
             Tool::Eyedropper => {
-                if let Some(c) = self.sample_color(page, pt) {
+                if let Some(c) = self.sample_exact(page, pt) {
                     if mods.alt {
                         self.stroke.paint = Paint::Solid(c);
                         self.apply_paint_to_selection(false);
@@ -610,7 +610,17 @@ impl App {
             self.drag = Drag::Marquee { page, start: pt, cur: pt, add: mods.shift };
             return;
         }
-        let hit = inside.or_else(|| {
+        // ⌘ (Ctrl) on the chosen object inside a clipping mask (or a frame), under the pointer:
+        // that object is dragged inside it (asked for on 2026-12-27); a ⌘-click that doesn't move
+        // still goes down the stack, when let go.
+        let held_inner = match tab.sel.as_slice() {
+            [only] if mods.command && !mods.shift && inside.is_none() => {
+                let only = *only;
+                (in_clip_mask(tab, only) && tab.doc.get(only).is_some_and(|n| crate::tools::node_hit(n, pt, tol))).then_some(only)
+            }
+            _ => None,
+        };
+        let hit = held_inner.or(inside).or_else(|| {
             tab.pages().get(page).and_then(|pg| {
                 // ⌘-clicks (Ctrl) at one spot go down the stack: each one picks the object under
                 // the one chosen, and after the bottom one, the top one again.
@@ -638,6 +648,7 @@ impl App {
                 .or(Some(id)),
             h => h,
         };
+        self.cmd_cycle = held_inner.map(|_| (page, pt));
         let tab = &mut self.docs[self.active];
         match hit {
             Some(id) => {
@@ -1283,10 +1294,10 @@ impl App {
                         };
                         match anchor {
                             // With ⇧ the node (and the others chosen with it) goes from where it
-                            // was in a direction in steps of 5° (src/pennodes.rs).
+                            // was across, down or at 45° (2026-12-27; src/pennodes.rs).
                             Some(_) if mods.shift => {
                                 self.show_snap(sp, None);
-                                crate::pennodes::in_steps_of_5(*start, raw)
+                                crate::pennodes::in_steps_of_45(*start, raw)
                             }
                             Some(a) => {
                                 // It snaps as any point, and to its own path's nodes that stay.
@@ -1556,12 +1567,28 @@ impl App {
                 }
             }
             Drag::MoveSel { moved, was_dirty, orig, .. } => {
+                let cycle = self.cmd_cycle.take();
                 let tab = &mut self.docs[ai];
                 // A click that only chose: no step in the history, and the document is as it was.
                 if !moved {
                     if matches!(tab.undo.last(), Some((l, _)) if l == "Mover") {
                         tab.undo.pop();
                         tab.dirty = was_dirty;
+                    }
+                    // A ⌘-click on the chosen object inside a mask, without moving it: the object
+                    // under it, as ⌘-clicks go down the stack.
+                    if let Some((page, pt)) = cycle {
+                        let tol = 4.0 / tab.zoom;
+                        let next = (|| {
+                            let pg = tab.pages().get(page)?;
+                            let only = *tab.sel.first()?;
+                            let under = crate::tools::hits_at(pg, pt, tol);
+                            let i = under.iter().position(|x| *x == only)?;
+                            under.get((i + 1) % under.len()).copied()
+                        })();
+                        if let Some(n) = next {
+                            tab.sel = vec![n];
+                        }
                     }
                 } else {
                     // Let go over another Lienzo: they go to it (in the same step of the history).
@@ -2138,6 +2165,16 @@ impl App {
         self.persona != Persona::Pixel || self.tab().is_some_and(|t| t.selected().iter().any(|n| !matches!(n.kind, Kind::Pixel(_) | Kind::Adjust(_))))
     }
 
+    /// The Cuentagotas' colour at `pt` (asked for on 2026-12-27): the colour of the object there
+    /// exactly as it was given (`object_color_at`) when it is one plain colour; else as drawn
+    /// (pictures, pixel layers, gradients and patterns).
+    pub(crate) fn sample_exact(&mut self, page: usize, pt: Point) -> Option<Rgba> {
+        if let Some(c) = self.tab().and_then(|tab| object_color_at(tab, page, pt)) {
+            return Some(c);
+        }
+        self.sample_color(page, pt)
+    }
+
     pub(crate) fn sample_color(&mut self, page: usize, pt: Point) -> Option<Rgba> {
         let comp = self.composite(page, 1.0)?;
         let (x, y) = (pt.x.floor() as i64, pt.y.floor() as i64);
@@ -2293,6 +2330,67 @@ fn poly_path(pts: &[Point]) -> BezPath {
         b.close_path();
     }
     b
+}
+
+/// Whether object `id` is inside a clipping mask or a frame (a shape holding objects), rather
+/// than right in a layer or a group.
+pub(crate) fn in_clip_mask(tab: &DocTab, id: u64) -> bool {
+    tab.doc
+        .find(id)
+        .filter(|p| p.idx.len() >= 3)
+        .and_then(|p| {
+            let parent = NodePath { master: p.master, page: p.page, idx: p.idx[..p.idx.len() - 1].to_vec() };
+            tab.doc.node(&parent).map(|n| matches!(n.kind, Kind::Shape(_)) && !n.children.is_empty())
+        })
+        .unwrap_or(false)
+}
+
+/// The colour of the object at `pt` on page `page` exactly as it was given, for the Cuentagotas
+/// (asked for on 2026-12-27; reading the drawn pixel gave a colour a little off, its edges
+/// smoothed, its colours managed and rounded to 8 bits): a shape's line where the pointer is on
+/// it, else its fill; a text's, the letter's under the pointer (or the text's fill over it). None
+/// when that is not one plain colour (a gradient, a pattern, a picture): it is read as drawn then.
+pub(crate) fn object_color_at(tab: &DocTab, page: usize, pt: Point) -> Option<Rgba> {
+    let pg = tab.pages().get(page)?;
+    let tol = 4.0 / tab.zoom.max(1e-6);
+    let id = hit_test(pg, pt, tol, true)?;
+    let n = tab.doc.get(id)?;
+    let solid = |p: &Paint| if let Paint::Solid(c) = p { Some(*c) } else { None };
+    match &n.kind {
+        Kind::Shape(s) if n.children.is_empty() => {
+            // On its line: how far from its outline the pointer is, against half the line's width
+            // (as drawn, scaled with the shape).
+            if s.stroke.visible() {
+                if let Some(path) = crate::booleans::node_outline(n) {
+                    use kurbo::ParamCurveNearest as _;
+                    let d = path.segments().map(|sg| sg.nearest(pt, 1e-6).distance_sq).fold(f64::INFINITY, f64::min).sqrt();
+                    let k = s.xf.a().determinant().abs().sqrt();
+                    if d <= s.stroke.width * k / 2.0 + tol * 0.5 {
+                        return solid(&s.stroke.paint);
+                    }
+                }
+            }
+            if matches!(s.fill, Paint::None) {
+                return s.stroke.visible().then(|| solid(&s.stroke.paint)).flatten();
+            }
+            solid(&s.fill)
+        }
+        Kind::Text(t) => {
+            // A plain fill added over the letters is what shows.
+            if let Some(c) = n.appearance.iter().rev().find_map(|a| if let Appearance::Fill(p) = a { solid(p) } else { None }) {
+                return Some(c);
+            }
+            let fl = tab.layouts.get(&t.story)?.frame(n.id)?;
+            let lp = t.xf.a().inverse() * pt;
+            // The letter nearest the pointer (by its middle), its own colour.
+            let g = fl.glyphs.iter().min_by(|a, b| {
+                let d = |g: &crate::compose::LGlyph| (Point::new(g.x + g.size * 0.25, g.y - g.size * 0.35) - lp).hypot2();
+                d(a).total_cmp(&d(b))
+            })?;
+            Some(g.color)
+        }
+        _ => None,
+    }
 }
 
 /// The text that holds `id` as its picture (a text used as a picture frame), if any.

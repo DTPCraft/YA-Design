@@ -172,17 +172,20 @@ pub(crate) fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
         _ => return None,
     };
     let Some(c) = n.vfx.contour.as_ref() else { return Some(own) };
-    // The contour's steps (fitted to few curves), coloured as drawn, round the object's own path.
+    // The contour's steps (fitted to few curves), coloured as drawn, round the object's own path:
+    // worked out from the outline as exactly bent (Bézier curves, as «Crear contornos» gives the
+    // object itself), never from its flattened drawing, whose short straight pieces became
+    // straight stretches of the steps (2026-12-27).
     let (local, a, f0, s0, w) = match &n.kind {
         Kind::Text(t) => {
             let fl = tab.layouts.get(&t.story).and_then(|l| l.frame(n.id))?;
             // Round the letters as they're bent, when they are.
-            let (letters, colour) = crate::contour::text_outline_of(fl, n, kurbo::Rect::new(0.0, 0.0, t.w, t.h));
+            let (letters, colour) = crate::contour::text_outline_exact(fl, n, kurbo::Rect::new(0.0, 0.0, t.w, t.h));
             (letters, t.xf.a(), colour, None, 0.0)
         }
         Kind::Shape(s) => {
             let raw = s.geom.to_bez();
-            let local = if n.vfx.warps() { n.vfx.warp_path(&raw, s.local_bounds()) } else { raw };
+            let local = if n.vfx.warps() { n.vfx.warp_path_exact(&raw, s.local_bounds()) } else { raw };
             (local, s.xf.a(), s.fill.main_color(), s.stroke.visible().then(|| s.stroke.paint.main_color()).flatten(), s.stroke.width)
         }
         _ => return Some(own),

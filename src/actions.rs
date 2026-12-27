@@ -451,6 +451,9 @@ impl App {
                         // picture being edited): they go into a clipping frame.
                         if matches!(self.persona, crate::app::Persona::Vector | crate::app::Persona::Layout) || (self.persona == crate::app::Persona::Pixel && self.draw_like()) {
                             self.crop_objects(page, r);
+                        } else if self.persona == crate::app::Persona::Pixel && self.crop_layers(page, r) {
+                            // A pixel layer chosen: that layer cropped, in a clipping mask
+                            // (2026-12-27); the Lienzo only with no layer chosen.
                         } else {
                             self.crop_page(page, r);
                         }

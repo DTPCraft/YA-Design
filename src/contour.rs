@@ -122,6 +122,14 @@ pub fn text_outline_of(fl: &crate::text::FrameLayout, n: &Node, rect: kurbo::Rec
     (crate::textfx::letters(fl, n, rect), fl.glyphs.first().map(|g| g.color))
 }
 
+/// The same, the letters bent exactly (Bézier curves, as «Crear contornos» turns them into
+/// paths), for the contour's steps «Crear contornos» makes.
+pub fn text_outline_exact(fl: &crate::text::FrameLayout, n: &Node, rect: kurbo::Rect) -> (BezPath, Option<Rgba>) {
+    let l = crate::render::glyph_outline(fl);
+    let l = if n.vfx.warps() { n.vfx.warp_path_exact(&l, rect) } else { l };
+    (l, fl.glyphs.first().map(|g| g.color))
+}
+
 /// Draws a bent text's contour round its letters as they're bent (asked for on 2026-12-24: a
 /// warp no longer loses the Silueta): `behind` the outside steps, else the inside ones.
 #[allow(clippy::too_many_arguments)]

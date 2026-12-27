@@ -1538,9 +1538,10 @@ impl App {
                             let snapping = self.settings.snap && !ui.input(|i| i.modifiers.command);
                             let raw_v = if vertical { raw.x } else { raw.y };
                             let targets = crate::snapping::snap_targets(tab, page, &[], &opts, self.settings.grid);
-                            let found = snapping.then(|| targets.snap_axis(vertical, raw_v, opts.radius as f64 / tab.zoom, f64::INFINITY)).flatten();
-                            let pos = found.map(|(v, _)| v).unwrap_or(raw_v);
-                            let hit = found.map(|(v, k)| crate::snapping::SnapHit { at: if vertical { Point::new(v, raw.y) } else { Point::new(raw.x, v) }, lines: vec![(vertical, v)], node: None, kind: Some(k), kind2: None });
+                            let found = snapping.then(|| targets.snap_axis(vertical, raw_v, opts.radius as f64 / tab.zoom, f64::INFINITY, if vertical { raw.y } else { raw.x })).flatten();
+                            let pos = found.map(|(v, ..)| v).unwrap_or(raw_v);
+                            // The point it lines up with marked, and what it is (2026-12-27).
+                            let hit = found.map(|(v, k, at)| crate::snapping::SnapHit { at: at.unwrap_or(if vertical { Point::new(v, raw.y) } else { Point::new(raw.x, v) }), lines: vec![(vertical, v)], node: at, kind: Some(k), kind2: None });
                             (raw, pos, hit)
                         };
                         self.show_snap(page, hit.as_ref());
@@ -1562,6 +1563,8 @@ impl App {
                 }
             }
             if resp.drag_stopped() {
+                // What it snapped to stops showing.
+                self.show_snap(page, None);
                 if let Some((v, pos)) = self.guide_drag.take() {
                     let inside = resp.interact_pointer_pos().map(|p| view.contains(p)).unwrap_or(false);
                     // Let go off the Lienzo, no guide is made.

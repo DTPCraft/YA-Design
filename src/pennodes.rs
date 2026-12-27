@@ -1040,17 +1040,29 @@ pub(crate) fn editing_paths(tab: &DocTab) -> bool {
     tab.sel.iter().any(|id| matches!(tab.doc.get(*id).map(|n| &n.kind), Some(Kind::Shape(_))))
 }
 
-/// Where a node dragged with ⇧ from `start` towards `p` goes (page units): along the direction
-/// from `start` nearest to `p`'s among those at multiples of 5°, as far along it as `p` is.
-pub fn in_steps_of_5(start: Point, p: Point) -> Point {
+/// Where something dragged with ⇧ from `start` towards `p` goes (page units): along the direction
+/// from `start` nearest to `p`'s among those at multiples of `deg` degrees, as far along it as
+/// `p` is.
+pub fn in_steps_of(start: Point, p: Point, deg: f64) -> Point {
     let d = p - start;
     if d.hypot() < 1e-9 {
         return start;
     }
-    let step = 5f64.to_radians();
+    let step = deg.to_radians();
     let a = (d.y.atan2(d.x) / step).round() * step;
     let u = kurbo::Vec2::new(a.cos(), a.sin());
     start + u * d.dot(u)
+}
+
+/// The same in steps of 5° (letters moved with ⇧).
+pub fn in_steps_of_5(start: Point, p: Point) -> Point {
+    in_steps_of(start, p, 5.0)
+}
+
+/// A node (or the nodes chosen with it) dragged with ⇧: across, down or at 45° only (asked for
+/// on 2026-12-27; it was in steps of 5°).
+pub fn in_steps_of_45(start: Point, p: Point) -> Point {
+    in_steps_of(start, p, 45.0)
 }
 
 /// The nodes of the paths being edited on page `page` inside `r` (page units).
@@ -2204,11 +2216,12 @@ fn request_checks() -> Vec<(String, bool)> {
     out
 }
 
-/// The checks of ⇧ in steps of 5° and of the Nodos buttons on several chosen nodes at once.
+/// The checks of ⇧ (0°, 45° and 90°) and of the Nodos buttons on several chosen nodes at once.
 fn many_nodes_checks() -> Vec<(String, bool)> {
     use crate::palettes::NodeOp;
     let mut out: Vec<(String, bool)> = vec![];
-    // 1. ⇧: every direction goes to the nearest multiple of 5°, as far along it as the pointer.
+    // 1. ⇧: every direction goes to the nearest multiple of 45° (across, down or diagonal), as
+    // far along it as the pointer (2026-12-27).
     {
         let start = Point::new(120.0, 80.0);
         let mut worst = 0.0f64;
@@ -2216,16 +2229,18 @@ fn many_nodes_checks() -> Vec<(String, bool)> {
         for i in 0..100 {
             let a = (i as f64 * 7.3 + 0.4).to_radians();
             let p = start + kurbo::Vec2::new(a.cos(), a.sin()) * (40.0 + i as f64);
-            let q = in_steps_of_5(start, p) - start;
+            let q = in_steps_of_45(start, p) - start;
             let deg = q.y.atan2(q.x).to_degrees();
-            let off = (deg / 5.0 - (deg / 5.0).round()).abs() * 5.0;
+            let off = (deg / 45.0 - (deg / 45.0).round()).abs() * 45.0;
             let turn = ((deg - a.to_degrees()).rem_euclid(360.0) + 180.0).rem_euclid(360.0) - 180.0;
             worst = worst.max(off);
-            ok &= turn.abs() <= 2.5 + 1e-9 && (q.hypot() - (40.0 + i as f64) * turn.to_radians().cos()).abs() < 1e-9;
+            ok &= turn.abs() <= 22.5 + 1e-9 && (q.hypot() - (40.0 + i as f64) * turn.to_radians().cos()).abs() < 1e-9;
         }
-        let d = in_steps_of_5(start, start + kurbo::Vec2::new(100.0, 58.0)) - start;
-        let thirty = (d.y.atan2(d.x).to_degrees() - 30.0).abs() < 1e-9;
-        out.push((format!("nodos: con ⇧ el nodo (o los elegidos) va en pasos de 5° (desvío {worst:.1e}°; 30,1° → 30°)"), ok && worst < 1e-9 && thirty && in_steps_of_5(start, start) == start));
+        let d = in_steps_of_45(start, start + kurbo::Vec2::new(100.0, 58.0)) - start;
+        let diagonal = (d.y.atan2(d.x).to_degrees() - 45.0).abs() < 1e-9;
+        let d = in_steps_of_45(start, start + kurbo::Vec2::new(100.0, 12.0)) - start;
+        let across = d.y.abs() < 1e-9 && (d.x - 100.0).abs() < 1e-9;
+        out.push((format!("nodos: con ⇧ el nodo (o los elegidos) va a 0°, 45° o 90° (desvío {worst:.1e}°; 30° → 45°, 7° → 0°)"), ok && worst < 1e-9 && diagonal && across && in_steps_of_45(start, start) == start));
     }
     // 2. Three nodes of a closed shape chosen (1, 2 and 4): each button acts on all three.
     {

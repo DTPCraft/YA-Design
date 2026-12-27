@@ -392,12 +392,23 @@ impl App {
         let first = self.tab().and_then(|t| t.first_selected());
         let (mut shown_fill, mut shown_stroke) = first
             .and_then(|n| match &n.kind {
-                Kind::Shape(s) => Some((s.fill.clone(), s.stroke.clone())),
+                Kind::Shape(s) if n.children.is_empty() => Some((s.fill.clone(), s.stroke.clone())),
                 _ => None,
             })
             .unwrap_or_else(|| (self.fill.clone(), self.stroke.clone()));
         if let Some(c) = self.typed_color().or_else(|| first.filter(|n| matches!(n.kind, Kind::Text(_))).and_then(|_| self.selection_uniform_colors()).and_then(|(f, _)| f)) {
             shown_fill = Paint::Solid(c);
+        }
+        // A group (or a frame) chosen: the colours of what it holds (2026-12-27).
+        if first.is_some_and(|n| n.is_group() || !n.children.is_empty()) && self.typed_color().is_none() {
+            if let Some((f, s)) = self.selection_uniform_colors() {
+                if let Some(f) = f {
+                    shown_fill = Paint::Solid(f);
+                }
+                if let Some(s) = s {
+                    shown_stroke.paint = Paint::Solid(s);
+                }
+            }
         }
         let front_fill = match &field {
             Some((p, stroke)) => {

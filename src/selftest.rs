@@ -3192,6 +3192,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (n, ok) in crate::framescale::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec: ⇧⌘ scales a frame with its content
     for (n, ok) in crate::pedidos1226::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec: fills, Deck, units, web Control
     for (n, ok) in crate::pedidos1226b::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec (2nd): outlines, fades, Pixel, brushes, guides, anchors
+    for (n, ok) in crate::pedidos1227::selftest_checks(fonts) { check(&n, ok, r); } // 27 Dec: clock, Silueta outlines, guides, crop, columns, colours
     for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
     for (n, ok) in crate::graphplus::test::selftest_checks(fonts) { check(&n, ok, r); }

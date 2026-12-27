@@ -566,9 +566,11 @@ impl App {
                     let tolv = o.radius as f64 / tab.zoom;
                     let snapping = self.settings.snap && !mods.command;
                     let targets = crate::snapping::snap_targets(tab, page, &[], &o, self.settings.grid);
-                    let found = snapping.then(|| targets.snap_axis(cur.vertical, raw, tolv, cur.pos)).flatten();
-                    let pos = found.map(|(v, _)| v).unwrap_or(raw);
-                    let mut hit = found.map(|(v, k)| crate::snapping::SnapHit { at: if cur.vertical { kurbo::Point::new(v, p.y) } else { kurbo::Point::new(p.x, v) }, lines: vec![(cur.vertical, v)], node: None, kind: Some(k), kind2: None });
+                    let found = snapping.then(|| targets.snap_axis(cur.vertical, raw, tolv, cur.pos, if cur.vertical { p.y } else { p.x })).flatten();
+                    let pos = found.map(|(v, ..)| v).unwrap_or(raw);
+                    // Shown on the Lienzo: the line, the point it lines up with (a node, a corner,
+                    // where it touches a path or two cross) and what that is (2026-12-27).
+                    let mut hit = found.map(|(v, k, at)| crate::snapping::SnapHit { at: at.unwrap_or(if cur.vertical { kurbo::Point::new(v, p.y) } else { kurbo::Point::new(p.x, v) }), lines: vec![(cur.vertical, v)], node: at, kind: Some(k), kind2: None });
                     // Artistic text's box edges and baselines too, shown (src/selbox.rs).
                     let (pos, text_hit) = crate::selbox::guide_onto_text(tab, page, cur.vertical, raw, pos, tol);
                     if text_hit.is_some() {

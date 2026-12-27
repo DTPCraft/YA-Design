@@ -1028,6 +1028,35 @@ Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
   Lazo poligonal y Varita mágica con los marcos rectangular y elíptico; Sobreexponer, Subexponer,
   Esponja y Solarizar con Desenfocar, Dedo y Enfocar.
 
+## Pedidos del 27 de diciembre de 2026 (hechos el mismo día)
+
+- Deck, «Presentar»: los Controles tienen la disposición de la página Control del archivo HTML
+  (la vista activa en ¾ del ancho y debajo su nombre, dónde está, el reloj con la hora, «Pausar» y
+  «Reiniciar reloj», y luego «Anterior», «Siguiente», «Abrir presentación», «Pantalla completa» y
+  «Terminar»; a la derecha la vista anterior, la siguiente y las notas). «Pausar» detiene el reloj
+  y el avance automático. La presentación se abre en una ventana nueva, al frente: los Controles ya
+  no pasan solos a pantalla completa (en macOS eso dejaba la ventana nueva en otro escritorio).
+- «Crear contornos» de una Silueta: sus pasos salen del contorno exacto (también deformado) y son
+  curvas Bézier, no tramos rectos que imitan una curva.
+- Ajustes: las guías también se ajustan donde tocan un trazado y donde se cruzan dos; al moverlas
+  (o sacarlas de la regla) se ve la línea, el punto con el que se alinean y qué es («Borde»,
+  «Esquina», «Nodo de cúspide», «Intersección», «Trazado»…).
+- Mover nodos con ⇧: solo a 0°, 45° o 90°.
+- Pixel, «Recortar» con una capa de píxeles elegida: recorta esa capa metiéndola en una Máscara de
+  recorte, en su sitio; el Lienzo se recorta solo sin capa elegida.
+- Con ⌘ (Ctrl), el objeto elegido dentro de una máscara de recorte se arrastra dentro de ella; un
+  ⌘-clic sin mover sigue eligiendo el objeto de debajo.
+- Texto en varias columnas: al elegir texto en una columna solo se elige el de esa columna; pasando
+  el puntero a otra columna se extiende a ella.
+- Paleta Color: con un grupo (o varios objetos) de un mismo color elegido muestra ese color.
+- Cuentagotas: toma el color propio del objeto (su relleno, su trazo o el de la letra) exacto, no
+  el del píxel dibujado.
+- Selección nodos: «Radio» solo con su campo numérico, sin deslizador.
+- Herramienta Texto: sin la sección «Trazado» (el trazo de las letras está en la herramienta
+  Trazado); Carácter y Párrafo siempre a la vista.
+- Pixel: Desenfocar, Dedo, Enfocar, Sobreexponer, Subexponer, Esponja y Solarizar anidadas con
+  Tampón de clonar y Pincel corrector.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

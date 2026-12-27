@@ -116,6 +116,21 @@ fn polygon(pts: &[Point]) -> BezPath {
 }
 
 /// A clipping frame of `outline` (page units) holding `content`.
+/// Each of `ids` put inside a clipping mask («Máscara de recorte») the shape of `r` (page units),
+/// where it was among the others: the masks' ids.
+pub(crate) fn clip_layers(t: &mut crate::app::DocTab, ids: &[u64], r: Rect) -> Vec<u64> {
+    let mut made = vec![];
+    for id in ids {
+        let fid = t.doc.new_id();
+        let Some(p) = t.doc.find(*id) else { continue };
+        let Some((list, i)) = t.doc.siblings_mut(&p) else { continue };
+        let layer = list.remove(i);
+        list.insert(i, clip_frame(fid, "Máscara de recorte", &kurbo::Shape::to_path(&r, 0.1), vec![layer]));
+        made.push(fid);
+    }
+    made
+}
+
 fn clip_frame(id: u64, name: &str, outline: &BezPath, content: Vec<Node>) -> Node {
     let mut n = Node::new(id, name, Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(outline)), fill: Paint::None, stroke: StrokeStyle::default(), xf: Xf::default(), frame: true }));
     n.children = content;
@@ -172,6 +187,29 @@ impl App {
             t.insert(page, frame);
             t.sel = vec![fid];
         });
+    }
+
+    /// «Recortar» in Pixel with pixel layers chosen (asked for on 2026-12-27): each of them inside
+    /// a clipping mask («Máscara de recorte») the shape of the area dragged, where the layer was
+    /// among the others; the Lienzo keeps its size, the pixels stay whole («Liberar» gives the
+    /// layer back as it was). False when no pixel layer is chosen on `page`.
+    pub(crate) fn crop_layers(&mut self, page: usize, r: Rect) -> bool {
+        let Some(tab) = self.tab() else { return false };
+        let ids: Vec<u64> = chosen_on(tab, page).into_iter().filter(|id| matches!(tab.doc.get(*id).map(|n| &n.kind), Some(Kind::Pixel(_)))).collect();
+        if ids.is_empty() {
+            return false;
+        }
+        if !ids.iter().filter_map(|id| tab.doc.get(*id).and_then(|n| n.page_bounds())).any(|b| b.intersect(r).area() > 0.0) {
+            let now = self.graph.now;
+            self.notify("El recorte no toca la capa elegida.", now);
+            return true;
+        }
+        self.edit("Recortar capa", |t| {
+            let sel = clip_layers(t, &ids, r);
+            t.psel = None;
+            t.sel = sel;
+        });
+        true
     }
 
     /// The knife dragged from `a` to `b` (page units): each chosen object the dragged line is on

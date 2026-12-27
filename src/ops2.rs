@@ -481,6 +481,12 @@ impl App {
     /// frame, the text's own colour).
     pub(crate) fn selection_colors(&self) -> (Option<Rgba>, Option<Rgba>) {
         let Some(tab) = self.tab() else { return (None, None) };
+        // A group or a frame chosen: the colours its objects share (2026-12-27).
+        if tab.selected().first().is_some_and(|n| n.is_group() || !n.children.is_empty()) {
+            if let Some(c) = self.selection_uniform_colors() {
+                return c;
+            }
+        }
         for n in tab.selected() {
             match &n.kind {
                 Kind::Shape(s) => return (s.fill.main_color(), s.stroke.visible().then(|| s.stroke.paint.main_color()).flatten()),

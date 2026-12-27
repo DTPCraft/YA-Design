@@ -1103,6 +1103,9 @@ pub struct App {
     /// The Texto tool pressed outside the text being edited: let go there without dragging, it
     /// only ends the editing (2026-12-26); dragged, it still draws a text frame.
     pub text_click_ends: bool,
+    /// A ⌘ press on the chosen object inside a clipping mask (its page and point): let go without
+    /// moving, the object under it is chosen (2026-12-27).
+    pub cmd_cycle: Option<(usize, kurbo::Point)>,
     /// The object whose own wrap contour is being edited on the Lienzo (src/anchors.rs).
     pub wrap_edit: Option<u64>,
     /// A paragraph frame being resized: its content as it was at the press, for ⇧⌘
@@ -1293,6 +1296,7 @@ impl App {
             grad_bind: false,
             anchor_pick: None,
             text_click_ends: false,
+            cmd_cycle: None,
             wrap_edit: None,
             scale_text_orig: None,
             layers_keys: false,

@@ -59,6 +59,31 @@ pub struct LLine {
     pub object: bool,
 }
 
+/// A frame's lines by column (in the order they flow: each column starts where the lines go back
+/// up): the lines of each, and how far across it reaches (the least and most of its carets).
+pub fn columns_of(lines: &[LLine]) -> Vec<(std::ops::Range<usize>, f64, f64)> {
+    let mut out: Vec<(std::ops::Range<usize>, f64, f64)> = vec![];
+    let mut start = 0;
+    for i in 0..=lines.len() {
+        let new_col = i == lines.len() || (i > start && lines[i].top < lines[i - 1].top - 0.5);
+        if new_col && i > start {
+            let (mut x0, mut x1) = (f64::MAX, f64::MIN);
+            for l in &lines[start..i] {
+                for c in &l.carets {
+                    x0 = x0.min(*c);
+                    x1 = x1.max(*c);
+                }
+            }
+            if x0 > x1 {
+                (x0, x1) = (0.0, 0.0);
+            }
+            out.push((start..i, x0, x1));
+            start = i;
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug)]
 pub struct Deco {
     pub x0: f64,
@@ -315,10 +340,18 @@ impl StoryLayout {
             }
             return Some((line.para, line.start + best.0));
         }
-        let line = f.lines.iter().min_by(|a, b| {
+        // In a frame of several columns, the column under the pointer (or the nearest one) first,
+        // then its line: selecting in one column takes that column's text only, and reaches the
+        // others when the pointer goes into them (asked for on 2026-12-27).
+        let cols = columns_of(&f.lines);
+        let span_d = |x0: f64, x1: f64| if p.x < x0 { x0 - p.x } else if p.x > x1 { p.x - x1 } else { 0.0 };
+        let col = cols.iter().min_by(|a, b| span_d(a.1, a.2).total_cmp(&span_d(b.1, b.2)).then(((a.1 + a.2) / 2.0 - p.x).abs().total_cmp(&((b.1 + b.2) / 2.0 - p.x).abs())))?;
+        let line = f.lines[col.0.clone()].iter().min_by(|a, b| {
             let da = if p.y < a.top { a.top - p.y } else if p.y > a.bottom { p.y - a.bottom } else { 0.0 };
             let db = if p.y < b.top { b.top - p.y } else if p.y > b.bottom { p.y - b.bottom } else { 0.0 };
-            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal).then((a.carets[0] - p.x).abs().partial_cmp(&(b.carets[0] - p.x).abs()).unwrap_or(std::cmp::Ordering::Equal))
+            let xa = span_d(a.carets.iter().copied().fold(f64::MAX, f64::min), a.carets.iter().copied().fold(f64::MIN, f64::max));
+            let xb = span_d(b.carets.iter().copied().fold(f64::MAX, f64::min), b.carets.iter().copied().fold(f64::MIN, f64::max));
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal).then(xa.total_cmp(&xb))
         })?;
         // An object's line: its paragraph has one place only.
         if line.object {
