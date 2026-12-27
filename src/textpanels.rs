@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::model::*;
 use crate::studio::small_label;
 use crate::theme::{fold_section, icon_button};
-use eframe::egui::{self, RichText, Vec2};
+use eframe::egui::{self, RichText};
 use crate::theme::Tip;
 
 /// Languages for hyphenation and the fonts' local forms: (ISO code, name).
@@ -20,19 +20,15 @@ thread_local! {
     static NO_COLOR_ROW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A row: a name in a narrow column, then its field across the rest of the card.
+/// A row: a name at the left, then its fields at the right of the card (asked for on 2026-12-27:
+/// the fields lined up at the right).
 fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
-    let lw = 104.0;
-    let fw = (ui.available_width() - lw - 8.0).max(60.0);
-    ui.horizontal(|ui| {
+    ui.scope(|ui| {
         // A mode's object keeps only part of the format: what it can't keep is dimmed (unify.rs).
         if !crate::unify::takes(label) {
             ui.disable();
         }
-        ui.allocate_ui_with_layout(Vec2::new(lw, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(label).size(12.0)).truncate());
-        });
-        ui.allocate_ui_with_layout(Vec2::new(fw, 20.0), egui::Layout::left_to_right(egui::Align::Center), add);
+        crate::theme::field_row(ui, label, add);
     });
 }
 

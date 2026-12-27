@@ -164,6 +164,10 @@ mod start;
 mod storyeditor;
 mod strokes;
 mod strokeui;
+mod brushpreview;
+mod fillpreview;
+#[cfg(target_os = "macos")]
+mod maccolor;
 mod studio;
 mod studio2;
 mod styles;

@@ -227,8 +227,9 @@ impl App {
                 // (No colour fields: the colours are the main and secondary ones of the Color
                 // palette and the tools bar; asked for on 2026-12-26.)
                 Tool::Bucket => {
-                    ui.label(RichText::new("Tolerancia").size(12.0));
-                    crate::theme::fit_num(ui, 64.0, |ui| ui.add(crate::units::Num::new(&mut self.sel_opts.tolerance).range(0.0..=255.0).max_decimals(0)));
+                    // Its field at the right of its line (2026-12-27).
+                    crate::theme::field_row(ui, "Tolerancia", |ui| crate::theme::num_fixed(ui, &mut self.sel_opts.tolerance, 0.0..=255.0, "", 0));
+                    ui.end_row();
                     crate::theme::checkbox(ui, &mut self.sel_opts.contiguous, "Contiguo");
                 }
                 // Pixel's brushes (asked for on 2026-12-26): Tamaño and Dureza on one line,

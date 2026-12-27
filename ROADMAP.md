@@ -1057,6 +1057,22 @@ Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
 - Pixel: Desenfocar, Dedo, Enfocar, Sobreexponer, Subexponer, Esponja y Solarizar anidadas con
   Tampón de clonar y Pincel corrector.
 
+## Pedidos del 27 de diciembre de 2026, segunda tanda (hechos el mismo día)
+
+- Opciones de herramienta (todas las herramientas y secciones): solo campos numéricos, sin
+  deslizadores; cada campo va alineado a la derecha, con su nombre a la izquierda.
+- Donde un campo tiene el chevron de su lista desplegable ya no lleva también las flechas ▲▼ para
+  subir o bajar el valor.
+- Tipos de relleno (Patrón, Textura, Puntos y Procedural, y los mosaicos de tipo): al abrir las
+  listas, cada opción se ve con su vista previa, dibujada igual que en el Lienzo.
+- Pixel, sección Pinceles: los pinceles van en una lista desplegable, cada uno con un trazo de
+  muestra; debajo, una vista previa del pincel elegido según Tamaño, Dureza, Opacidad, Flujo y
+  Espaciado, y la opción «Prueba», un recuadro blanco para probar el pincel (con el color y el modo
+  de la herramienta) con el botón «Limpiar» debajo.
+- macOS, perfiles ICC: se listan también los perfiles sin extensión de ColorSync (como los de
+  algunas impresoras) y los que instalan los controladores de impresora en /Library/Printers. La
+  ventana se dibuja en sRGB, así los colores se ven iguales en todos los monitores y modos.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

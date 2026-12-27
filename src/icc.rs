@@ -33,23 +33,43 @@ pub struct Profile {
     pub usable: bool,
 }
 
+/// A folder where colour profiles are kept: how many folders down they're looked for, and whether
+/// a file without the usual ending is looked into too (macOS's ColorSync folders hold profiles
+/// without «.icc», as printers install them: asked for on 2026-12-27, they weren't listed).
+struct Folder {
+    path: PathBuf,
+    depth: u32,
+    any_name: bool,
+}
+
 /// Where each system keeps colour profiles.
-fn folders() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = vec![];
+fn folders() -> Vec<Folder> {
+    let mut v: Vec<Folder> = vec![];
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    let at = |p: PathBuf, depth: u32, any_name: bool| Folder { path: p, depth, any_name };
     if cfg!(target_os = "macos") {
-        v.extend(["/System/Library/ColorSync/Profiles", "/Library/ColorSync/Profiles", "/Library/Application Support/Adobe/Color/Profiles"].map(PathBuf::from));
-        if let Some(h) = &home {
-            v.push(h.join("Library/ColorSync/Profiles"));
+        // ColorSync's own folders (the system's, the computer's and the person's), as ColorSync
+        // lists them: by what the files are, whatever their names end in.
+        for p in ["/System/Library/ColorSync/Profiles", "/Library/ColorSync/Profiles"] {
+            v.push(at(PathBuf::from(p), 2, true));
         }
+        if let Some(h) = &home {
+            v.push(at(h.join("Library/ColorSync/Profiles"), 2, true));
+        }
+        // Design applications' printing conditions.
+        v.push(at(PathBuf::from("/Library/Application Support/Adobe/Color/Profiles"), 2, false));
+        // The printers' own, inside their drivers (deep in their bundles).
+        v.push(at(PathBuf::from("/Library/Printers"), 7, false));
     } else if cfg!(windows) {
         let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows"));
-        v.push(root.join("System32\\spool\\drivers\\color"));
+        v.push(at(root.join("System32\\spool\\drivers\\color"), 2, false));
     } else {
-        v.extend(["/usr/share/color/icc", "/usr/local/share/color/icc", "/var/lib/color/icc"].map(PathBuf::from));
+        for p in ["/usr/share/color/icc", "/usr/local/share/color/icc", "/var/lib/color/icc"] {
+            v.push(at(PathBuf::from(p), 2, false));
+        }
         if let Some(h) = &home {
-            v.push(h.join(".local/share/icc"));
-            v.push(h.join(".color/icc"));
+            v.push(at(h.join(".local/share/icc"), 2, false));
+            v.push(at(h.join(".color/icc"), 2, false));
         }
     }
     v
@@ -119,20 +139,26 @@ pub fn read(path: &Path) -> Option<Profile> {
     Some(Profile { name, path: path.to_path_buf(), space, output, usable })
 }
 
-/// The profiles in a folder and the folders inside it (Recommended, Profiles...), two levels down.
-fn scan(dir: &Path, depth: u32, v: &mut Vec<Profile>) {
+/// The profiles in a folder and the folders inside it (Recommended, Profiles, Displays...), up to
+/// `max` levels down; `any_name`: files without «.icc» or «.icm» are looked into too (a profile
+/// is known by its header, not by its name).
+fn scan(dir: &Path, depth: u32, max: u32, any_name: bool, v: &mut Vec<Profile>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
         if p.is_dir() {
-            if depth < 2 {
-                scan(&p, depth + 1, v);
+            if depth < max {
+                scan(&p, depth + 1, max, any_name, v);
             }
             continue;
         }
         let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if (ext == "icc" || ext == "icm") && !v.iter().any(|x| x.path == p) {
+        let named = ext == "icc" || ext == "icm";
+        // (Without the ending: not much bigger than a profile is, and only a profile's header
+        // makes it one.)
+        let maybe = any_name && !named && ext.is_empty() && p.metadata().is_ok_and(|m| m.len() >= 132 && m.len() < 64 * 1024 * 1024);
+        if (named || maybe) && !v.iter().any(|x| x.path == p) {
             if let Some(pr) = read(&p) {
                 if !v.iter().any(|x| x.name == pr.name) {
                     v.push(pr);
@@ -142,13 +168,21 @@ fn scan(dir: &Path, depth: u32, v: &mut Vec<Profile>) {
     }
 }
 
+/// The profiles found in `dir` and its folders (for the checks); `any_name` as ColorSync's own
+/// folders are read.
+pub(crate) fn scan_dir(dir: &Path, any_name: bool) -> Vec<Profile> {
+    let mut v = vec![];
+    scan(dir, 0, 2, any_name, &mut v);
+    v
+}
+
 /// Every profile installed (read once), sorted by name, one per name.
 pub fn installed() -> &'static [Profile] {
     static ALL: OnceLock<Vec<Profile>> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut v: Vec<Profile> = vec![];
-        for dir in folders() {
-            scan(&dir, 0, &mut v);
+        for f in folders() {
+            scan(&f.path, 0, f.depth, f.any_name, &mut v);
         }
         v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         v

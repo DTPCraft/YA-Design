@@ -1739,9 +1739,24 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.frame_no += 1;
+        // macOS: the window's colours are sRGB, matched to the display as the other applications'
+        // (2026-12-27: on wide-gamut displays they looked stronger). Now and then again, should
+        // the window's drawing surface be made anew.
+        #[cfg(target_os = "macos")]
+        if self.frame_no <= 3 || self.frame_no % 600 == 0 {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(h) = frame.window_handle() {
+                if let RawWindowHandle::AppKit(a) = h.as_raw() {
+                    // SAFETY: the window's own view, on the main thread that draws it.
+                    unsafe { crate::maccolor::srgb_layers(a.ns_view.as_ptr()) };
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = frame;
         if matches!(self.frame_no, 1 | 2 | 10) {
             crate::startup_mark(&format!("cuadro {} (empieza)", self.frame_no));
         }

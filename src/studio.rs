@@ -996,61 +996,63 @@ impl App {
 
     pub(crate) fn panel_brushes(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
-        for p in BRUSH_PRESETS {
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
-            let b = self.brush;
-            let on = (b.size - p.size).abs() < 0.5 && (b.hardness - p.hardness).abs() < 0.01 && (b.grain - p.grain).abs() < 0.01 && (b.scatter - p.scatter).abs() < 0.01;
-            if on {
-                ui.painter().rect_filled(r, CornerRadius::same(6), pal.sel);
-            } else if resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::same(6), pal.hover);
+        // Every brush in a list that opens with a picture of each one's stroke (asked for on
+        // 2026-12-27), the one in use named on it («Personalizado» once its settings changed).
+        let b = self.brush;
+        let same = |p: &PixelBrush| (b.size - p.size).abs() < 0.5 && (b.hardness - p.hardness).abs() < 0.01 && (b.flow - p.flow).abs() < 0.01 && (b.opacity - p.opacity).abs() < 0.01 && (b.grain - p.grain).abs() < 0.01 && (b.scatter - p.scatter).abs() < 0.01 && p.spacing.is_none_or(|s| (b.spacing - s).abs() < 0.005);
+        let chosen = BRUSH_PRESETS.iter().position(same);
+        let ink = Rgba::hex(0x1D1D1F);
+        let mut pick: Option<usize> = None;
+        let shown = crate::theme::combo("pixel-brush-presets").width(ui.available_width()).height(460.0).selected_text(chosen.map_or("Personalizado", |i| BRUSH_PRESETS[i].name)).show_ui(ui, |ui| {
+            for (i, p) in BRUSH_PRESETS.iter().enumerate() {
+                let set = crate::tools::BrushSettings { size: p.size, hardness: p.hardness, flow: p.flow, opacity: p.opacity, spacing: p.spacing.unwrap_or(b.spacing), grain: p.grain, scatter: p.scatter, ..b };
+                let bp = crate::brushpreview::params(&set, ink, crate::raster::BrushMode::Paint, false);
+                let resp = crate::brushpreview::preset_row(ui, &pal, p.name, &bp, chosen == Some(i));
+                let resp = match p.pen {
+                    Some((c, _)) => resp.tip(match c {
+                        crate::pressure::Controls::Size => "Con un lápiz de presión: el tamaño sigue la presión",
+                        crate::pressure::Controls::Opacity => "Con un lápiz de presión: la opacidad sigue la presión",
+                        crate::pressure::Controls::Both => "Con un lápiz de presión: el tamaño y la opacidad siguen la presión",
+                    }),
+                    None => resp,
+                };
+                if resp.clicked() {
+                    pick = Some(i);
+                    ui.close();
+                }
             }
-            // A sample stroke drawn with the preset's softness, grain and scatter.
-            let y = r.center().y;
-            let w = (p.size / 6.0).clamp(1.5, 9.0);
-            for i in 0..24 {
-                let t = i as f32 / 23.0;
-                let jitter = |k: u32| (((i as u32 + 1).wrapping_mul(2654435761u32) ^ k) % 1000) as f32 / 1000.0 - 0.5;
-                let x = r.left() + 8.0 + t * 90.0 + jitter(17) * p.scatter * 14.0;
-                let yy = y + (t * 6.28).sin() * 5.0 + jitter(91) * p.scatter * 14.0;
-                let grainy = 1.0 - p.grain * (jitter(7) + 0.5);
-                let a = (p.flow * 255.0 * (0.4 + 0.6 * p.hardness) * grainy) as u8;
-                ui.painter().circle_filled(egui::pos2(x, yy), w, Color32::from_rgba_unmultiplied(pal.ink.r(), pal.ink.g(), pal.ink.b(), a.max(30)));
+        });
+        crate::presetfield::after_combo(ui.ctx(), "Pinceles", &shown);
+        if let Some(p) = pick.and_then(|i| BRUSH_PRESETS.get(i)) {
+            let b = &mut self.brush;
+            b.size = p.size;
+            b.hardness = p.hardness;
+            b.flow = p.flow;
+            b.opacity = p.opacity;
+            b.grain = p.grain;
+            b.scatter = p.scatter;
+            if let Some(s) = p.spacing {
+                b.spacing = s;
             }
-            ui.painter().text(egui::pos2(r.left() + 110.0, y), egui::Align2::LEFT_CENTER, p.name, egui::FontId::proportional(12.5), pal.ink);
-            let resp = match p.pen {
-                Some((c, _)) => resp.tip(match c {
-                    crate::pressure::Controls::Size => "Con un lápiz de presión: el tamaño sigue la presión",
-                    crate::pressure::Controls::Opacity => "Con un lápiz de presión: la opacidad sigue la presión",
-                    crate::pressure::Controls::Both => "Con un lápiz de presión: el tamaño y la opacidad siguen la presión",
-                }),
-                None => resp,
-            };
-            if resp.clicked() {
-                let b = &mut self.brush;
-                b.size = p.size;
-                b.hardness = p.hardness;
-                b.flow = p.flow;
-                b.opacity = p.opacity;
-                b.grain = p.grain;
-                b.scatter = p.scatter;
-                if let Some(s) = p.spacing {
-                    b.spacing = s;
-                }
-                if !crate::tools::is_pixel_brush(self.tool()) {
-                    self.set_tool(crate::tools::Tool::Brush);
-                }
-                // How it answers a pressure pen (when the system has a tablet or a stylus).
-                if let Some((controls, min)) = p.pen {
-                    let tool = self.tool();
-                    let mut o = self.pressure.opts(tool);
-                    o.on = true;
-                    o.controls = controls;
-                    o.min = min;
-                    self.pressure.set_opts(tool, o);
-                }
+            if !crate::tools::is_pixel_brush(self.tool()) {
+                self.set_tool(crate::tools::Tool::Brush);
+            }
+            // How it answers a pressure pen (when the system has a tablet or a stylus).
+            if let Some((controls, min)) = p.pen {
+                let tool = self.tool();
+                let mut o = self.pressure.opts(tool);
+                o.on = true;
+                o.controls = controls;
+                o.min = min;
+                self.pressure.set_opts(tool, o);
             }
         }
+        ui.add_space(6.0);
+        // The brush as it is set now, painted (its Tamaño, Dureza, Opacidad, Flujo and Espaciado).
+        let pencil = self.tool() == crate::tools::Tool::PixelPencil;
+        let now = crate::brushpreview::params(&self.brush, ink, crate::raster::BrushMode::Paint, pencil);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 64.0), Sense::hover());
+        crate::brushpreview::draw_stroke(ui, r, &now);
         ui.add_space(6.0);
         // Number fields only, no sliders (asked for on 2026-12-26).
         let b = &mut self.brush;
@@ -1070,6 +1072,17 @@ impl App {
         let mut s = b.spacing * 100.0;
         if crate::theme::num_row(ui, "Espaciado", &mut s, 2.0..=200.0, " %", 0).changed() {
             b.spacing = s / 100.0;
+        }
+        // «Prueba»: a white pad to try the brush on (with the main colour, as the tool paints;
+        // the eraser erases, the retouching tools retouch), «Limpiar» under it (2026-12-27).
+        ui.add_space(8.0);
+        ui.label(RichText::new("Prueba").font(crate::theme::semibold(12.0)).color(pal.ink)).tip("Pinta aquí para probar el pincel tal como está ajustado");
+        let tool = self.tool();
+        let pencil = tool == crate::tools::Tool::PixelPencil;
+        let bp = crate::brushpreview::params(&self.brush, self.fg, crate::brushpreview::mode_for(tool), pencil);
+        crate::brushpreview::test_pad(ui, &bp, 120.0);
+        if ui.add_sized(Vec2::new(ui.available_width(), 24.0), egui::Button::new("Limpiar")).tip("Deja el recuadro de prueba en blanco").clicked() {
+            crate::brushpreview::clear_pad();
         }
     }
 

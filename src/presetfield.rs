@@ -187,7 +187,8 @@ pub fn field_and_chevron(ui: &mut Ui, tip: &str, open: Option<bool>, field: impl
         .scope(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             frameless(ui.visuals_mut());
-            let f = field(ui);
+            // The chevron opens its list: no ▲▼ in the field beside it (asked for on 2026-12-27).
+            let f = crate::theme::without_stepper(|| field(ui));
             let c = chevron_button(ui, tip, open, f.rect.height());
             (f, c)
         })

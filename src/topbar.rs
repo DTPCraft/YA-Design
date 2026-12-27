@@ -449,6 +449,20 @@ impl App {
             (Some("tabruler" | "tabdrag" | "tabhover" | "tabcarry" | "tabdrop"), 60) => self.test_tab_ruler(),
             // The handles of a pattern fill and of a gradient with the selection tool.
             (Some("fillgizmo"), 60) => self.test_fill_handles(false),
+            // The same pattern with Relleno, its options showing (and, with YADESIGN_LISTA=Motivo,
+            // the list of motifs with their pictures; 2026-12-27).
+            (Some("fillpreview"), 60) => {
+                self.test_fill_handles(false);
+                self.set_tool(crate::tools::Tool::Gradient);
+            }
+            (Some("fillpreview"), 90 | 150 | 190) => {
+                self.set_persona(crate::app::Persona::Vector);
+                self.set_tool(crate::tools::Tool::Gradient);
+                if let Some(t) = self.tab_mut() {
+                    let pattern = t.pages().iter().flat_map(|p| p.layers.iter()).flat_map(|l| l.children.iter()).find(|n| n.name == "Patrón").map(|n| n.id);
+                    t.sel = pattern.into_iter().collect();
+                }
+            }
             (Some("gradmove" | "gradplus"), 60) => self.test_fill_handles(true),
             // The «+» beside a gradient's line, with the pointer near it (a 0.3 of the way).
             (Some("gradplus"), 80) => {

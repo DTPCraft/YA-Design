@@ -809,6 +809,13 @@ pub fn pslider<N: egui::emath::Numeric>(ui: &mut Ui, label: &str, v: &mut N, ran
 /// [`pslider`] `width` points wide, for a row that holds other controls too.
 #[allow(clippy::too_many_arguments)]
 pub fn pslider_sized<N: egui::emath::Numeric>(ui: &mut Ui, width: f32, label: &str, v: &mut N, range: std::ops::RangeInclusive<N>, suffix: &str, decimals: usize, log: bool) -> Response {
+    // In the tool options: the number field alone, at the right of its line, no slider (asked
+    // for on 2026-12-27).
+    if in_options_bar() {
+        let speed = (range.end().to_f64() - range.start().to_f64()) / 400.0;
+        let speed = if N::INTEGRAL { speed.max(0.05) } else { speed };
+        return ui.allocate_ui_with_layout(Vec2::new(width, 22.0), egui::Layout::top_down(egui::Align::Min), |ui| right_num(ui, label, v, range, suffix, decimals, Some(speed))).inner;
+    }
     ui.allocate_ui_with_layout(Vec2::new(width, 38.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         pslider_body(ui, width, label, v, range, suffix, decimals, log)
@@ -1003,15 +1010,111 @@ pub fn fit_label(ui: &mut Ui, w: f32, text: impl Into<egui::WidgetText>) -> Resp
 /// A setting as a number field on one line, its name before it (where a slider was; asked for on
 /// 2026-12-24): the field with its steppers, its unit after the number.
 pub fn num_row<N: egui::emath::Numeric>(ui: &mut Ui, label: &str, v: &mut N, range: std::ops::RangeInclusive<N>, suffix: &str, decimals: usize) -> Response {
+    right_num(ui, label, v, range, suffix, decimals, None)
+}
+
+/// How wide a number field at the right of its line is (`num_row`, and the sliders of the tool
+/// options, shown as number fields).
+pub const RIGHT_FIELD_W: f32 = 88.0;
+
+/// A name and its number field at the right of the line (asked for on 2026-12-27: every number
+/// field of the tool options lined up at the right), the field `RIGHT_FIELD_W` wide, the name in
+/// what's left (cut short, whole on hover, when it doesn't fit). `speed`: how fast a drag changes
+/// it (None: the field's own).
+pub fn right_num<N: egui::emath::Numeric>(ui: &mut Ui, label: &str, v: &mut N, range: std::ops::RangeInclusive<N>, suffix: &str, decimals: usize, speed: Option<f64>) -> Response {
     ui.horizontal(|ui| {
-        // The name whole when it fits beside the field, else cut short.
-        let natural = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.0), Color32::WHITE).size().x + 6.0;
-        let lw = natural.min((ui.available_width() - 92.0).max(60.0));
+        let gap = ui.spacing().item_spacing.x;
+        let fw = RIGHT_FIELD_W.min((ui.available_width() * 0.6).max(40.0));
+        let lw = (ui.available_width() - fw - gap).max(16.0);
         fit_label(ui, lw, egui::RichText::new(label).size(12.0));
-        let (outer, inner) = (range.clone(), range);
-        num_field!(ui, v, outer, ui.add(crate::units::Num::new(v).range(inner).suffix(suffix).max_decimals(decimals)))
+        fit_num(ui, fw, |ui| {
+            let mut n = crate::units::Num::new(v).range(range).suffix(suffix).max_decimals(if N::INTEGRAL { 0 } else { decimals });
+            if let Some(s) = speed {
+                n = n.speed(s);
+            }
+            ui.add(n)
+        })
     })
     .inner
+}
+
+/// A name at the left of the line and what `add` adds (left to right, in its order) at its right
+/// (asked for on 2026-12-27: the tool options' fields lined up at the right): where the controls
+/// start comes from the width they took the frame before.
+pub fn field_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    // Each row its own (two rows of one name in two sections, «Color» in Carácter and in Trazado,
+    // took each other's width with the parent's id, which isn't unique).
+    let key = ui.next_auto_id().with(("field-row", label));
+    ui.horizontal(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let room = ui.available_width();
+        // The name as wide as it is (cut short when it would take more than half the line).
+        let lw = (text_w(ui, label, 12.0) + 4.0).min((room * 0.55).max(40.0));
+        fit_label(ui, lw, egui::RichText::new(label).size(12.0));
+        // The room left, and how much of it the controls took the frame before (all of it the
+        // first time: controls that fill the room keep filling it).
+        let free = (room - lw - gap).max(0.0);
+        let last: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(free).min(free);
+        if free - last > 0.5 {
+            ui.add_space(free - last);
+        }
+        let start = ui.cursor().min.x;
+        let r = add(ui);
+        let used = (ui.min_rect().right() - start).max(0.0);
+        if (used - last).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(key, used));
+            ui.ctx().request_repaint();
+        }
+        r
+    })
+    .inner
+}
+
+/// A number field `RIGHT_FIELD_W` wide (for `field_row`).
+pub fn num_fixed<N: egui::emath::Numeric>(ui: &mut Ui, v: &mut N, range: std::ops::RangeInclusive<N>, suffix: &str, decimals: usize) -> Response {
+    fit_num(ui, RIGHT_FIELD_W, |ui| ui.add(crate::units::Num::new(v).range(range).suffix(suffix).max_decimals(if N::INTEGRAL { 0 } else { decimals })))
+}
+
+thread_local! {
+    /// While the tool options are drawn (asked for on 2026-12-27): their sliders show as number
+    /// fields only, at the right of their line.
+    static OPTIONS_BAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// While a field with its own list (a chevron in its box) is added: no ▲▼ of its own.
+    static NO_STEPPER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The tool options being drawn, from `begin` until it is dropped.
+pub struct OptionsBar(bool);
+
+impl OptionsBar {
+    pub fn begin() -> OptionsBar {
+        OptionsBar(OPTIONS_BAR.with(|c| c.replace(true)))
+    }
+}
+
+impl Drop for OptionsBar {
+    fn drop(&mut self) {
+        OPTIONS_BAR.with(|c| c.set(self.0));
+    }
+}
+
+/// Whether the tool options are being drawn (sliders there are number fields).
+pub fn in_options_bar() -> bool {
+    OPTIONS_BAR.with(|c| c.get())
+}
+
+/// Runs `f` with the number fields it adds without their ▲▼: a field whose box holds the chevron
+/// of its own list has that list instead (asked for on 2026-12-27).
+pub fn without_stepper<R>(f: impl FnOnce() -> R) -> R {
+    let was = NO_STEPPER.with(|c| c.replace(true));
+    let r = f();
+    NO_STEPPER.with(|c| c.set(was));
+    r
+}
+
+/// Whether the number fields being added have no ▲▼ (see `without_stepper`).
+pub fn stepper_off() -> bool {
+    NO_STEPPER.with(|c| c.get())
 }
 
 /// A number field (`add` adds it, as `num_field!` does) exactly `w` points wide: a value too long
@@ -1031,7 +1134,8 @@ pub fn fit_num(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui) -> Response) -> Re
     // fits (the field's margins and stepper stay as they are).
     if let Some(need) = r.intrinsic_size().map(|s| s.x).filter(|x| x.is_finite() && *x > 0.0) {
         if !r.has_focus() {
-            let pad = 2.0 * number_pad(ui.spacing().button_padding.x);
+            let bp = ui.spacing().button_padding.x;
+            let pad = 2.0 * if stepper_off() { (bp - 2.0).max(4.0) } else { number_pad(bp) };
             let per_pt = (need - pad).max(1.0) / size;
             let fits = (((w - pad) / per_pt).clamp(9.0, usual) * 2.0).floor() / 2.0;
             if (fits - size).abs() > 0.01 {
@@ -1120,7 +1224,8 @@ pub fn number_field(ui: &mut Ui, dv: egui::DragValue<'_>) -> Response {
     let saved = ui.visuals().widgets.clone();
     let pad = ui.spacing().button_padding;
     number_field_look(ui);
-    ui.spacing_mut().button_padding.x = number_pad(pad.x);
+    // (Without ▲▼, no room kept for them.)
+    ui.spacing_mut().button_padding.x = if stepper_off() { (pad.x - 2.0).max(4.0) } else { number_pad(pad.x) };
     let r = ui.add(dv);
     ui.visuals_mut().widgets = saved;
     ui.spacing_mut().button_padding = pad;
@@ -1161,8 +1266,9 @@ pub fn step_for(integral: bool, lo: f64, hi: f64, mods: egui::Modifiers) -> f64 
 /// `set` puts a new one. Returns the field's response, marked changed when an arrow changed it.
 pub fn field_stepper(ui: &mut Ui, r: Response, integral: bool, lo: f64, hi: f64, get: &mut dyn FnMut() -> f64, set: &mut dyn FnMut(f64)) -> Response {
     let rect = r.rect;
-    // Being typed in, the field is a text box: no arrows over the text.
-    if rect.width() < 30.0 || rect.height() < 12.0 || r.has_focus() {
+    // Being typed in, the field is a text box: no arrows over the text; a field with its own
+    // list (its chevron) has none either.
+    if rect.width() < 30.0 || rect.height() < 12.0 || r.has_focus() || stepper_off() {
         return r;
     }
     let sr = Rect::from_min_max(egui::pos2(rect.right() - 1.0 - STEPPER_W, rect.top() + 1.0), egui::pos2(rect.right() - 1.0, rect.bottom() - 1.0));

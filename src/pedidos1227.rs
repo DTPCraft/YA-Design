@@ -181,6 +181,20 @@ pub fn selftest_checks(fonts: &FontDb) -> Vec<(String, bool)> {
         let got = crate::studio::uniform_colors(&tab);
         out.push((format!("Color con un grupo de un solo color elegido: su relleno y su línea ({})", got == Some((Some(red), Some(blue)))), got == Some((Some(red), Some(blue)))));
     }
+    // Colour profiles without «.icc» (as printers leave them in macOS's ColorSync folders) are
+    // listed from ColorSync's folders; the system's own are there on a Mac.
+    {
+        let dir = std::env::temp_dir().join("yad-perfiles-prueba");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("Perfil sin extension");
+        let written = crate::icc::bytes("Display P3").is_some_and(|b| std::fs::write(&file, b).is_ok());
+        let found = crate::icc::scan_dir(&dir, true);
+        let named_only = crate::icc::scan_dir(&dir, false);
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_dir(&dir);
+        let mac_ok = !cfg!(target_os = "macos") || !std::path::Path::new("/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc").exists() || crate::icc::cmyk().iter().any(|p| p.path.starts_with("/System/Library/ColorSync"));
+        out.push((format!("perfiles ICC: uno sin «.icc» en las carpetas de ColorSync se lista ({}), en otras no ({}); los del sistema en Mac ({mac_ok}); {} instalados", found.len(), named_only.len(), crate::icc::installed().len()), written && found.len() == 1 && found[0].space == crate::icc::Space::Rgb && named_only.is_empty() && mac_ok));
+    }
     // The Cuentagotas: an object's colour exactly as given (its fill inside, its line on it, a
     // letter's), not the drawn pixel's.
     {

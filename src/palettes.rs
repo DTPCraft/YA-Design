@@ -817,7 +817,8 @@ impl App {
                     ui.painter().rect_filled(r, 6.0, pal.hover);
                 }
                 let chip = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 15.0), Vec2::new(26.0, 20.0));
-                crate::theme::paint_chip(ui.painter(), chip, &preview, 4.0);
+                // Drawn as the Lienzo draws it (2026-12-27).
+                crate::fillpreview::draw(ui, chip, &preview);
                 ui.painter().text(egui::pos2(r.center().x, r.bottom() - 9.0), egui::Align2::CENTER_CENTER, *name, egui::FontId::proportional(9.5), if on { pal.ink } else { pal.muted });
                 if resp.tip(*name).clicked() && !on {
                     kind = i;
@@ -833,15 +834,14 @@ impl App {
                 ui.label(RichText::new("Sin relleno.").color(pal.muted));
             }
             Paint::Solid(c) => {
-                ui.horizontal(|ui| {
-                    ui.label("Color");
+                crate::theme::field_row(ui, "Color", |ui| {
                     if none_ok {
                         crate::colorui::edit_or_none(ui, c);
                     } else {
                         color_button(ui, c);
                     }
                     let mut a = c.a * 100.0;
-                    if crate::theme::num_field!(ui, &mut a, 0.0..=100.0, ui.add(crate::units::Num::new(&mut a).range(0.0..=100.0).suffix(" %"))).changed() {
+                    if crate::theme::num_fixed(ui, &mut a, 0.0..=100.0, " %", 0).changed() {
                         c.a = a / 100.0;
                     }
                 });
@@ -852,9 +852,8 @@ impl App {
             }
             Paint::Mesh(m) => {
                 let max = crate::model::MESH_MAX;
-                ui.horizontal(|ui| {
+                crate::theme::field_row(ui, "Nodos", |ui| {
                     let (mut c, mut r) = (m.cols, m.rows);
-                    ui.label("Nodos");
                     let ch = crate::theme::num_field!(ui, &mut c, 2..=max, ui.add(crate::units::Num::new(&mut c).range(2..=max).prefix("↔ "))).changed() | crate::theme::num_field!(ui, &mut r, 2..=max, ui.add(crate::units::Num::new(&mut r).range(2..=max).prefix("↕ "))).changed();
                     if ch {
                         *m = m.resized(c, r);
@@ -894,125 +893,114 @@ impl App {
                     });
                 }
             }
+            // Each list opens with a picture of every choice, in the colours and settings in use,
+            // and the fields stand at the right of their lines (asked for on 2026-12-27).
             Paint::Pattern(pf) => {
                 let tiles = self.tab().map(|t| t.doc.library.patterns.clone()).unwrap_or_default();
-                egui::Grid::new("pattern-grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                    ui.label("Motivo");
+                crate::theme::field_row(ui, "Motivo", |ui| {
                     let shown = pf.tile.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| pf.kind.name().to_string());
-                    crate::theme::combo("pattern-kind").selected_text(shown).show_ui(ui, |ui| {
+                    let r = crate::theme::combo("pattern-kind").width(150.0).height(440.0).selected_text(shown).show_ui(ui, |ui| {
                         for k in PatternKind::ALL {
-                            if ui.selectable_label(pf.tile.is_none() && pf.kind == k, k.name()).clicked() {
+                            let mut q = pf.clone();
+                            q.kind = k;
+                            q.tile = None;
+                            if crate::fillpreview::row(ui, &pal, &Paint::Pattern(q), k.name(), pf.tile.is_none() && pf.kind == k).clicked() {
                                 pf.kind = k;
                                 pf.tile = None;
+                                ui.close();
                             }
                         }
                         if !tiles.is_empty() {
                             ui.separator();
                             ui.label(RichText::new("Patrones del documento").size(11.0).color(pal.muted));
                             for t in &tiles {
-                                if ui.selectable_label(pf.tile.as_ref().is_some_and(|x| x.name == t.name), &t.name).clicked() {
+                                let mut q = pf.clone();
+                                q.tile = Some(t.clone());
+                                if crate::fillpreview::row(ui, &pal, &Paint::Pattern(q), &t.name, pf.tile.as_ref().is_some_and(|x| x.name == t.name)).clicked() {
                                     pf.tile = Some(t.clone());
+                                    ui.close();
                                 }
                             }
                         }
                     });
-                    ui.end_row();
-                    ui.label("Colores");
-                    ui.horizontal(|ui| {
-                        crate::colorui::edit_or_none(ui, &mut pf.fg);
-                        crate::colorui::edit_or_none(ui, &mut pf.bg);
-                    });
-                    ui.end_row();
-                    ui.label("Tamaño");
-                    crate::theme::num_field!(ui, &mut pf.scale, 1.0..=1000.0, ui.add(crate::units::Num::new(&mut pf.scale).range(1.0..=1000.0).suffix(" pt")));
-                    ui.end_row();
-                    ui.label("Ángulo");
-                    crate::theme::num_field!(ui, &mut pf.angle, -360.0..=360.0, ui.add(crate::units::Num::new(&mut pf.angle).range(-360.0..=360.0).suffix("°")));
-                    ui.end_row();
+                    crate::presetfield::after_combo(ui.ctx(), "Motivo", &r);
                 });
+                crate::theme::field_row(ui, "Colores", |ui| {
+                    crate::colorui::edit_or_none(ui, &mut pf.fg);
+                    crate::colorui::edit_or_none(ui, &mut pf.bg);
+                });
+                crate::theme::right_num(ui, "Tamaño", &mut pf.scale, 1.0..=1000.0, " pt", 1, None);
+                crate::theme::right_num(ui, "Ángulo", &mut pf.angle, -360.0..=360.0, "°", 1, None);
             }
             Paint::Texture(tf) => {
-                egui::Grid::new("texture-grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                    ui.label("Textura");
-                    crate::theme::combo("texture-kind").selected_text(tf.kind.name()).show_ui(ui, |ui| {
+                crate::theme::field_row(ui, "Textura", |ui| {
+                    let r = crate::theme::combo("texture-kind").width(150.0).height(440.0).selected_text(tf.kind.name()).show_ui(ui, |ui| {
                         for k in TextureKind::ALL {
-                            ui.selectable_value(&mut tf.kind, k, k.name());
+                            let mut q = tf.clone();
+                            q.kind = k;
+                            if crate::fillpreview::row(ui, &pal, &Paint::Texture(q), k.name(), tf.kind == k).clicked() {
+                                tf.kind = k;
+                                ui.close();
+                            }
                         }
                     });
-                    ui.end_row();
-                    ui.label("Colores");
-                    ui.horizontal(|ui| {
-                        crate::colorui::edit_or_none(ui, &mut tf.a);
-                        crate::colorui::edit_or_none(ui, &mut tf.b);
-                    });
-                    ui.end_row();
-                    ui.label("Grano");
-                    crate::theme::num_field!(ui, &mut tf.scale, 2.0..=2000.0, ui.add(crate::units::Num::new(&mut tf.scale).range(2.0..=2000.0).suffix(" pt")));
-                    ui.end_row();
-                    ui.label("Variante");
-                    crate::theme::num_field!(ui, &mut tf.seed, 0..=9999, ui.add(crate::units::Num::new(&mut tf.seed).range(0..=9999)));
-                    ui.end_row();
+                    crate::presetfield::after_combo(ui.ctx(), "Textura", &r);
                 });
+                crate::theme::field_row(ui, "Colores", |ui| {
+                    crate::colorui::edit_or_none(ui, &mut tf.a);
+                    crate::colorui::edit_or_none(ui, &mut tf.b);
+                });
+                crate::theme::right_num(ui, "Grano", &mut tf.scale, 2.0..=2000.0, " pt", 1, None);
+                crate::theme::right_num(ui, "Variante", &mut tf.seed, 0..=9999, "", 0, None);
             }
             Paint::Dots(d) => {
-                egui::Grid::new("dots-grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                    ui.label("Forma");
-                    crate::theme::combo("dots-shape").selected_text(d.shape.name()).show_ui(ui, |ui| {
+                crate::theme::field_row(ui, "Forma", |ui| {
+                    let r = crate::theme::combo("dots-shape").width(150.0).height(440.0).selected_text(d.shape.name()).show_ui(ui, |ui| {
                         for k in DotShape::ALL {
-                            ui.selectable_value(&mut d.shape, k, k.name());
+                            let mut q = d.clone();
+                            q.shape = k;
+                            if crate::fillpreview::row(ui, &pal, &Paint::Dots(q), k.name(), d.shape == k).clicked() {
+                                d.shape = k;
+                                ui.close();
+                            }
                         }
                     });
-                    ui.end_row();
-                    ui.label("Colores");
-                    ui.horizontal(|ui| {
-                        crate::colorui::edit_or_none(ui, &mut d.fg);
-                        crate::colorui::edit_or_none(ui, &mut d.bg);
-                    });
-                    ui.end_row();
-                    ui.label("Tamaño");
-                    crate::theme::num_field!(ui, &mut d.size, 0.1..=500.0, ui.add(crate::units::Num::new(&mut d.size).range(0.1..=500.0).speed(0.1).suffix(" pt")));
-                    ui.end_row();
-                    ui.label("Separación");
-                    crate::theme::num_field!(ui, &mut d.spacing, 0.5..=500.0, ui.add(crate::units::Num::new(&mut d.spacing).range(0.5..=500.0).speed(0.1).suffix(" pt")));
-                    ui.end_row();
-                    ui.label("Ángulo");
-                    crate::theme::num_field!(ui, &mut d.angle, -360.0..=360.0, ui.add(crate::units::Num::new(&mut d.angle).range(-360.0..=360.0).suffix("°")));
-                    ui.end_row();
+                    crate::presetfield::after_combo(ui.ctx(), "Forma", &r);
                 });
+                crate::theme::field_row(ui, "Colores", |ui| {
+                    crate::colorui::edit_or_none(ui, &mut d.fg);
+                    crate::colorui::edit_or_none(ui, &mut d.bg);
+                });
+                crate::theme::right_num(ui, "Tamaño", &mut d.size, 0.1..=500.0, " pt", 1, Some(0.1));
+                crate::theme::right_num(ui, "Separación", &mut d.spacing, 0.5..=500.0, " pt", 1, Some(0.1));
+                crate::theme::right_num(ui, "Ángulo", &mut d.angle, -360.0..=360.0, "°", 1, None);
                 crate::theme::checkbox(ui, &mut d.stagger, "Filas alternas (al tresbolillo)");
                 let mut fade = d.fade * 100.0;
                 if crate::theme::pslider(ui, "Semitono", &mut fade, 0.0..=100.0, " %", 0, false).tip("Los puntos se achican hasta desaparecer a lo largo del objeto, como una trama de imprenta").changed() {
                     d.fade = fade / 100.0;
                 }
                 if d.fade > 0.0 {
-                    ui.horizontal(|ui| {
-                        ui.label("Dirección");
-                        crate::theme::num_field!(ui, &mut d.fade_angle, -360.0..=360.0, ui.add(crate::units::Num::new(&mut d.fade_angle).range(-360.0..=360.0).suffix("°")));
-                    });
+                    crate::theme::right_num(ui, "Dirección", &mut d.fade_angle, -360.0..=360.0, "°", 1, None);
                 }
             }
             Paint::Procedural(pf) => {
-                egui::Grid::new("proc-grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                    ui.label("Tipo");
-                    crate::theme::combo("proc-kind").selected_text(pf.kind.name()).show_ui(ui, |ui| {
+                crate::theme::field_row(ui, "Tipo", |ui| {
+                    let r = crate::theme::combo("proc-kind").width(150.0).height(440.0).selected_text(pf.kind.name()).show_ui(ui, |ui| {
                         for k in ProcKind::ALL {
-                            ui.selectable_value(&mut pf.kind, k, k.name());
+                            let mut q = pf.clone();
+                            q.kind = k;
+                            if crate::fillpreview::row(ui, &pal, &Paint::Procedural(q), k.name(), pf.kind == k).clicked() {
+                                pf.kind = k;
+                                ui.close();
+                            }
                         }
                     });
-                    ui.end_row();
-                    ui.label("Escala");
-                    crate::theme::num_field!(ui, &mut pf.scale, 2.0..=5000.0, ui.add(crate::units::Num::new(&mut pf.scale).range(2.0..=5000.0).speed(0.5).suffix(" pt")));
-                    ui.end_row();
-                    ui.label("Detalle");
-                    crate::theme::num_field!(ui, &mut pf.detail, 1..=8, ui.add(crate::units::Num::new(&mut pf.detail).range(1..=8)));
-                    ui.end_row();
-                    ui.label("Ángulo");
-                    crate::theme::num_field!(ui, &mut pf.angle, -360.0..=360.0, ui.add(crate::units::Num::new(&mut pf.angle).range(-360.0..=360.0).suffix("°")));
-                    ui.end_row();
-                    ui.label("Variante");
-                    crate::theme::num_field!(ui, &mut pf.seed, 0..=99999, ui.add(crate::units::Num::new(&mut pf.seed).range(0..=99999)));
-                    ui.end_row();
+                    crate::presetfield::after_combo(ui.ctx(), "Tipo", &r);
                 });
+                crate::theme::right_num(ui, "Escala", &mut pf.scale, 2.0..=5000.0, " pt", 1, Some(0.5));
+                crate::theme::right_num(ui, "Detalle", &mut pf.detail, 1..=8, "", 0, None);
+                crate::theme::right_num(ui, "Ángulo", &mut pf.angle, -360.0..=360.0, "°", 1, None);
+                crate::theme::right_num(ui, "Variante", &mut pf.seed, 0..=99999, "", 0, None);
                 let mut c = pf.contrast * 100.0;
                 if crate::theme::pslider(ui, "Contraste", &mut c, 0.0..=300.0, " %", 0, false).changed() {
                     pf.contrast = c / 100.0;
@@ -1123,9 +1111,10 @@ impl App {
         let mut dashes = builtin_dashes();
         let own_dashes = dashes.len();
         dashes.extend(lib.dashes.iter().cloned());
-        egui::Grid::new("outline-grid").num_columns(2).min_col_width(64.0).spacing([8.0, 6.0]).show(ui, |ui| {
-            ui.label("Color");
-            ui.horizontal(|ui| {
+        // Each name at the left and its controls at the right of the line (asked for on
+        // 2026-12-27: the number fields lined up at the right).
+        ui.vertical(|ui| {
+            crate::theme::field_row(ui, "Color", |ui| {
                 let mut on = !st.paint.is_none();
                 if crate::theme::checkbox(ui, &mut on, "").changed() {
                     st.paint = if on { Paint::Solid(Rgba::hex(0x1D1D1F)) } else { Paint::None };
@@ -1137,14 +1126,10 @@ impl App {
                     crate::theme::paint_chip(ui.painter(), r, &st.paint, 3.0);
                 }
             });
-            ui.end_row();
-            ui.label("Grosor");
-            crate::theme::num_field!(ui, &mut st.width, 0.0..=500.0, ui.add(crate::units::Num::new(&mut st.width).range(0.0..=500.0).speed(0.1).max_decimals(2).suffix(" pt")));
-            ui.end_row();
-            ui.label("Estilo");
+            crate::theme::right_num(ui, "Grosor", &mut st.width, 0.0..=500.0, " pt", 2, Some(0.1));
             // Each style with a picture of it; the document's own ones can be taken away.
             let cur = dashes.iter().find(|d| d.dash == st.dash).map(|d| d.name.clone()).unwrap_or_else(|| "Personalizado".into());
-            crate::theme::combo("outline-dash").selected_text(cur).show_ui(ui, |ui| {
+            crate::theme::field_row(ui, "Estilo", |ui| crate::theme::combo("outline-dash").selected_text(cur).show_ui(ui, |ui| {
                 for (i, d) in dashes.iter().enumerate() {
                     ui.horizontal(|ui| {
                         let pic = crate::widths::dash_preview(ui, &pal, &d.dash, Vec2::new(56.0, 16.0));
@@ -1159,14 +1144,12 @@ impl App {
                         }
                     });
                 }
-            });
-            ui.end_row();
+            }));
             // The line drawn as a pattern (waves, zigzag, saw, diamonds, bars), with pictures.
-            ui.label("Dibujo");
             // «Borde rugoso» goes right after «Línea»: a line with a dry-brush edge.
             let rough = st.rough > 0.0 && st.pattern == LinePattern::None;
             let shown = if rough { "Borde rugoso" } else { st.pattern.name() };
-            crate::theme::combo("outline-pattern").selected_text(shown).show_ui(ui, |ui| {
+            crate::theme::field_row(ui, "Dibujo", |ui| crate::theme::combo("outline-pattern").selected_text(shown).show_ui(ui, |ui| {
                 for k in LinePattern::ALL {
                     ui.horizontal(|ui| {
                         let pic = crate::widths::pattern_preview(ui, &pal, k, Vec2::new(56.0, 16.0));
@@ -1187,33 +1170,26 @@ impl App {
                         });
                     }
                 }
-            });
-            ui.end_row();
+            }));
             if rough {
-                ui.label("Rugosidad");
                 let mut r = st.rough * 100.0;
-                if crate::theme::num_field!(ui, &mut r, 1.0..=100.0, ui.add(crate::units::Num::new(&mut r).range(1.0..=100.0).speed(1.0).max_decimals(0).suffix(" %"))).changed() {
+                if crate::theme::right_num(ui, "Rugosidad", &mut r, 1.0..=100.0, " %", 0, Some(1.0)).changed() {
                     st.rough = r / 100.0;
                 }
-                ui.end_row();
             }
             // How high the drawing swings across the line.
             if st.pattern != LinePattern::None {
-                ui.label("Altura");
                 let mut hp = if st.pattern_height > 0.0 { st.pattern_height * 100.0 } else { 100.0 };
-                if crate::theme::num_field!(ui, &mut hp, 10.0..=500.0, ui.add(crate::units::Num::new(&mut hp).range(10.0..=500.0).speed(1.0).max_decimals(0).suffix(" %"))).tip("Lo alto que suben y bajan las ondas, el zigzag, la sierra, los diamantes o las barras").changed() {
+                if crate::theme::right_num(ui, "Altura", &mut hp, 10.0..=500.0, " %", 0, Some(1.0)).tip("Lo alto que suben y bajan las ondas, el zigzag, la sierra, los diamantes o las barras").changed() {
                     st.pattern_height = (hp / 100.0).clamp(0.1, 5.0);
                 }
-                ui.end_row();
             }
             // How far apart the dashes, dots or pattern repeats are.
             if st.dash.len() >= 2 || st.pattern != LinePattern::None {
-                ui.label("Espaciado");
                 let mut pc = st.spacing * 100.0;
-                if crate::theme::num_field!(ui, &mut pc, 10.0..=1000.0, ui.add(crate::units::Num::new(&mut pc).range(10.0..=1000.0).speed(1.0).max_decimals(0).suffix(" %"))).tip("La distancia entre puntos, guiones, ondas, diamantes o barras").changed() {
+                if crate::theme::right_num(ui, "Espaciado", &mut pc, 10.0..=1000.0, " %", 0, Some(1.0)).tip("La distancia entre puntos, guiones, ondas, diamantes o barras").changed() {
                     st.spacing = (pc / 100.0).clamp(0.1, 10.0);
                 }
-                ui.end_row();
             }
         });
         // Right under the style: its dashes, edited (a line style editor) — only for a dashed
@@ -1237,16 +1213,10 @@ impl App {
         if !dashed {
             crate::theme::note(ui, "Elige un estilo de guiones para editarlo.");
         }
-        egui::Grid::new("outline-grid-2").num_columns(2).min_col_width(64.0).spacing([8.0, 6.0]).show(ui, |ui| {
-            ui.label("Esquinas");
-            crate::theme::segmented(ui, &pal, &mut st.join, &[(Join::Miter, "Inglete"), (Join::Round, "Redonda"), (Join::Bevel, "Bisel")], 180.0);
-            ui.end_row();
-            ui.label("Extremos");
-            crate::theme::segmented(ui, &pal, &mut st.cap, &[(Cap::Butt, "Planos"), (Cap::Round, "Redondos"), (Cap::Square, "Cuadrados")], 180.0);
-            ui.end_row();
-            ui.label("Posición");
-            crate::theme::segmented(ui, &pal, &mut st.align, &[(StrokeAlign::Inside, "Dentro"), (StrokeAlign::Center, "Centro"), (StrokeAlign::Outside, "Fuera")], 180.0);
-            ui.end_row();
+        ui.vertical(|ui| {
+            crate::theme::field_row(ui, "Esquinas", |ui| crate::theme::segmented(ui, &pal, &mut st.join, &[(Join::Miter, "Inglete"), (Join::Round, "Redonda"), (Join::Bevel, "Bisel")], 180.0));
+            crate::theme::field_row(ui, "Extremos", |ui| crate::theme::segmented(ui, &pal, &mut st.cap, &[(Cap::Butt, "Planos"), (Cap::Round, "Redondos"), (Cap::Square, "Cuadrados")], 180.0));
+            crate::theme::field_row(ui, "Posición", |ui| crate::theme::segmented(ui, &pal, &mut st.align, &[(StrokeAlign::Inside, "Dentro"), (StrokeAlign::Center, "Centro"), (StrokeAlign::Outside, "Fuera")], 180.0));
         });
         // Several lines side by side (striped strokes): up to three more, each with its
         // colour, width, dashes and gap to the next; all together inside, on or outside.
@@ -2172,6 +2142,9 @@ impl App {
 
     /// The tools sidebar's options: what the chosen tool and the selection call for.
     pub(crate) fn panel_properties(&mut self, ui: &mut egui::Ui) {
+        // Every slider here is its number field alone, at the right of its line (asked for on
+        // 2026-12-27).
+        let _numbers = crate::theme::OptionsBar::begin();
         let pal = self.pal;
         let tool = self.tool();
         let inf = crate::tools::info(tool);
