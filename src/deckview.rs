@@ -254,11 +254,18 @@ fn to_pos(p: Point) -> Pos2 {
 
 /// A drawing of the Lienzo (`w` × `h` points) through `xf` onto the screen, at `alpha`.
 fn quad(p: &egui::Painter, tex: &egui::TextureHandle, xf: Affine, w: f64, h: f64, alpha: f32) {
+    quad_lit(p, tex, xf, w, h, alpha, 1.0);
+}
+
+/// `quad`, its colours toward black by `bright` (0: black, keeping its shape; 1: as they are).
+fn quad_lit(p: &egui::Painter, tex: &egui::TextureHandle, xf: Affine, w: f64, h: f64, alpha: f32, bright: f32) {
     if alpha <= 0.003 {
         return;
     }
     let mut mesh = egui::Mesh::with_texture(tex.id());
-    let color = Color32::WHITE.gamma_multiply(alpha.clamp(0.0, 1.0));
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round();
+    let v = (a * bright.clamp(0.0, 1.0)).round() as u8;
+    let color = Color32::from_rgba_premultiplied(v, v, v, a as u8);
     for (q, uv) in [((0.0, 0.0), (0.0, 0.0)), ((w, 0.0), (1.0, 0.0)), ((w, h), (1.0, 1.0)), ((0.0, h), (0.0, 1.0))] {
         mesh.vertices.push(egui::epaint::Vertex { pos: to_pos(xf * Point::new(q.0, q.1)), uv: Pos2::new(uv.0, uv.1), color });
     }
@@ -267,8 +274,8 @@ fn quad(p: &egui::Painter, tex: &egui::TextureHandle, xf: Affine, w: f64, h: f64
 }
 
 /// What a layer's effect does at one moment: its change of place (Lienzo units), how much of it
-/// shows, the part of its box uncovered (fractions) and its box.
-pub type LayerNow = (Affine, f32, [f64; 4], kurbo::Rect);
+/// shows, the part of its box uncovered (fractions), its box, and how bright it is (0: black).
+pub type LayerNow = (Affine, f32, [f64; 4], kurbo::Rect, f32);
 
 /// A look drawn through its camera into `rect` with its layers coming in: `fx` says, for a layer,
 /// what its effect does now (none: as it rests).
@@ -278,16 +285,16 @@ pub fn draw_look_fx(p: &egui::Painter, rect: Rect, look: &Look, aspect: f64, t: 
     for (id, lxf, a) in &look.layers {
         let Some((_, tex)) = t.layers.iter().find(|(i, _)| i == id) else { continue };
         match fx(*id) {
-            Some((m, alpha, part, b)) => {
+            Some((m, alpha, part, b, bright)) => {
                 let all = xf * *lxf;
                 if part == [0.0, 0.0, 1.0, 1.0] {
-                    quad(p, tex, all * m, t.w, t.h, a * alpha);
+                    quad_lit(p, tex, all * m, t.w, t.h, a * alpha, bright);
                 } else {
                     // Only the part of its box uncovered so far.
                     let shown = kurbo::Rect::new(b.x0 + b.width() * part[0], b.y0 + b.height() * part[1], b.x0 + b.width() * part[2], b.y0 + b.height() * part[3]);
                     let s = all.transform_rect_bbox(shown);
                     let clip = p.clip_rect().intersect(Rect::from_min_max(Pos2::new(s.x0 as f32, s.y0 as f32), Pos2::new(s.x1 as f32, s.y1 as f32)));
-                    quad(&p.with_clip_rect(clip), tex, all * m, t.w, t.h, a * alpha);
+                    quad_lit(&p.with_clip_rect(clip), tex, all * m, t.w, t.h, a * alpha, bright);
                 }
             }
             None => quad(p, tex, xf * *lxf, t.w, t.h, *a),
@@ -312,6 +319,36 @@ pub fn draw_look(p: &egui::Painter, rect: Rect, look: &Look, aspect: f64, t: &Te
 thread_local! {
     /// The layer the viewer moves and zooms (None: the whole view).
     static CHOSEN: Cell<Option<u64>> = const { Cell::new(None) };
+    /// A view's transition and its layers' effects playing in the viewer just after they were
+    /// chosen (asked for on 2026-12-26): the view, when it started, and whether its transition
+    /// plays first.
+    static PREVIEW: Cell<Option<(usize, f64, bool)>> = const { Cell::new(None) };
+}
+
+/// Plays view `view`'s transition (`with_transition`) and then its layers' effects in the viewer,
+/// from `now`.
+pub fn preview(view: usize, now: f64, with_transition: bool) {
+    PREVIEW.with(|c| c.set(Some((view, now, with_transition))));
+}
+
+/// The view playing in the viewer, when it started and whether with its transition.
+pub fn previewing() -> Option<(usize, f64, bool)> {
+    PREVIEW.with(|c| c.get())
+}
+
+pub fn stop_preview() {
+    PREVIEW.with(|c| c.set(None));
+}
+
+/// What layer `id`'s own effect does `since` seconds after its view came to rest (`list`: the
+/// view's layers with an effect); none for a layer without one.
+pub fn effect_now(list: &[LayerEffect], id: u64, since: f64) -> Option<LayerNow> {
+    let (_, e, delay, secs, b) = list.iter().find(|x| x.0 == id)?;
+    if since < *delay {
+        return Some((Affine::IDENTITY, 0.0, [0.0, 0.0, 1.0, 1.0], *b, 1.0));
+    }
+    let (m, a, part, bright) = e.at((since - delay) / secs.max(0.01), b.center(), b.width(), b.height());
+    Some((m, a, part, *b, bright))
 }
 
 /// The layer chosen in «Capas» (None: the whole view).
@@ -338,6 +375,10 @@ impl App {
     pub(crate) fn deck_viewer_on(&self) -> bool {
         if self.persona != crate::app::Persona::Deck || self.deck_show.is_some() {
             return false;
+        }
+        // A transition or a layer's effect just chosen plays in the view, whatever the tool.
+        if previewing().is_some_and(|(v, ..)| self.deck_sel == Some(v)) {
+            return true;
         }
         match self.tool() {
             crate::tools::Tool::Deck => true,
@@ -378,10 +419,14 @@ impl App {
         let Some(t) = self.deck_texes(ctx, page, 2048.0) else { return };
         let Some(pg) = self.tab().and_then(|tab| tab.doc.pages.get(page)) else { return };
         let look = look_of(&f, pg);
-        // Outside the frame, faintly; inside, as it shows.
+        // Outside the frame, faintly; inside, as it shows (or its transition and its layers'
+        // effects playing, just chosen).
         draw_look(&painter.with_clip_rect(view), frame, &look, d.aspect, &t, 0.28);
         painter.rect_filled(frame, 0.0, crate::deckmore::bg_color(&d));
-        draw_look(&painter.with_clip_rect(frame.intersect(view)), frame, &look, d.aspect, &t, 1.0);
+        let inside = painter.with_clip_rect(frame.intersect(view));
+        if !self.preview_frame(&inside, view, frame, i, &f, pg, &d, &t, &look) {
+            draw_look(&inside, frame, &look, d.aspect, &t, 1.0);
+        }
         painter.rect_stroke(frame, 0.0, egui::Stroke::new(1.5, pal.accent), egui::StrokeKind::Outside);
         let name = if f.name.trim().is_empty() { format!("Vista {}", i + 1) } else { f.name.clone() };
         let what = match self.moved_layer().and_then(|id| pg.layers.iter().find(|l| l.id == id)) {
@@ -389,6 +434,99 @@ impl App {
             None => name,
         };
         painter.text(Pos2::new(frame.left(), frame.top() - 10.0), egui::Align2::LEFT_BOTTOM, what, egui::FontId::proportional(12.5), pal.muted);
+    }
+
+    /// The chosen view's transition (from the view before it) and then its layers' own effects,
+    /// playing in the viewer's `frame` just after one was chosen (asked for on 2026-12-26); false
+    /// when none is playing. A press in `view`, or another view chosen, stops it.
+    #[allow(clippy::too_many_arguments)]
+    fn preview_frame(&self, p: &egui::Painter, view: Rect, frame: Rect, i: usize, f: &DeckFrame, pg: &Page, d: &Deck, t: &Texes, look: &Look) -> bool {
+        let Some((v, t0, with_trans)) = previewing() else { return false };
+        let ctx = p.ctx().clone();
+        let pressed = ctx.input(|x| x.pointer.any_pressed() && x.pointer.interact_pos().is_some_and(|q| view.contains(q)));
+        if v != i || pressed {
+            stop_preview();
+            return false;
+        }
+        // (YADESIGN_PREVIEW_AT: the captures' moment of it, seconds.)
+        let el = std::env::var("YADESIGN_PREVIEW_AT").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or_else(|| (ctx.input(|x| x.time) - t0).max(0.0));
+        let (list, total) = layer_effects(f, pg);
+        let cut = f.transition == Transition::Cut || f.duration <= 0.0;
+        // A moment on the view before, its way here, its layers coming in, and a moment at rest.
+        let lead = if with_trans { 0.35 } else { 0.1 };
+        let way = if with_trans && !cut { f.duration.min(30.0) } else { 0.0 };
+        if el >= lead + way + total + 0.5 {
+            stop_preview();
+            return false;
+        }
+        ctx.request_repaint();
+        if with_trans && el < lead + way {
+            let k = if way > 0.0 { ((el - lead) / way).clamp(0.0, 1.0) } else if el < lead { 0.0 } else { 1.0 };
+            let e = crate::deck::ease(f.ease, k);
+            let n = d.frames.len();
+            let before = if i > 0 { Some(i - 1) } else if d.loops && n > 1 { Some(n - 1) } else { None };
+            let last = self.tab().map(|tab| tab.doc.pages.len().saturating_sub(1)).unwrap_or(0);
+            let page = f.page.min(last);
+            let from_page = before.and_then(|b| d.frames.get(b)).map(|b| b.page.min(last)).unwrap_or(page);
+            // The layers that come in with an effect wait, hidden, till it's there.
+            let hidden = |id: u64| -> Option<LayerNow> { list.iter().find(|x| x.0 == id).map(|x| (Affine::IDENTITY, 0.0, [0.0, 0.0, 1.0, 1.0], x.4, 1.0)) };
+            if f.transition.camera() && from_page == page {
+                // The camera flies over the Lienzo (from the whole Lienzo before the first view).
+                let (from_cam, from_look) = match before.and_then(|b| d.frames.get(b)) {
+                    Some(b) => (Cam::of(b), look_of(b, pg)),
+                    None => {
+                        let whole = DeckFrame { cx: pg.w / 2.0, cy: pg.h / 2.0, w: fit_width(pg, d.aspect), ..Default::default() };
+                        (Cam::of(&whole), look_of(&whole, pg))
+                    }
+                };
+                let cam = Cam::lerp(from_cam, Cam::of(f), e, if f.transition == Transition::Flight { f.zoom } else { 0.0 });
+                draw_look_fx(p, frame, &lerp_look(&from_look, look, cam, e), d.aspect, t, &hidden);
+            } else {
+                // The pictures of the two views (only the background before the first one).
+                let ppp = ctx.pixels_per_point();
+                let (pw, ph) = ((frame.width() * ppp).max(2.0) as u32, (frame.height() * ppp).max(2.0) as u32);
+                let from = self.preview_picture(&ctx, d, before, pw, ph, false);
+                let to = self.preview_picture(&ctx, d, Some(i), pw, ph, !list.is_empty());
+                if let (Some(a), Some(b)) = (from, to) {
+                    draw_transition(p, frame, f.transition, k as f32, e as f32, &a, &b);
+                }
+            }
+            return true;
+        }
+        // Its layers coming in, one after another; then at rest.
+        let since = el - lead - way;
+        if since < total {
+            draw_look_fx(p, frame, look, d.aspect, t, &|id| effect_now(&list, id, since));
+        } else {
+            draw_look(p, frame, look, d.aspect, t, 1.0);
+        }
+        true
+    }
+
+    /// View `i` drawn whole, `pw` × `ph` pixels, for the viewer's preview (none: the
+    /// presentation's background alone), kept while the document stays as it is; `skip` leaves
+    /// out the layers that come in with an effect of their own.
+    fn preview_picture(&self, ctx: &egui::Context, d: &Deck, i: Option<usize>, pw: u32, ph: u32, skip: bool) -> Option<egui::TextureHandle> {
+        let rev = self.tab()?.rev;
+        let key = egui::Id::unique(("deck-preview-picture", self.active, i, pw, ph, skip));
+        if let Some((r, tex)) = ctx.data(|x| x.get_temp::<(u64, egui::TextureHandle)>(key)) {
+            if r == rev {
+                return Some(tex);
+            }
+        }
+        let pm = match i {
+            Some(i) => self.deck_compose_with(d, d.frames.get(i)?, pw, ph, skip)?,
+            None => {
+                let mut pm = tiny_skia::Pixmap::new(pw.max(2), ph.max(2))?;
+                let c = d.background;
+                pm.fill(tiny_skia::Color::from_rgba8((c.r * 255.0) as u8, (c.g * 255.0) as u8, (c.b * 255.0) as u8, 255));
+                pm
+            }
+        };
+        let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+        let tex = ctx.load_texture(format!("deck-preview-{}-{skip}", i.map_or(-1, |i| i as i64)), img, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|x| x.insert_temp(key, (rev, tex.clone())));
+        Some(tex)
     }
 
     /// A press in the viewer (the Vistas tool and Mano): a drag moves the layer chosen in «Capas»
@@ -607,7 +745,7 @@ impl App {
                 let cur = now.map(|(id, shown)| f.layer(id, shown).effect).unwrap_or_default();
                 let mut picked = None;
                 crate::theme::combo("deck-layer-fx").width((ui.available_width() - 4.0).max(110.0)).height(460.0).selected_text(cur.name()).show_ui(ui, |ui| {
-                    for (k, fx) in crate::deck::LayerFx::ALL.iter().enumerate() {
+                    for (k, fx) in crate::deck::LayerFx::LISTED.iter().enumerate() {
                         if k == 1 {
                             ui.separator();
                         }
@@ -620,6 +758,12 @@ impl App {
                 .on_hover_text("Cómo entra la capa elegida al mostrarse la vista,\naparte de la transición de la vista");
                 if let (Some(fx), Some((id, shown))) = (picked, now) {
                     f.layer_mut(id, shown).effect = fx;
+                    // Chosen, the view's layers come in with their effects in the view (asked
+                    // for on 2026-12-26).
+                    if !fx.is_none() {
+                        preview(i, ui.ctx().input(|x| x.time), false);
+                        ui.ctx().request_repaint();
+                    }
                 }
             });
             // How long the chosen layer's effect lasts, right under it (asked for on 2026-12-26).

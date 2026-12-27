@@ -241,16 +241,13 @@ const EYEDROPPER: Group = Group { name: "Cuentagotas", tools: &[Tool::Eyedropper
 // 6 — Pages, and cutting: crop, knife, eraser, silhouette (contour) and blend.
 const PAGES: Group = Group { name: "Lienzo", tools: &[Tool::PageTool] };
 const CUT: Group = Group { name: "Cortar", tools: &[Tool::Crop, Tool::Knife, Tool::VEraser, Tool::Contour, Tool::Blend, Tool::OnPath] };
-// 7 — Pixels.
-const MARQUEE: Group = Group { name: "Selección de píxeles", tools: &[Tool::MarqueeRect, Tool::MarqueeEllipse] };
-const LASSO: Group = Group { name: "Lazo (mano alzada)", tools: &[Tool::Lasso, Tool::PolyLasso] };
-const WAND: Group = Group { name: "Varita mágica", tools: &[Tool::Wand] };
-const BRUSH: Group = Group { name: "Pincel", tools: &[Tool::Brush, Tool::PixelPencil, Tool::Eraser] };
+// 7 — Pixels (nested as the person asked on 2026-12-26): the marquees with the lassos and the
+// magic wand; the brush, pencil and eraser with the paint bucket; blurring, smudging and
+// sharpening with the tone tools (dodge, burn, sponge, solarize).
+const MARQUEE: Group = Group { name: "Selección de píxeles", tools: &[Tool::MarqueeRect, Tool::MarqueeEllipse, Tool::Lasso, Tool::PolyLasso, Tool::Wand] };
+const BRUSH: Group = Group { name: "Pincel", tools: &[Tool::Brush, Tool::PixelPencil, Tool::Eraser, Tool::Bucket] };
 const CLONE: Group = Group { name: "Clonar y corregir", tools: &[Tool::Clone, Tool::Heal] };
-const RETOUCH: Group = Group { name: "Difuminar", tools: &[Tool::Blur, Tool::Smudge, Tool::Sharpen] };
-const TONE: Group = Group { name: "Tono y solarizar", tools: &[Tool::Dodge, Tool::Burn, Tool::Sponge, Tool::Solarize] };
-// The gradient and the eyedropper are in «Relleno interactivo», which every studio has.
-const FILL_PIXEL: Group = Group { name: "Bote de pintura", tools: &[Tool::Bucket] };
+const RETOUCH: Group = Group { name: "Retoque", tools: &[Tool::Blur, Tool::Smudge, Tool::Sharpen, Tool::Dodge, Tool::Burn, Tool::Sponge, Tool::Solarize] };
 // 8 — View.
 // The hand and the zoom on one button.
 const VIEW: Group = Group { name: "Mano", tools: &[Tool::Hand, Tool::Zoom] };
@@ -373,7 +370,7 @@ pub fn groups_for(p: Persona) -> Vec<Option<&'static Group>> {
     match p {
         Persona::Vector => common(false).into_iter().chain(view).collect(),
         Persona::Layout => common(true).into_iter().chain(view).collect(),
-        Persona::Pixel => common(false).into_iter().chain([None, Some(&MARQUEE), Some(&LASSO), Some(&WAND), Some(&BRUSH), Some(&CLONE), Some(&RETOUCH), Some(&TONE), Some(&FILL_PIXEL)]).chain(view).collect(),
+        Persona::Pixel => common(false).into_iter().chain([None, Some(&MARQUEE), Some(&BRUSH), Some(&CLONE), Some(&RETOUCH)]).chain(view).collect(),
         Persona::Trace => own(&[&TRACE]),
         // Graph: the diagram and link tools (whole diagrams chosen with the selection, as in Draw).
         Persona::Graph => own(&[&DIAGRAM, &LINK]),
@@ -384,8 +381,9 @@ pub fn groups_for(p: Persona) -> Vec<Option<&'static Group>> {
         Persona::Pack => own(&[&PACK]),
         // Stitch: the stitch tool; the shared tools draw what's embroidered.
         Persona::Stitch => own(&[&STITCH]),
-        // Code: codes of every kind, with a preview.
-        Persona::Code => own(&[&CODE]),
+        // Code: three buttons only (asked for on 2026-12-26): Selección, Código, and Mano with
+        // Zoom.
+        Persona::Code => vec![Some(&MOVE), None, Some(&CODE), None, Some(&VIEW)],
         Persona::Math => own(&[&FORMULA]),
         Persona::Ai => own(&[]),
         // Font: Draw's own tools, cutting and dimensions included, and the Lienzo (a glyph's
@@ -491,11 +489,15 @@ pub struct BrushSettings {
     pub flow: f32,
     pub spacing: f32,
     pub strength: f32,
+    /// The paper's grain showing through the paint (0: none; chalk, charcoal, pastel…).
+    pub grain: f32,
+    /// How far each dab strays from the line, a share of the brush's size (spray, dry brush).
+    pub scatter: f32,
 }
 
 impl Default for BrushSettings {
     fn default() -> Self {
-        BrushSettings { size: 48.0, hardness: 0.6, opacity: 1.0, flow: 0.85, spacing: 0.12, strength: 0.5 }
+        BrushSettings { size: 48.0, hardness: 0.6, opacity: 1.0, flow: 0.85, spacing: 0.12, strength: 0.5, grain: 0.0, scatter: 0.0 }
     }
 }
 

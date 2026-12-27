@@ -210,6 +210,7 @@ mod pedidos1224;
 pub mod anchors;
 pub mod framescale;
 mod pedidos1226;
+mod pedidos1226b;
 mod presetfield;
 mod richedit;
 mod richruns;

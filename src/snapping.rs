@@ -23,14 +23,19 @@ pub struct SnapOpts {
     pub corners: bool,
     pub mids: bool,
     pub centers: bool,
-    /// Paths: anywhere on them, where two cross, corner nodes, smooth nodes, the middle of
-    /// straight stretches and each shape's own centre.
+    /// Paths: anywhere on them, where two cross, their nodes by kind (cúspide, suavizado,
+    /// simétrico: the three kinds of node YA! Design draws; 2026-12-26), the middle of straight
+    /// stretches and each shape's own centre.
     pub paths: bool,
     pub crossings: bool,
+    /// Nodos de cúspide.
     pub nodes: bool,
+    /// Nodos suavizados.
     pub smooth: bool,
     pub line_mids: bool,
     pub obj_mids: bool,
+    /// Nodos simétricos.
+    pub symmetric: bool,
     /// Other points: the selection's centre of turn; text baselines and where text starts.
     pub rot_centers: bool,
     pub baselines: bool,
@@ -77,6 +82,7 @@ impl Default for SnapOpts {
             smooth: true,
             line_mids: false,
             obj_mids: false,
+            symmetric: true,
             rot_centers: false,
             baselines: false,
             page: true,
@@ -111,27 +117,33 @@ const fn item(name: &'static str, help: &'static str, group: usize) -> SnapItem 
 }
 
 impl SnapOpts {
-    /// Nothing snaps (a start for choosing a few).
+    /// Nothing snaps (a start for choosing a few): every kind off but «Puntos enteros» and
+    /// «Mostrar el ajuste».
     pub fn none() -> SnapOpts {
         let mut o = SnapOpts::default();
-        for i in 0..Self::ITEMS.len() - 2 {
+        for i in (0..Self::ITEMS.len()).filter(|i| !matches!(*i, 24 | 25)) {
             o.set(i, false);
         }
         o
     }
+    /// The options in the order the magnet's lists show them: «Nodos simétricos» (the last one
+    /// added) right after the other two kinds of node.
+    pub fn order() -> impl Iterator<Item = usize> {
+        (0..=7).chain([26]).chain(8..=25)
+    }
 
     /// The groups of the advanced list.
     pub const GROUPS: [&'static str; 9] = ["Cajas", "Nodos y trazados", "Otros puntos", "Lienzo", "Alineación y distribución", "Líneas", "Máscaras y recortes", "Precisión", ""];
-    /// Every option, in the advanced list's order (by index).
-    pub const ITEMS: [SnapItem; 26] = [
+    /// Every option, by index (the lists show them in `order()`).
+    pub const ITEMS: [SnapItem; 27] = [
         item("Bordes", "Los lados de la caja de cada objeto", 0),
         item("Esquinas", "Las esquinas de la caja de cada objeto", 0),
         item("Puntos medios de los bordes", "El centro de cada lado de la caja de los objetos", 0),
         item("Centros", "El centro de la caja de cada objeto", 0),
         item("Trazados", "Cualquier punto de los trazados de los objetos", 1),
         item("Intersecciones", "Donde se cruzan dos trazados", 1),
-        item("Nodos de esquina", "Los nodos donde el trazado hace esquina", 1),
-        item("Nodos suaves", "Los nodos donde el trazado sigue curvo, sin esquina", 1),
+        item("Nodos de cúspide", "Los nodos de cúspide: el trazado cambia de dirección en ellos, sus manejadores van cada uno por su lado", 1),
+        item("Nodos suavizados", "Los nodos suavizados: sus manejadores en línea, cada uno con su largo", 1),
         item("Puntos medios de las líneas", "El centro de cada tramo recto de los trazados", 1),
         item("Centros de las formas", "El centro de la forma de cada objeto (su centroide)", 1),
         item("Centros de giro", "El punto central de la selección, sobre el que gira", 2),
@@ -150,6 +162,7 @@ impl SnapOpts {
         item("Recortes", "Los trazados de las máscaras de recorte", 6),
         item("Puntos enteros (píxeles)", "Lo que no se ajusta a nada cae en puntos enteros, o en los píxeles de un documento de píxeles", 7),
         item("Mostrar el ajuste", "Señala el punto o la línea donde se ajusta y qué es", 7),
+        item("Nodos simétricos", "Los nodos simétricos: sus manejadores en línea y del mismo largo", 1),
     ];
     /// The blocks: the groups (but the last, empty one), each with a checkbox that turns all its
     /// kinds on or off at once; the simple list shows them alone, the advanced one with their
@@ -182,6 +195,7 @@ impl SnapOpts {
             22 => &mut self.masks,
             23 => &mut self.clips,
             24 => &mut self.pixels,
+            26 => &mut self.symmetric,
             _ => &mut self.show,
         }
     }
@@ -308,7 +322,8 @@ pub fn option_checks(fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
     };
     let tri = add_shape(&mut tab, "T", corners(&[[40.0, 250.0], [120.0, 250.0], [40.0, 290.0]], true), Paint::Solid(Rgba::hex(0xF5C2A9)), StrokeStyle::default(), Xf::default());
     add_shape(&mut tab, "L", corners(&[[220.0, 40.0], [380.0, 40.0]], false), Paint::None, ink.clone(), Xf::default());
-    let smooth = VPath { subs: vec![SubPath { nodes: vec![PNode::corner(220.0, 80.0), PNode { p: [300.0, 90.0], cin: [270.0, 90.0], cout: [330.0, 90.0], smooth: true, sym: true, connector: false }, PNode::corner(380.0, 80.0)], closed: false }] };
+    // (A suavizado node: its handles in line, each its own length.)
+    let smooth = VPath { subs: vec![SubPath { nodes: vec![PNode::corner(220.0, 80.0), PNode { p: [300.0, 90.0], cin: [280.0, 90.0], cout: [330.0, 90.0], smooth: true, sym: false, connector: false }, PNode::corner(380.0, 80.0)], closed: false }] };
     add_shape(&mut tab, "S", smooth, Paint::None, ink.clone(), Xf::default());
     add_shape(&mut tab, "H", corners(&[[230.0, 200.0], [370.0, 200.0]], false), Paint::None, ink.clone(), Xf::default());
     // Two squares in a row (for equal distances), up at the top.
@@ -380,8 +395,10 @@ pub fn option_checks(fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
     results.push(("Trazados (sobre la curva misma y en todos los lados, el que cierra también)", circle_ok && sides_ok && !snap_targets(&tab, 0, &[], &SnapOpts::none(), true).snap(on_circle, 6.0, None).snapped()));
     let cross = ring_meets(kurbo::Line::new((200.0, 200.0), (400.0, 200.0)), Point::new(300.0 - 1200f64.sqrt(), 200.0));
     results.push(case("Intersecciones (exactas en la curva)", 5, cross + Vec2::new(1.0, 1.2), None, cross, SnapKind::Crossing));
-    results.push(case("Nodos de esquina", 6, Point::new(101.5, 98.5), None, Point::new(100.0, 100.0), SnapKind::Cusp));
-    results.push(case("Nodos suaves", 7, Point::new(301.5, 91.5), None, Point::new(300.0, 90.0), SnapKind::Smooth));
+    results.push(case("Nodos de cúspide", 6, Point::new(101.5, 98.5), None, Point::new(100.0, 100.0), SnapKind::Cusp));
+    results.push(case("Nodos suavizados", 7, Point::new(301.5, 91.5), None, Point::new(300.0, 90.0), SnapKind::Smooth));
+    // The circle's nodes: their handles in line and as long as each other.
+    results.push(case("Nodos simétricos", 26, Point::new(341.5, 221.5), None, Point::new(340.0, 220.0), SnapKind::Symmetric));
     results.push(case("Puntos medios de las líneas", 8, Point::new(301.5, 41.5), None, Point::new(300.0, 40.0), SnapKind::LineMid));
     let h = hit(9, &[], Point::new(68.0, 265.0), None);
     results.push(("Centros de las formas (el centroide del triángulo)", h.kind == Some(SnapKind::ShapeMid) && (h.at - Point::new(200.0 / 3.0, 790.0 / 3.0)).hypot() < 1e-6));
@@ -413,10 +430,10 @@ pub fn option_checks(fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
     // the objects left out, the moving one too) gone.
     let mut t = snap_targets(&tab, 0, &[r], &only(18), true);
     let stale = t.snap(Point::new(350.0, 101.5), 6.0, None).snapped();
-    t.own_nodes(&[(Point::new(123.0, 45.0), false)], false);
+    t.own_nodes(&[(Point::new(123.0, 45.0), NODE_CUSP)], false);
     let h = t.snap(Point::new(10.0, 46.5), 6.0, None);
     let mut tn = snap_targets(&tab, 0, &[r], &only(6), true);
-    tn.own_nodes(&[(Point::new(123.0, 45.0), false)], true);
+    tn.own_nodes(&[(Point::new(123.0, 45.0), NODE_CUSP)], true);
     let hn = tn.snap(Point::new(124.0, 46.0), 6.0, None);
     results.push(("Nodos del mismo trazado (los que no se mueven; también como nodos)", !stale && h.kind == Some(SnapKind::SamePath) && (h.at.y - 45.0).abs() < 1e-9 && hn.kind == Some(SnapKind::Cusp) && near(hn.at, Point::new(123.0, 45.0))));
     // Equal distances: a box 20 wide one point too far from the second square in the row.
@@ -460,6 +477,7 @@ pub enum SnapKind {
     Crossing,
     Cusp,
     Smooth,
+    Symmetric,
     LineMid,
     ShapeMid,
     Pivot,
@@ -488,8 +506,9 @@ impl SnapKind {
             SnapKind::Center => "Centro",
             SnapKind::Path => "Trazado",
             SnapKind::Crossing => "Intersección",
-            SnapKind::Cusp => "Nodo de esquina",
-            SnapKind::Smooth => "Nodo suave",
+            SnapKind::Cusp => "Nodo de cúspide",
+            SnapKind::Smooth => "Nodo suavizado",
+            SnapKind::Symmetric => "Nodo simétrico",
             SnapKind::LineMid => "Punto medio de la línea",
             SnapKind::ShapeMid => "Centro de la forma",
             SnapKind::Pivot => "Centro de giro",
@@ -568,9 +587,37 @@ pub struct SnapTargets {
     slants: Vec<(Point, Vec2)>,
 }
 
-/// The nodes of an outline with whether each is smooth (its two tangents in line), and the
-/// middle of each straight stretch.
-fn outline_points(b: &kurbo::BezPath, nodes: &mut Vec<(Point, bool)>, line_mids: &mut Vec<Point>) {
+/// A node's kind for snapping: cúspide (its handles each their own way).
+pub const NODE_CUSP: u8 = 0;
+/// Suavizado: its handles in line, each its own length.
+pub const NODE_SMOOTH: u8 = 1;
+/// Simétrico: its handles in line and as long as each other.
+pub const NODE_SYM: u8 = 2;
+
+/// A path node's kind for snapping, as YA! Design draws it.
+pub fn node_class(nd: &PNode) -> u8 {
+    if !nd.smooth && !nd.connector {
+        NODE_CUSP
+    } else if nd.sym {
+        NODE_SYM
+    } else {
+        NODE_SMOOTH
+    }
+}
+
+/// The snap kind of a node of kind `c`.
+fn node_kind(c: u8) -> SnapKind {
+    match c {
+        NODE_SYM => SnapKind::Symmetric,
+        NODE_SMOOTH => SnapKind::Smooth,
+        _ => SnapKind::Cusp,
+    }
+}
+
+/// The nodes of an outline with their kind (cúspide; suavizado: its two tangents in line;
+/// simétrico: in line and its two handles as long as each other, on curves), and the middle of
+/// each straight stretch.
+fn outline_points(b: &kurbo::BezPath, nodes: &mut Vec<(Point, u8)>, line_mids: &mut Vec<Point>) {
     let mut segs: Vec<kurbo::PathSeg> = vec![];
     let mut sub_starts: Vec<usize> = vec![];
     let mut closed: Vec<bool> = vec![];
@@ -623,14 +670,28 @@ fn outline_points(b: &kurbo::BezPath, nodes: &mut Vec<(Point, bool)>, line_mids:
             // The node at the start of this segment: smooth when the one before leads into it in
             // line (an open path's first node is a corner).
             let prev = if i > 0 { Some(&segs[s0 + i - 1]) } else if closed { Some(&segs[s1 - 1]) } else { None };
-            let sm = prev.is_some_and(|p| smooth(tangent_in(p), tangent_out(s)));
-            nodes.push((start, sm));
+            let class = match prev {
+                Some(p) if smooth(tangent_in(p), tangent_out(s)) => {
+                    // Simétrico: curves on both sides with handles as long as each other.
+                    let handles = match (p, s) {
+                        (kurbo::PathSeg::Cubic(a), kurbo::PathSeg::Cubic(b)) => Some((a.p3.distance(a.p2), b.p1.distance(b.p0))),
+                        (kurbo::PathSeg::Quad(a), kurbo::PathSeg::Quad(b)) => Some((a.p2.distance(a.p1), b.p1.distance(b.p0))),
+                        _ => None,
+                    };
+                    match handles {
+                        Some((hin, hout)) if hin > 1e-9 && hout > 1e-9 && (hin - hout).abs() <= 0.02 * hin.max(hout) => NODE_SYM,
+                        _ => NODE_SMOOTH,
+                    }
+                }
+                _ => NODE_CUSP,
+            };
+            nodes.push((start, class));
             if let kurbo::PathSeg::Line(l) = s {
                 line_mids.push(l.p0.midpoint(l.p1));
             }
         }
         if !closed {
-            nodes.push((segs[s1 - 1].eval(1.0), false));
+            nodes.push((segs[s1 - 1].eval(1.0), NODE_CUSP));
         }
     }
 }
@@ -778,12 +839,20 @@ pub fn snap_targets(tab: &DocTab, page: usize, skip: &[u64], o: &SnapOpts, grid_
                 if clip && !o.clips {
                     continue;
                 }
-                let (pk_cusp, pk_smooth, pk_path) = if clip { (SnapKind::Clip, SnapKind::Clip, SnapKind::Clip) } else { (SnapKind::Cusp, SnapKind::Smooth, SnapKind::Path) };
-                if o.nodes || o.smooth || o.line_mids || o.align {
+                let pk_path = if clip { SnapKind::Clip } else { SnapKind::Path };
+                if o.nodes || o.smooth || o.symmetric || o.line_mids || o.align {
                     let (mut ns, mut mids) = (vec![], vec![]);
                     outline_points(&out, &mut ns, &mut mids);
-                    for (q, sm) in ns {
-                        obj_pts.push((q, if sm { pk_smooth } else { pk_cusp }));
+                    // A path's nodes by the kind it was drawn with (cúspide, suavizado,
+                    // simétrico); a figure's, by its outline's shape.
+                    if let Kind::Shape(ShapeData { geom: Geom::Path(vp), xf, .. }) = &n.kind {
+                        if !n.vfx.warps() {
+                            let a = xf.a();
+                            ns = vp.subs.iter().flat_map(|sp| sp.nodes.iter()).map(|nd| (a * Point::new(nd.p[0], nd.p[1]), node_class(nd))).collect();
+                        }
+                    }
+                    for (q, class) in ns {
+                        obj_pts.push((q, if clip { SnapKind::Clip } else { node_kind(class) }));
                     }
                     if o.line_mids {
                         obj_pts.extend(mids.into_iter().map(|q| (q, SnapKind::LineMid)));
@@ -847,6 +916,7 @@ pub fn snap_targets(tab: &DocTab, page: usize, skip: &[u64], o: &SnapOpts, grid_
         let wanted = match k {
             SnapKind::Cusp => o.nodes,
             SnapKind::Smooth => o.smooth,
+            SnapKind::Symmetric => o.symmetric,
             _ => true,
         };
         if wanted {
@@ -957,11 +1027,42 @@ impl SnapTargets {
     /// whether each is smooth): with «Nodos del mismo trazado», lines across and down through
     /// them; with `points`, also points to snap to, as other paths' nodes are (a path being
     /// edited is left out of the targets, the nodes that move with it).
-    pub fn own_nodes(&mut self, nodes: &[(Point, bool)], points: bool) {
-        for (q, smooth) in nodes.iter().take(4000) {
-            if points && ((*smooth && self.on.smooth) || (!*smooth && self.on.nodes)) {
+    /// A guide being moved (2026-12-26): where a vertical one (`across`: its x) or a horizontal one
+    /// (its y) at `v` snaps — the lines across or down that snap (edges, margins, other guides,
+    /// the grid's lines) and the points that snap (nodes of every kind, corners, centres…), the
+    /// nearest within `tol`, leaving out `own` (where the guide is now). The place and what it is.
+    pub fn snap_axis(&self, across: bool, v: f64, tol: f64, own: f64) -> Option<(f64, SnapKind)> {
+        let mut best: Option<(f64, SnapKind, f64)> = None;
+        let mut consider = |c: f64, k: SnapKind| {
+            let d = (c - v).abs();
+            if d <= tol && (c - own).abs() > 1e-9 && best.is_none_or(|b| d < b.2) {
+                best = Some((c, k, d));
+            }
+        };
+        let (lines, kinds) = if across { (&self.xs, &self.xk) } else { (&self.ys, &self.yk) };
+        for (i, c) in lines.iter().enumerate() {
+            consider(*c, kinds.get(i).copied().unwrap_or(SnapKind::Guide));
+        }
+        for (i, q) in self.pts.iter().enumerate() {
+            consider(if across { q.x } else { q.y }, self.pk.get(i).copied().unwrap_or(SnapKind::Cusp));
+        }
+        if let Some((step, zero)) = self.grid.filter(|_| self.grid_lines || self.grid_pts) {
+            let z = if across { zero.x } else { zero.y };
+            consider(z + ((v - z) / step).round() * step, SnapKind::GridLine);
+        }
+        best.map(|(c, k, _)| (c, k))
+    }
+
+    pub fn own_nodes(&mut self, nodes: &[(Point, u8)], points: bool) {
+        for (q, class) in nodes.iter().take(4000) {
+            let on = match *class {
+                NODE_SYM => self.on.symmetric,
+                NODE_SMOOTH => self.on.smooth,
+                _ => self.on.nodes,
+            };
+            if points && on {
                 self.pts.push(*q);
-                self.pk.push(if *smooth { SnapKind::Smooth } else { SnapKind::Cusp });
+                self.pk.push(node_kind(*class));
             }
             if self.on.align_self {
                 self.xs.push(q.x);
@@ -1398,13 +1499,13 @@ pub(crate) static SHOWN: std::sync::Mutex<Option<(String, egui::Pos2)>> = std::s
 
 /// The nodes of the path the Pen is drawing on page `page` (page units, and whether each is
 /// smooth).
-fn pen_nodes(tab: &DocTab, page: usize) -> Option<Vec<(Point, bool)>> {
+fn pen_nodes(tab: &DocTab, page: usize) -> Option<Vec<(Point, u8)>> {
     let id = tab.pen?;
     if tab.page_of(id)? != page {
         return None;
     }
     let Some(Node { kind: Kind::Shape(ShapeData { geom: Geom::Path(p), xf, .. }), .. }) = tab.doc.get(id) else { return None };
-    Some(p.subs.iter().flat_map(|s| s.nodes.iter()).map(|nd| (xf.a() * Point::new(nd.p[0], nd.p[1]), nd.smooth)).collect())
+    Some(p.subs.iter().flat_map(|s| s.nodes.iter()).map(|nd| (xf.a() * Point::new(nd.p[0], nd.p[1]), node_class(nd))).collect())
 }
 
 /// The last node of the path the Pen is drawing (its page, and where it is there): its next
@@ -1468,11 +1569,11 @@ impl crate::app::App {
             let o = self.settings.snap_to;
             let mut t = snap_targets(tab, page, &[node], &o, self.settings.grid);
             let (path, xf) = crate::pennodes::path_of(tab.doc.get(node)?)?;
-            let mut own: Vec<(Point, bool)> = vec![];
+            let mut own: Vec<(Point, u8)> = vec![];
             for (s, sub) in path.subs.iter().enumerate() {
                 for (i, nd) in sub.nodes.iter().enumerate() {
                     if !moving.contains(&(s, i)) {
-                        own.push((xf * Point::new(nd.p[0], nd.p[1]), nd.smooth));
+                        own.push((xf * Point::new(nd.p[0], nd.p[1]), node_class(nd)));
                     }
                 }
             }

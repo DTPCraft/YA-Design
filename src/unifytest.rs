@@ -33,6 +33,12 @@ pub fn selftest_checks(_fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
             out.push((format!("Deck: solo Selección, Vistas, Mano y Zoom ({:?})", tools.iter().map(|t| info(*t).name).collect::<Vec<_>>()), ok));
             continue;
         }
+        // Code too (asked for on 2026-12-26): Selección, Código, and Mano with Zoom.
+        if p == Persona::Code {
+            let ok = tools == [Tool::Move, Tool::Code, Tool::Hand, Tool::Zoom];
+            out.push((format!("Code: solo Selección, Código, Mano y Zoom ({:?})", tools.iter().map(|t| info(*t).name).collect::<Vec<_>>()), ok));
+            continue;
+        }
         let missing: Vec<&str> = needed.iter().chain(FORMS.tools.iter()).filter(|t| !tools.contains(t)).map(|t| info(*t).name).collect();
         let names: Vec<&str> = groups_for(p).into_iter().flatten().map(|g| g.name).collect();
         let mine: Vec<&str> = names.iter().copied().filter(|n| shared.contains(n)).collect();

@@ -557,12 +557,23 @@ impl App {
                     let (q, _) = crate::tools::snap_point(tab, page, p, tol, &[]);
                     cur.moved_to(cur.center() + (q - grab))
                 } else {
-                    // It snaps to everything else that snaps (not to itself).
-                    let (xs, ys) = crate::tools::snap_lines(tab, page, &[]);
+                    // It snaps as everything else does (2026-12-26): to what the magnet's list has
+                    // on — edges, margins, other guides, the grid, and the nodes of every kind,
+                    // corners and centres — not to itself, nor with ⌘ or «Ajustar» off; and it
+                    // shows where, and to what.
                     let raw = if cur.vertical { p.x } else { p.y };
-                    let pos = (if cur.vertical { xs } else { ys }).into_iter().filter(|c| (c - cur.pos).abs() > 1e-9 && (c - raw).abs() <= tol).min_by(|a, b| (a - raw).abs().total_cmp(&(b - raw).abs())).unwrap_or(raw);
+                    let o = self.settings.snap_to;
+                    let tolv = o.radius as f64 / tab.zoom;
+                    let snapping = self.settings.snap && !mods.command;
+                    let targets = crate::snapping::snap_targets(tab, page, &[], &o, self.settings.grid);
+                    let found = snapping.then(|| targets.snap_axis(cur.vertical, raw, tolv, cur.pos)).flatten();
+                    let pos = found.map(|(v, _)| v).unwrap_or(raw);
+                    let mut hit = found.map(|(v, k)| crate::snapping::SnapHit { at: if cur.vertical { kurbo::Point::new(v, p.y) } else { kurbo::Point::new(p.x, v) }, lines: vec![(cur.vertical, v)], node: None, kind: Some(k), kind2: None });
                     // Artistic text's box edges and baselines too, shown (src/selbox.rs).
-                    let (pos, hit) = crate::selbox::guide_onto_text(tab, page, cur.vertical, raw, pos, tol);
+                    let (pos, text_hit) = crate::selbox::guide_onto_text(tab, page, cur.vertical, raw, pos, tol);
+                    if text_hit.is_some() {
+                        hit = text_hit;
+                    }
                     shown = hit;
                     Guide { pos, ..cur }
                 };

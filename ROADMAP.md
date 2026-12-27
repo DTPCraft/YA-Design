@@ -989,6 +989,45 @@ Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
   bibliotecas propias (vendor/) y egui salen de la caché en lugar de compilarse en cada envío
   (packaging/vendor-outside.sh); la caché se guarda aunque falle un paso posterior.
 
+## Pedidos del 26 de diciembre de 2026, segunda tanda (hechos el mismo día)
+
+- «Crear contornos» de un objeto deformado: cada tramo se ajusta con el menor número de curvas
+  Bézier que lo siguen a una centésima de punto (antes se partía en mitades), así quedan menos
+  nodos; comprobado con las 15 deformaciones en rectángulos, elipses y texto («Arco inferior»…).
+- Página web de Deck, «Control»: la barra de arriba pasa bajo la vista actual en dos filas: el
+  nombre de la vista, el reloj, «Pausar» (detiene el reloj y el avance automático; «Continuar» lo
+  sigue) y «Reiniciar reloj»; debajo «Anterior», «Siguiente», «Abrir presentación» (en una línea,
+  con el botón más ancho), «Pantalla completa» y «Terminar» (cierra la presentación y para el
+  reloj).
+- Deck: al elegir una transición para una vista, o un efecto para una capa de «Capas», la vista
+  lo reproduce (la transición desde la vista anterior y luego las capas con sus efectos);
+  cualquier clic en ella lo detiene.
+- Deck: efectos de capa «Fundido» y «Fundido a negro» (justo tras «Aparecer»), también en la
+  presentación y en la página web.
+- Las guías se ajustan (snapping) a lo mismo que el Lienzo (bordes, nodos, cuadrícula…) y muestran
+  dónde se ajustaron.
+- Ajustes: en «Avanzado» › «Nodos y trazados», «Nodos de cúspide», «Nodos suavizados» y «Nodos
+  simétricos» en lugar de «Nodos de esquina» y «Nodos suaves»; guías y objetos se ajustan a cada
+  tipo de nodo marcado.
+- Un objeto, gráfico o imagen anclado con su párrafo se elige como texto con la herramienta Texto
+  (se resalta entero) y recibe las opciones de párrafo: alineación, espacio antes y después…
+- Un objeto anclado a una caja de texto con ajuste de texto lo conserva al llevar la caja a otro
+  Lienzo (antes había que volver a elegirlo).
+- Herramienta Texto: sigue elegida al escribir en texto artístico o de párrafo (también tras un
+  doble clic); un clic en un texto lo edita y un clic fuera termina la edición.
+- Code: la vista previa cambia al elegir otro tipo de código; su barra de herramientas solo tiene
+  Selección, Código y Mano (con Zoom dentro).
+- Pixel, «Pinceles»: diez pinceles nuevos que siguen la presión del lápiz (Pluma de tinta, Pincel
+  de tinta, Acuarela, Óleo, Carboncillo, Pastel, Grafito, Crayón, Pincel seco y Aerosol), con grano
+  de papel y dispersión; sus campos (Tamaño, Dureza, Opacidad, Flujo, Espaciado) y los de «Presión
+  del lápiz» (Mínimo, Sensibilidad) son campos numéricos sin deslizador.
+- Pixel, opciones de Pincel, Lápiz de píxeles, Borrador, Tampón de clonar, Pincel corrector,
+  Desenfocar, Dedo, Enfocar, Sobreexponer, Subexponer, Esponja y Solarizar: Tamaño y Dureza en una
+  línea, Opacidad y Flujo en la siguiente, sin los campos de color (tampoco en Bote de pintura).
+- Pixel, herramientas anidadas: Bote de pintura con Pincel, Lápiz de píxeles y Borrador; Lazo,
+  Lazo poligonal y Varita mágica con los marcos rectangular y elíptico; Sobreexponer, Subexponer,
+  Esponja y Solarizar con Desenfocar, Dedo y Enfocar.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

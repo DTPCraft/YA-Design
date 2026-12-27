@@ -94,6 +94,35 @@ pub struct BrushParams {
     /// Pen pressure (src/pressure.rs): the dabs' size and opacity along this run; None, as the
     /// brush says.
     pub pen: Option<PenRun>,
+    /// The paper's grain showing through (0..1): chalk, charcoal, pastel, dry brush.
+    pub grain: f32,
+    /// How far each dab strays from the line, a share of the size (0..1): spray, dry brush.
+    pub scatter: f32,
+}
+
+/// A number in 0..1 from two whole numbers, always the same for them.
+fn hash01(a: i32, b: i32) -> f32 {
+    let mut x = (a as u32 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (b as u32 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    x ^= x >> 31;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 29;
+    (x >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// The paper's grain at a layer pixel (0..1): fine tooth over a coarser one, fixed to the picture,
+/// so dabs that overlap show the same grain, as chalk on paper does.
+fn paper(px: i32, py: i32) -> f32 {
+    let fine = hash01(px, py);
+    let coarse = {
+        // Smoothly between the coarse grid's corners.
+        let (gx, gy) = (px.div_euclid(3), py.div_euclid(3));
+        let (fx, fy) = ((px.rem_euclid(3)) as f32 / 3.0, (py.rem_euclid(3)) as f32 / 3.0);
+        let (a, b, c, d) = (hash01(gx, gy), hash01(gx + 1, gy), hash01(gx, gy + 1), hash01(gx + 1, gy + 1));
+        let top = a + (b - a) * fx;
+        let bottom = c + (d - c) * fx;
+        top + (bottom - top) * fy
+    };
+    (0.4 * fine + 0.6 * coarse).clamp(0.0, 1.0)
 }
 
 /// A run of dabs under pen pressure: their size and opacity (fractions of the brush's) at the last
@@ -224,6 +253,16 @@ pub fn stroke_to(layer: &mut Pixmap, sb: &mut StrokeBuf, x: f32, y: f32, bp: &Br
     sb.last = Some((x, y));
     let (w, h) = (layer.width() as i32, layer.height() as i32);
     for (cx, cy, size_k, opacity_k) in pts {
+        // A scattering brush: each dab strays from the line a little, always the same way for the
+        // same place (spray, dry brush).
+        let (cx, cy) = if bp.scatter > 0.0 {
+            let (ka, kb) = ((cx * 16.0).round() as i32, (cy * 16.0).round() as i32);
+            let (rx, ry) = (hash01(ka, kb) * 2.0 - 1.0, hash01(kb ^ 0x5bd1, ka) * 2.0 - 1.0);
+            let reach = bp.scatter.clamp(0.0, 1.0) * bp.size * size_k;
+            (cx + rx * reach, cy + ry * reach)
+        } else {
+            (cx, cy)
+        };
         let radius = (bp.size * size_k / 2.0).max(0.5);
         let (x0, y0) = (((cx - radius).floor() as i32).max(0), ((cy - radius).floor() as i32).max(0));
         let (x1, y1) = (((cx + radius).ceil() as i32).min(w - 1), ((cy + radius).ceil() as i32).min(h - 1));
@@ -270,22 +309,30 @@ pub fn stroke_to(layer: &mut Pixmap, sb: &mut StrokeBuf, x: f32, y: f32, bp: &Br
                     continue;
                 }
                 let i = (py * w + px) as usize;
-                // The retouching brushes under a pen: its opacity is their strength there.
-                if opacity_k < 1.0 && !matches!(bp.mode, BrushMode::Paint | BrushMode::Erase | BrushMode::Clone) {
-                    a *= opacity_k.max(0.0);
+                // The paper's grain: how much paint this pixel can take at most.
+                let grain_cap = if bp.grain > 0.0 { 1.0 - bp.grain.clamp(0.0, 1.0) * paper(px, py) } else { 1.0 };
+                // The retouching brushes under a pen: its opacity is their strength there; their
+                // own opacity and the grain scale what they do too.
+                if !matches!(bp.mode, BrushMode::Paint | BrushMode::Erase | BrushMode::Clone) {
+                    if opacity_k < 1.0 {
+                        a *= opacity_k.max(0.0);
+                    }
+                    a *= bp.opacity.clamp(0.0, 1.0) * grain_cap;
                 }
                 match bp.mode {
                     // A lighter press of the pen builds the stroke up to its own opacity there,
-                    // no further (and never lightens what a firmer one painted).
-                    BrushMode::Paint | BrushMode::Erase | BrushMode::Clone if opacity_k < 1.0 => {
-                        let c = sb.cover.at(px as usize, py as usize);
-                        if *c < opacity_k {
-                            *c = (*c + (opacity_k - *c) * a).min(opacity_k);
-                        }
-                    }
+                    // no further (and never lightens what a firmer one painted); the grain keeps
+                    // its hollows lighter.
                     BrushMode::Paint | BrushMode::Erase | BrushMode::Clone => {
+                        let cap = (opacity_k.min(1.0) * grain_cap).max(0.0);
                         let c = sb.cover.at(px as usize, py as usize);
-                        *c = (*c + (1.0 - *c) * a).min(1.0);
+                        if cap < 1.0 {
+                            if *c < cap {
+                                *c = (*c + (cap - *c) * a).min(cap);
+                            }
+                        } else {
+                            *c = (*c + (1.0 - *c) * a).min(1.0);
+                        }
                     }
                     BrushMode::Blur | BrushMode::Sharpen => {
                         let mut acc = [0.0f32; 4];

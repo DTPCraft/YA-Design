@@ -189,7 +189,7 @@ pub fn selftest_checks(fonts: &FontDb) -> Vec<(String, bool)> {
     {
         let tab = crate::pennodes::check_tab();
         let html = crate::deckweb::control_page_checks(&tab);
-        out.push(("la página web de Deck: el Control ajusta la vista activa, la anterior y la siguiente a la proporción de la presentación".into(), html));
+        out.push(("la página web de Deck: el Control ajusta las vistas a la proporción de la presentación y, bajo la vista activa, su nombre, reloj, Pausar y Reiniciar reloj, y debajo Anterior, Siguiente, Abrir presentación, Pantalla completa y Terminar".into(), html));
     }
     out
 }

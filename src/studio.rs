@@ -8,6 +8,55 @@ use crate::theme::{section_title, Pal};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Vec2};
 use crate::theme::Tip;
 
+/// A brush of «Pinceles» (Pixel): its size, softness, flow, opacity, spacing (None: as it is), the
+/// paper's grain and how far its dabs stray, and how it answers a pressure pen when the system has
+/// a tablet or a stylus (what the pressure changes, and the share left with the lightest touch;
+/// None: as the brush tool is set).
+pub(crate) struct PixelBrush {
+    pub name: &'static str,
+    pub size: f32,
+    pub hardness: f32,
+    pub flow: f32,
+    pub opacity: f32,
+    pub spacing: Option<f32>,
+    pub grain: f32,
+    pub scatter: f32,
+    pub pen: Option<(crate::pressure::Controls, f32)>,
+}
+
+const fn brush(name: &'static str, size: f32, hardness: f32, flow: f32, opacity: f32) -> PixelBrush {
+    PixelBrush { name, size, hardness, flow, opacity, spacing: None, grain: 0.0, scatter: 0.0, pen: None }
+}
+
+/// A brush that answers a pressure pen (the ones added on 2026-12-26).
+#[allow(clippy::too_many_arguments)]
+const fn pen_brush(name: &'static str, size: f32, hardness: f32, flow: f32, opacity: f32, spacing: f32, grain: f32, scatter: f32, controls: crate::pressure::Controls, min: f32) -> PixelBrush {
+    PixelBrush { name, size, hardness, flow, opacity, spacing: Some(spacing), grain, scatter, pen: Some((controls, min)) }
+}
+
+/// The brushes of «Pinceles», the first six as they were, then those that follow a pressure pen.
+pub(crate) const BRUSH_PRESETS: &[PixelBrush] = {
+    use crate::pressure::Controls::{Both, Opacity, Size};
+    &[
+        brush("Redondo suave", 48.0, 0.0, 0.8, 1.0),
+        brush("Redondo duro", 24.0, 0.9, 1.0, 1.0),
+        brush("Aerógrafo", 120.0, 0.0, 0.12, 1.0),
+        brush("Lápiz técnico", 4.0, 1.0, 1.0, 1.0),
+        brush("Tiza", 36.0, 0.4, 0.35, 0.8),
+        brush("Rotulador", 18.0, 0.75, 0.9, 0.7),
+        pen_brush("Pluma de tinta", 10.0, 0.95, 1.0, 1.0, 0.05, 0.0, 0.0, Size, 0.05),
+        pen_brush("Pincel de tinta", 24.0, 0.8, 1.0, 1.0, 0.05, 0.0, 0.0, Size, 0.1),
+        pen_brush("Acuarela", 60.0, 0.0, 0.15, 0.6, 0.08, 0.25, 0.04, Opacity, 0.2),
+        pen_brush("Óleo", 40.0, 0.7, 0.9, 1.0, 0.06, 0.15, 0.0, Both, 0.3),
+        pen_brush("Carboncillo", 28.0, 0.5, 0.7, 0.9, 0.1, 0.6, 0.05, Both, 0.25),
+        pen_brush("Pastel", 34.0, 0.45, 0.6, 0.85, 0.12, 0.45, 0.06, Opacity, 0.2),
+        pen_brush("Grafito", 6.0, 0.85, 0.8, 0.8, 0.08, 0.35, 0.0, Opacity, 0.15),
+        pen_brush("Crayón", 20.0, 0.6, 0.85, 0.95, 0.15, 0.5, 0.03, Opacity, 0.3),
+        pen_brush("Pincel seco", 36.0, 0.6, 0.5, 0.9, 0.25, 0.7, 0.15, Size, 0.3),
+        pen_brush("Aerosol", 80.0, 0.0, 0.1, 1.0, 0.05, 0.0, 0.35, Opacity, 0.1),
+    ]
+};
+
 pub const P_COLOR: u8 = 0;
 pub const P_SWATCHES: u8 = 1;
 pub const P_STROKE: u8 = 2;
@@ -912,53 +961,79 @@ impl App {
 
     pub(crate) fn panel_brushes(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
-        let presets: [(&str, f32, f32, f32, f32); 6] = [("Redondo suave", 48.0, 0.0, 0.8, 1.0), ("Redondo duro", 24.0, 0.9, 1.0, 1.0), ("Aerógrafo", 120.0, 0.0, 0.12, 1.0), ("Lápiz técnico", 4.0, 1.0, 1.0, 1.0), ("Tiza", 36.0, 0.4, 0.35, 0.8), ("Rotulador", 18.0, 0.75, 0.9, 0.7)];
-        for (name, size, hard, flow, opacity) in presets {
+        for p in BRUSH_PRESETS {
             let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
-            let on = (self.brush.size - size).abs() < 0.5 && (self.brush.hardness - hard).abs() < 0.01;
+            let b = self.brush;
+            let on = (b.size - p.size).abs() < 0.5 && (b.hardness - p.hardness).abs() < 0.01 && (b.grain - p.grain).abs() < 0.01 && (b.scatter - p.scatter).abs() < 0.01;
             if on {
                 ui.painter().rect_filled(r, CornerRadius::same(6), pal.sel);
             } else if resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::same(6), pal.hover);
             }
-            // A sample stroke drawn with the preset's softness.
+            // A sample stroke drawn with the preset's softness, grain and scatter.
             let y = r.center().y;
-            let w = (size / 6.0).clamp(1.5, 9.0);
+            let w = (p.size / 6.0).clamp(1.5, 9.0);
             for i in 0..24 {
                 let t = i as f32 / 23.0;
-                let x = r.left() + 8.0 + t * 90.0;
-                let yy = y + (t * 6.28).sin() * 5.0;
-                let a = (flow * 255.0 * (0.4 + 0.6 * hard)) as u8;
+                let jitter = |k: u32| (((i as u32 + 1).wrapping_mul(2654435761u32) ^ k) % 1000) as f32 / 1000.0 - 0.5;
+                let x = r.left() + 8.0 + t * 90.0 + jitter(17) * p.scatter * 14.0;
+                let yy = y + (t * 6.28).sin() * 5.0 + jitter(91) * p.scatter * 14.0;
+                let grainy = 1.0 - p.grain * (jitter(7) + 0.5);
+                let a = (p.flow * 255.0 * (0.4 + 0.6 * p.hardness) * grainy) as u8;
                 ui.painter().circle_filled(egui::pos2(x, yy), w, Color32::from_rgba_unmultiplied(pal.ink.r(), pal.ink.g(), pal.ink.b(), a.max(30)));
             }
-            ui.painter().text(egui::pos2(r.left() + 110.0, y), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(12.5), pal.ink);
+            ui.painter().text(egui::pos2(r.left() + 110.0, y), egui::Align2::LEFT_CENTER, p.name, egui::FontId::proportional(12.5), pal.ink);
+            let resp = match p.pen {
+                Some((c, _)) => resp.tip(match c {
+                    crate::pressure::Controls::Size => "Con un lápiz de presión: el tamaño sigue la presión",
+                    crate::pressure::Controls::Opacity => "Con un lápiz de presión: la opacidad sigue la presión",
+                    crate::pressure::Controls::Both => "Con un lápiz de presión: el tamaño y la opacidad siguen la presión",
+                }),
+                None => resp,
+            };
             if resp.clicked() {
-                self.brush.size = size;
-                self.brush.hardness = hard;
-                self.brush.flow = flow;
-                self.brush.opacity = opacity;
+                let b = &mut self.brush;
+                b.size = p.size;
+                b.hardness = p.hardness;
+                b.flow = p.flow;
+                b.opacity = p.opacity;
+                b.grain = p.grain;
+                b.scatter = p.scatter;
+                if let Some(s) = p.spacing {
+                    b.spacing = s;
+                }
                 if !crate::tools::is_pixel_brush(self.tool()) {
                     self.set_tool(crate::tools::Tool::Brush);
+                }
+                // How it answers a pressure pen (when the system has a tablet or a stylus).
+                if let Some((controls, min)) = p.pen {
+                    let tool = self.tool();
+                    let mut o = self.pressure.opts(tool);
+                    o.on = true;
+                    o.controls = controls;
+                    o.min = min;
+                    self.pressure.set_opts(tool, o);
                 }
             }
         }
         ui.add_space(6.0);
+        // Number fields only, no sliders (asked for on 2026-12-26).
         let b = &mut self.brush;
-        crate::theme::slider(ui, "Tamaño", &mut b.size, 1.0..=1000.0, " px");
+        crate::theme::num_row(ui, "Tamaño", &mut b.size, 1.0..=1000.0, " px", 0);
         let mut h = b.hardness * 100.0;
-        if crate::theme::slider(ui, "Dureza", &mut h, 0.0..=100.0, " %").changed() {
+        if crate::theme::num_row(ui, "Dureza", &mut h, 0.0..=100.0, " %", 0).changed() {
             b.hardness = h / 100.0;
         }
         let mut o = b.opacity * 100.0;
-        if crate::theme::slider(ui, "Opacidad", &mut o, 1.0..=100.0, " %").changed() {
+        if crate::theme::num_row(ui, "Opacidad", &mut o, 1.0..=100.0, " %", 0).changed() {
             b.opacity = o / 100.0;
         }
         let mut f = b.flow * 100.0;
-        if crate::theme::slider(ui, "Flujo", &mut f, 1.0..=100.0, " %").changed() {
+        if crate::theme::num_row(ui, "Flujo", &mut f, 1.0..=100.0, " %", 0).changed() {
             b.flow = f / 100.0;
         }
         let mut s = b.spacing * 100.0;
-        if crate::theme::slider(ui, "Espaciado", &mut s, 2.0..=200.0, " %").changed() {
+        if crate::theme::num_row(ui, "Espaciado", &mut s, 2.0..=200.0, " %", 0).changed() {
             b.spacing = s / 100.0;
         }
     }

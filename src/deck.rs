@@ -87,10 +87,43 @@ pub enum LayerFx {
     Unfold,
     Drop,
     Rise,
+    /// «Fundido»: from nothing, evenly (2026-12-26).
+    Fade,
+    /// «Fundido a negro»: it comes in black, then its colours come up from the black.
+    FadeBlack,
 }
 
 impl LayerFx {
-    pub const ALL: [LayerFx; 22] = [
+    /// The list «Efecto» shows: the fades right after «Aparecer».
+    pub const LISTED: [LayerFx; 24] = [
+        LayerFx::None,
+        LayerFx::Appear,
+        LayerFx::Fade,
+        LayerFx::FadeBlack,
+        LayerFx::FromLeft,
+        LayerFx::FromRight,
+        LayerFx::FromTop,
+        LayerFx::FromBottom,
+        LayerFx::Grow,
+        LayerFx::Shrink,
+        LayerFx::Spin,
+        LayerFx::Whirl,
+        LayerFx::Bounce,
+        LayerFx::Elastic,
+        LayerFx::Pulse,
+        LayerFx::Shake,
+        LayerFx::Swing,
+        LayerFx::FlipH,
+        LayerFx::FlipV,
+        LayerFx::WipeRight,
+        LayerFx::WipeDown,
+        LayerFx::Unfold,
+        LayerFx::Drop,
+        LayerFx::Rise,
+    ];
+    /// Every effect by its number in the web page's player (new ones at the end, so the numbers
+    /// of the others stay).
+    pub const ALL: [LayerFx; 24] = [
         LayerFx::None,
         LayerFx::Appear,
         LayerFx::FromLeft,
@@ -113,6 +146,8 @@ impl LayerFx {
         LayerFx::Unfold,
         LayerFx::Drop,
         LayerFx::Rise,
+        LayerFx::Fade,
+        LayerFx::FadeBlack,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -138,6 +173,8 @@ impl LayerFx {
             LayerFx::Unfold => "Desplegar",
             LayerFx::Drop => "Caer",
             LayerFx::Rise => "Elevarse",
+            LayerFx::Fade => "Fundido",
+            LayerFx::FadeBlack => "Fundido a negro",
         }
     }
     pub fn is_none(&self) -> bool {
@@ -152,13 +189,36 @@ impl LayerFx {
         match self {
             LayerFx::None => 0.0,
             LayerFx::Bounce | LayerFx::Elastic | LayerFx::Swing | LayerFx::Shake | LayerFx::Whirl => 1.1,
+            LayerFx::Fade => 1.0,
+            LayerFx::FadeBlack => 1.4,
             _ => 0.8,
         }
     }
     /// The layer at `t` (0..1 of the effect) as a change of its place round its middle `c` (in its
-    /// own units, `w` × `h` its size), how much of it shows (0..1) and the part of its box left
-    /// uncovered (fractions of it: x0, y0, x1, y1).
-    pub fn at(self, t: f64, c: kurbo::Point, w: f64, h: f64) -> (kurbo::Affine, f32, [f64; 4]) {
+    /// own units, `w` × `h` its size), how much of it shows (0..1), the part of its box left
+    /// uncovered (fractions of it: x0, y0, x1, y1) and how bright it is (0: black; 1: its own
+    /// colours).
+    pub fn at(self, t: f64, c: kurbo::Point, w: f64, h: f64) -> (kurbo::Affine, f32, [f64; 4], f32) {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            // Evenly from nothing.
+            LayerFx::Fade => {
+                let s = t * t * (3.0 - 2.0 * t);
+                (kurbo::Affine::IDENTITY, s as f32, [0.0, 0.0, 1.0, 1.0], 1.0)
+            }
+            // Black first, coming in; then its colours up from the black.
+            LayerFx::FadeBlack => {
+                let (a, b) = if t < 0.5 { ((t / 0.5) as f32, 0.0) } else { (1.0, ((t - 0.5) / 0.5) as f32) };
+                (kurbo::Affine::IDENTITY, a, [0.0, 0.0, 1.0, 1.0], b * b * (3.0 - 2.0 * b))
+            }
+            _ => {
+                let (m, a, part) = self.moves(t, c, w, h);
+                (m, a, part, 1.0)
+            }
+        }
+    }
+    /// The effects that move or uncover the layer (all but the fades).
+    fn moves(self, t: f64, c: kurbo::Point, w: f64, h: f64) -> (kurbo::Affine, f32, [f64; 4]) {
         use kurbo::Affine as A;
         let t = t.clamp(0.0, 1.0);
         let out = 1.0 - (1.0 - t).powi(3);
@@ -198,6 +258,8 @@ impl LayerFx {
             LayerFx::Unfold => (A::IDENTITY, 1.0, [0.5 - out / 2.0, 0.0, 0.5 + out / 2.0, 1.0]),
             LayerFx::Drop => (A::translate((0.0, -(1.0 - out) * span * 1.4)) * round(A::rotate(-(1.0 - out) * 0.5)), fade, all),
             LayerFx::Rise => (A::translate((0.0, (1.0 - out) * span * 0.35)), out as f32, all),
+            // (The fades: `at`.)
+            LayerFx::Fade | LayerFx::FadeBlack => (A::IDENTITY, 1.0, all),
         }
     }
 }
@@ -643,7 +705,11 @@ impl App {
                 ui.label("Transición");
                 crate::theme::combo("deck-trans").width((ui.available_width() - 4.0).max(90.0)).selected_text(f.transition.name()).show_ui(ui, |ui| {
                     for t in Transition::ALL {
-                        ui.selectable_value(&mut f.transition, t, t.name());
+                        // Chosen, it plays in the view (asked for on 2026-12-26).
+                        if ui.selectable_value(&mut f.transition, t, t.name()).clicked() {
+                            crate::deckview::preview(i, ui.ctx().input(|x| x.time), true);
+                            ui.ctx().request_repaint();
+                        }
                     }
                 });
             });
@@ -1025,14 +1091,7 @@ impl App {
         let has_fx = effects.is_some();
         if let (true, Some((list, _)), Some(t)) = (way.resting, coming, show.texes.get(&way.page)) {
             let since = way.since.max(0.0);
-            let fx = |id: u64| -> Option<crate::deckview::LayerNow> {
-                let (_, e, delay, secs, b) = list.iter().find(|x| x.0 == id)?;
-                if since < *delay {
-                    return Some((kurbo::Affine::IDENTITY, 0.0, [0.0, 0.0, 1.0, 1.0], *b));
-                }
-                let (m, a, part) = e.at((since - delay) / secs.max(0.01), b.center(), b.width(), b.height());
-                Some((m, a, part, *b))
-            };
+            let fx = |id: u64| crate::deckview::effect_now(list, id, since);
             crate::deckview::draw_look_fx(&painter.with_clip_rect(screen), screen, &way.look, d.aspect, t, &fx);
         } else if way.resting {
             if let Some(t) = sharp_of(show.at, false, show) {
@@ -1042,7 +1101,7 @@ impl App {
             if let Some(t) = show.texes.get(&way.page) {
                 // The layers that come in with an effect, hidden on the way.
                 let hidden: Vec<(u64, kurbo::Rect)> = effects.as_ref().map(|(l, _)| l.iter().map(|x| (x.0, x.4)).collect()).unwrap_or_default();
-                let fx = |id: u64| -> Option<crate::deckview::LayerNow> { hidden.iter().find(|x| x.0 == id).map(|x| (kurbo::Affine::IDENTITY, 0.0, [0.0, 0.0, 1.0, 1.0], x.1)) };
+                let fx = |id: u64| -> Option<crate::deckview::LayerNow> { hidden.iter().find(|x| x.0 == id).map(|x| (kurbo::Affine::IDENTITY, 0.0, [0.0, 0.0, 1.0, 1.0], x.1, 1.0)) };
                 crate::deckview::draw_look_fx(&painter.with_clip_rect(screen), screen, &way.look, d.aspect, t, &fx);
             }
         } else {

@@ -124,6 +124,29 @@ impl App {
                     }
                 }
             }
+            // m2-deck-efecto / m2-deck-transicion: a layer's effect («Fundido a negro») or a view's
+            // transition (Desleído de tinta) just chosen, playing in the view (2026-12-26); with
+            // YADESIGN_PREVIEW_AT=<seconds> the picture of that moment of it.
+            40 if h == "deck-efecto" || h == "deck-transicion" => {
+                self.set_tool(crate::tools::Tool::Deck);
+                let top = self.tab().and_then(|t| t.doc.pages.get(t.page)).and_then(|pg| pg.layers.last()).map(|l| (l.id, l.visible));
+                crate::deckview::choose_layer(top.map(|t| t.0));
+                let effect = h == "deck-efecto";
+                if let Some(f) = self.tab_mut().and_then(|t| t.doc.deck.as_deref_mut()).and_then(|d| d.frames.get_mut(2)) {
+                    if effect {
+                        if let Some((id, shown)) = top {
+                            f.layer_mut(id, shown).effect = crate::deck::LayerFx::FadeBlack;
+                        }
+                    } else {
+                        f.transition = crate::deck::Transition::Ink;
+                        f.duration = 2.0;
+                    }
+                }
+                if let Some(t) = self.tab_mut() {
+                    t.touch();
+                }
+                crate::deckview::preview(2, 0.0, !effect);
+            }
             // m2-deck-show: the presentation itself, in this window (as where there's one window),
             // its view's layers coming in with effects of their own.
             40 if h == "deck-show" => {

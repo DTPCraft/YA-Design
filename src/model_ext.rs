@@ -2300,7 +2300,9 @@ impl VectorFx {
             if flat && a.distance(z) < 1e-12 {
                 return;
             }
-            let fitted = kurbo::fit_to_bezpath(&Bent { seg, map: &map, side }, tol);
+            // As few curves as follow it within the tolerance (2026-12-26, second round): not
+            // halves of halves, which can leave more nodes than the shape needs.
+            let fitted = kurbo::fit_to_bezpath_opt(&Bent { seg, map: &map, side }, tol);
             let mut from = map(a);
             for el in fitted.elements().iter().skip(1) {
                 match *el {

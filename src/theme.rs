@@ -1107,9 +1107,11 @@ fn number_field_look(ui: &mut Ui) {
 }
 
 /// A number field's padding on each side, from the buttons' `pad`: a little less than theirs, plus
-/// half the stepper (the value, centred, stays clear of the arrows on its right).
+/// half the stepper (the value, centred, stays clear of the arrows on its right). Never less than
+/// the stepper's column and its edge, so in menus too (their buttons' padding is smaller) the last
+/// letters never go under the arrows (2026-12-26: «6 pt» showed «6 p»).
 pub fn number_pad(pad: f32) -> f32 {
-    (pad - 2.0).max(4.0) + STEPPER_W / 2.0
+    ((pad - 2.0).max(4.0) + STEPPER_W / 2.0).max(STEPPER_W + 1.5)
 }
 
 /// Adds number field `dv` with the number fields' look and room inside its right edge for its

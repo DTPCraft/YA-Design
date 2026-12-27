@@ -53,6 +53,10 @@ pub struct LLine {
     pub bottom: f64,
     /// x of every caret position start..=end.
     pub carets: Vec<f64>,
+    /// The line of an object anchored with its paragraph (2026-12-26): its paragraph has no
+    /// letters, and `carets` holds the object's left and right edges, so a click chooses it as
+    /// text and the paragraph's options (alignment, space before and after) reach it.
+    pub object: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -316,6 +320,10 @@ impl StoryLayout {
             let db = if p.y < b.top { b.top - p.y } else if p.y > b.bottom { p.y - b.bottom } else { 0.0 };
             da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal).then((a.carets[0] - p.x).abs().partial_cmp(&(b.carets[0] - p.x).abs()).unwrap_or(std::cmp::Ordering::Equal))
         })?;
+        // An object's line: its paragraph has one place only.
+        if line.object {
+            return Some((line.para, line.start));
+        }
         let mut best = (0usize, f64::MAX);
         for (i, &x) in line.carets.iter().enumerate() {
             let d = (x - p.x).abs();
@@ -324,6 +332,11 @@ impl StoryLayout {
             }
         }
         Some((line.para, line.start + best.0))
+    }
+    /// The object anchored as paragraph `para` (its own line): its frame and its box there, in the
+    /// frame's own units.
+    pub fn object_rect(&self, para: usize) -> Option<(u64, Rect)> {
+        self.frames.iter().find_map(|f| f.lines.iter().find(|l| l.object && l.para == para).map(|l| (f.node, Rect::new(l.carets[0], l.top, *l.carets.last().unwrap_or(&l.carets[0]), l.bottom))))
     }
     /// Rectangles (per frame) covering a selection.
     pub fn selection_rects(&self, a: (usize, usize), b: (usize, usize)) -> Vec<(u64, Rect)> {
@@ -334,6 +347,13 @@ impl StoryLayout {
                 let ls = (l.para, l.start);
                 let le = (l.para, l.end);
                 if le < s || ls > e {
+                    continue;
+                }
+                // An object anchored with its paragraph, inside the selection: all of it.
+                if l.object {
+                    if s < e {
+                        out.push((f.node, Rect::new(l.carets[0], l.top, *l.carets.last().unwrap_or(&l.carets[0]), l.bottom)));
+                    }
                     continue;
                 }
                 let from = if s > ls { s.1 - l.start } else { 0 };
@@ -1947,7 +1967,13 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
                             _ => 0.0,
                         }
                     };
-                    cur.anchors.push((aid, Point::new(cx0 + pf.left_indent + ox, y), 0, n_rows));
+                    let x = cx0 + pf.left_indent + ox;
+                    cur.anchors.push((aid, Point::new(x, y), 0, n_rows));
+                    // Its own line (not a table's): a click on it chooses it as text, and the
+                    // paragraph's options reach it (2026-12-26).
+                    if table.is_none() {
+                        cur.lines.push(LLine { para: pi, start: 0, end: 0, baseline: y + h, top: y, bottom: y + h, carets: vec![x, x + b.width()], object: true });
+                    }
                     y += h + pf.space_after;
                     first_in_col = false;
                     continue 'paras;
@@ -2534,7 +2560,7 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
                 }
             }
             max_w = max_w.max(pen - x.min(sx0));
-            cur.lines.push(LLine { para: pi, start, end, baseline, top, bottom, carets });
+            cur.lines.push(LLine { para: pi, start, end, baseline, top, bottom, carets, object: false });
             first_in_col = false;
             first_line = false;
             if drop_lines_left > 0 {

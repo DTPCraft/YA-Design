@@ -1334,7 +1334,15 @@ impl App {
                         painter.add(Shape::convex_polygon(q.iter().map(|p| pt(a * *p)).collect(), sel_c.gamma_multiply(0.35), Stroke::NONE));
                     }
                 }
-                if (now * 1.6).fract() < 0.6 || te.has_sel() {
+                // The caret on an object anchored with its paragraph: the object chosen as text.
+                let on_object = (!te.has_sel()).then(|| l.object_rect(te.caret.0)).flatten();
+                if let Some((fid, r)) = on_object {
+                    if let (Some(Node { kind: Kind::Text(t), .. }), Some(page)) = (tab.doc.get(fid), tab.page_of(fid)) {
+                        let a = xf_to_screen(tab, view, page) * t.xf.a();
+                        let q = quad(a, r);
+                        painter.add(Shape::convex_polygon(q.clone(), sel_c.gamma_multiply(0.35), Stroke::new(1.5, sel_c)));
+                    }
+                } else if (now * 1.6).fract() < 0.6 || te.has_sel() {
                     if let Some((fid, c0, c1)) = l.caret_line(te.caret.0, te.caret.1) {
                         if let (Some(Node { kind: Kind::Text(t), .. }), Some(page)) = (tab.doc.get(fid), tab.page_of(fid)) {
                             let a = xf_to_screen(tab, view, page) * t.xf.a();
@@ -1519,12 +1527,24 @@ impl App {
             if let (Some((v, _)), true) = (self.guide_drag, resp.dragged()) {
                 if v == vertical {
                     if let Some(hp) = resp.interact_pointer_pos() {
+                        // It snaps as everything else does, to what the magnet's list has on (the
+                        // nodes of every kind too), and shows where and to what (2026-12-26).
+                        let (raw, pos, hit) = {
+                            let tab = &self.docs[self.active];
+                            let b = screen_to_board(tab, view, hp);
+                            let o = tab.origins()[page];
+                            let raw = Point::new(b.x - o.x, b.y - o.y);
+                            let opts = self.settings.snap_to;
+                            let snapping = self.settings.snap && !ui.input(|i| i.modifiers.command);
+                            let raw_v = if vertical { raw.x } else { raw.y };
+                            let targets = crate::snapping::snap_targets(tab, page, &[], &opts, self.settings.grid);
+                            let found = snapping.then(|| targets.snap_axis(vertical, raw_v, opts.radius as f64 / tab.zoom, f64::INFINITY)).flatten();
+                            let pos = found.map(|(v, _)| v).unwrap_or(raw_v);
+                            let hit = found.map(|(v, k)| crate::snapping::SnapHit { at: if vertical { Point::new(v, raw.y) } else { Point::new(raw.x, v) }, lines: vec![(vertical, v)], node: None, kind: Some(k), kind2: None });
+                            (raw, pos, hit)
+                        };
+                        self.show_snap(page, hit.as_ref());
                         let tab = &self.docs[self.active];
-                        let b = screen_to_board(tab, view, hp);
-                        let o = tab.origins()[page];
-                        let raw = Point::new(b.x - o.x, b.y - o.y);
-                        let (sp, _) = crate::tools::snap_point(tab, page, raw, 6.0 / tab.zoom, &[]);
-                        let pos = if vertical { sp.x } else { sp.y };
                         // Onto artistic text's box edges and baselines too, shown (src/selbox.rs).
                         let pos = crate::selbox::ruler_guide(tab, page, vertical, raw, pos, 6.0 / tab.zoom);
                         self.guide_drag = Some((vertical, pos));

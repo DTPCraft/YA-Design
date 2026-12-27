@@ -109,7 +109,7 @@ fn snap_popover(ui: &mut egui::Ui, pal: &Pal, st: &mut crate::app::Settings) {
                     block_row(ui, &mut st.snap_to, g, true);
                     // Its kinds, under the block's name.
                     let indent = crate::theme::CHECK_SIZE + 6.0;
-                    for (i, it) in items.iter().enumerate().filter(|(_, it)| it.group == g) {
+                    for (i, it) in crate::tools::SnapOpts::order().map(|i| (i, &items[i])).filter(|(_, it)| it.group == g) {
                         ui.horizontal(|ui| {
                             ui.add_space(indent);
                             if switch_row(ui, it.name, it.help, st.snap_to.get(i)) {

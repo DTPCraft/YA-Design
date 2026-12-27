@@ -369,7 +369,7 @@ pub(crate) fn snap_items(st: &crate::app::Settings) -> Vec<MItem> {
     // Every kind, in its group (the advanced list).
     let items = &crate::tools::SnapOpts::ITEMS;
     for (g, title) in crate::tools::SnapOpts::GROUPS.iter().enumerate() {
-        let list: Vec<MItem> = items.iter().enumerate().filter(|(_, it)| it.group == g).map(|(i, it)| ck(it.name, Action::SnapOpt(i as u8), None, st.snap_to.get(i))).collect();
+        let list: Vec<MItem> = crate::tools::SnapOpts::order().filter(|i| items[*i].group == g).map(|i| ck(items[i].name, Action::SnapOpt(i as u8), None, st.snap_to.get(i))).collect();
         if list.is_empty() {
             continue;
         }

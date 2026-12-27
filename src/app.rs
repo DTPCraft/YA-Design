@@ -479,6 +479,12 @@ impl DocTab {
         if crate::tablesplit::fit_text_tables(&mut self.doc) {
             self.rev += 1;
         }
+        // Objects anchored to a text frame go with it first (to another Lienzo too), so the texts
+        // laid out next wrap round them where they now are (2026-12-26: their wrap was lost until
+        // they were chosen again).
+        if crate::anchors::follow_frames(&mut self.doc) {
+            self.rev += 1;
+        }
         self.layouts.clear();
         for s in &self.doc.stories {
             let l = crate::text::layout_story(&self.doc, fonts, s);
@@ -540,10 +546,8 @@ impl DocTab {
                 }
             }
         }
-        // Objects anchored as characters sit on their lines; those anchored to a text frame go
-        // with it (src/anchors.rs).
+        // Objects anchored as characters sit on their lines (src/anchors.rs).
         crate::anchors::place_inline(&mut self.doc, &self.layouts);
-        crate::anchors::follow_frames(&mut self.doc);
         // Artistic text takes the size of what it holds.
         let mut sizes = vec![];
         for (sid, l) in &self.layouts {
@@ -1096,6 +1100,9 @@ pub struct App {
     pub grad_bind: bool,
     /// «Anclar a texto» waiting for a click on the text: how, and the objects (src/anchors.rs).
     pub anchor_pick: Option<(crate::anchors::AnchorKind, Vec<u64>)>,
+    /// The Texto tool pressed outside the text being edited: let go there without dragging, it
+    /// only ends the editing (2026-12-26); dragged, it still draws a text frame.
+    pub text_click_ends: bool,
     /// The object whose own wrap contour is being edited on the Lienzo (src/anchors.rs).
     pub wrap_edit: Option<u64>,
     /// A paragraph frame being resized: its content as it was at the press, for ⇧⌘
@@ -1285,6 +1292,7 @@ impl App {
             grad_stop: None,
             grad_bind: false,
             anchor_pick: None,
+            text_click_ends: false,
             wrap_edit: None,
             scale_text_orig: None,
             layers_keys: false,
@@ -1469,10 +1477,14 @@ impl App {
         match self.tools[self.persona.idx()] {
             // «Aplicar relleno» is gone: Relleno does its work.
             Tool::Fill => Tool::Gradient,
+            // One Texto tool for artistic text and text frames (it has the bar's button: the tool
+            // stays chosen while typing in either; 2026-12-26).
+            Tool::FrameText => Tool::ArtText,
             t => t,
         }
     }
     pub fn set_tool(&mut self, t: Tool) {
+        let t = if t == Tool::FrameText { Tool::ArtText } else { t };
         if self.tool() != t {
             if t != Tool::Formula {
                 self.math_end();

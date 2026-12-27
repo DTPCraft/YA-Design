@@ -361,6 +361,9 @@ impl App {
                     // types into one, a drag chooses several.
                     self.docs[self.active].text = None;
                     self.cell_press(page, pt, mods.shift);
+                } else if hit_text.is_none() && hit.is_some_and(|id| self.edit_text_at_object(id)) {
+                    // An object anchored in a text (with its paragraph or as a character): chosen
+                    // as text there, for the paragraph's options (2026-12-26).
                 } else if let Some(id) = hit_text {
                     self.begin_text_edit(id, Some(pt), mods.shift);
                     self.drag = Drag::TextSelect { node: id };
@@ -370,8 +373,10 @@ impl App {
                     // On the edge of a shape or a line: text along it (text on a path).
                 } else {
                     // The Text tool: dragging draws a text frame; a click (let go without moving)
-                    // makes artistic text there instead (see release). Where it starts snaps to
+                    // makes artistic text there instead (see release), or, outside a text being
+                    // edited, ends its editing (the tool stays chosen). Where it starts snaps to
                     // guides, the grid and other objects, as shapes do.
+                    self.text_click_ends = self.docs[self.active].text.is_some();
                     self.docs[self.active].text = None;
                     let start = self.snapped(page, pt, &[], mods);
                     self.drag = Drag::Create { page, tool: Tool::FrameText, start, node: None };
@@ -1584,9 +1589,16 @@ impl App {
                 tab.touch();
             }
             Drag::Create { page, tool: t, start, node: None } if t == Tool::FrameText && self.tool() == Tool::ArtText => {
-                // The Text tool, clicked: artistic text where the click was.
+                // The Text tool, clicked: artistic text where the click was; outside a text being
+                // edited, the editing ends there (2026-12-26), the next click makes new text.
                 self.hint.clear();
-                self.create_art_text(page, start);
+                if std::mem::take(&mut self.text_click_ends) {
+                    if let Some(t) = self.tab_mut() {
+                        t.sel.clear();
+                    }
+                } else {
+                    self.create_art_text(page, start);
+                }
             }
             Drag::Create { page, tool: t, start, node } => {
                 self.hint.clear();
@@ -1806,9 +1818,10 @@ impl App {
                 let hit = hit.map(|id| text_holding(&tab.doc, id).unwrap_or(id));
                 if let Some(id) = hit {
                     match tab.doc.get(id).map(|n| &n.kind) {
-                        Some(Kind::Text(t)) => {
-                            let tt = if t.kind == TextKind::Artistic { Tool::ArtText } else { Tool::FrameText };
-                            self.set_tool(tt);
+                        // A text, artistic or in a frame: typed in with the Texto tool, which stays
+                        // chosen on the bar.
+                        Some(Kind::Text(_)) => {
+                            self.set_tool(Tool::ArtText);
                             self.begin_text_edit(id, Some(pt), false);
                         }
                         // A double click on a shape edits its nodes (and a live shape's own
@@ -2015,7 +2028,8 @@ impl App {
         let pencil = tool == Tool::PixelPencil;
         // The pen's pressure: the dabs' size and opacity (src/pressure.rs).
         let pen = self.pen_dabs(tool);
-        let bp = BrushParams { size: b.size, hardness: if pencil { 1.0 } else { b.hardness }, opacity: b.opacity, flow: if pencil { 1.0 } else { b.flow }, spacing: b.spacing, color: fg, mode, strength: b.strength, pen };
+        // The pixel pencil stays crisp: no grain and no scatter.
+        let bp = BrushParams { size: b.size, hardness: if pencil { 1.0 } else { b.hardness }, opacity: b.opacity, flow: if pencil { 1.0 } else { b.flow }, spacing: b.spacing, color: fg, mode, strength: b.strength, pen, grain: if pencil { 0.0 } else { b.grain }, scatter: if pencil { 0.0 } else { b.scatter } };
         let tab = &mut self.docs[self.active];
         let sel = tab.psel.clone();
         let Some(n) = tab.doc.get_mut(lid) else { return };

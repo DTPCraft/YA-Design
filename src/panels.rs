@@ -224,46 +224,49 @@ impl App {
                         self.crop = None;
                     }
                 }
+                // (No colour fields: the colours are the main and secondary ones of the Color
+                // palette and the tools bar; asked for on 2026-12-26.)
                 Tool::Bucket => {
-                    self.fg_bg_chips(ui);
                     ui.label(RichText::new("Tolerancia").size(12.0));
-                    crate::theme::num_field!(ui, &mut self.sel_opts.tolerance, 0.0..=255.0, ui.add(crate::units::Num::new(&mut self.sel_opts.tolerance).range(0.0..=255.0)));
+                    crate::theme::fit_num(ui, 64.0, |ui| ui.add(crate::units::Num::new(&mut self.sel_opts.tolerance).range(0.0..=255.0).max_decimals(0)));
                     crate::theme::checkbox(ui, &mut self.sel_opts.contiguous, "Contiguo");
                 }
+                // Pixel's brushes (asked for on 2026-12-26): Tamaño and Dureza on one line,
+                // Opacidad and Flujo on the next, each field exactly its share of the card; the
+                // retouching ones' Intensidad below; no colour fields (the colours are the main and
+                // secondary ones of the Color palette and the tools bar).
                 t if crate::tools::is_pixel_brush(t) => {
-                    if !matches!(t, Tool::Eraser | Tool::Blur | Tool::Sharpen | Tool::Smudge | Tool::Dodge | Tool::Burn | Tool::Sponge) {
-                        self.fg_bg_chips(ui);
-                    }
                     let b = &mut self.brush;
-                    ui.label(RichText::new("Tamaño").size(12.0));
-                    crate::theme::num_field!(ui, &mut b.size, 1.0..=2500.0, ui.add(crate::units::Num::new(&mut b.size).range(1.0..=2500.0).suffix(" px")));
+                    let strength = matches!(t, Tool::Blur | Tool::Sharpen | Tool::Smudge | Tool::Dodge | Tool::Burn | Tool::Sponge);
+                    // Two columns: each label as wide as the widest in its column, each field the
+                    // same share of the card, so the lines line up.
+                    let tw = |ui: &egui::Ui, s: &str| ui.painter().layout_no_wrap(s.to_string(), egui::FontId::proportional(12.0), egui::Color32::WHITE).size().x.ceil() + 1.0;
+                    let first: &[&str] = if strength { &["Tamaño", "Opacidad", "Intensidad"] } else { &["Tamaño", "Opacidad"] };
+                    let lw = [first.iter().map(|s| tw(ui, s)).fold(0.0, f32::max), tw(ui, "Dureza").max(tw(ui, "Flujo"))];
+                    let gap = ui.spacing().item_spacing.x;
+                    let w = ((ui.available_width() - lw[0] - lw[1] - gap * 3.0) / 2.0).floor().max(20.0);
+                    let field = |ui: &mut egui::Ui, col: usize, name: &str, v: &mut f32, range: (f32, f32), sfx: &str, pct: bool| {
+                        crate::theme::fit_label(ui, lw[col], RichText::new(name).size(12.0));
+                        let mut x = if pct { *v * 100.0 } else { *v };
+                        if crate::theme::fit_num(ui, w, |ui| ui.add(crate::units::Num::new(&mut x).range(range.0..=range.1).suffix(sfx))).changed() {
+                            *v = if pct { x / 100.0 } else { x };
+                        }
+                    };
+                    // (The pixel pencil is always hard: Tamaño alone on its line.)
+                    field(ui, 0, "Tamaño", &mut b.size, (1.0, 2500.0), " px", false);
                     if t != Tool::PixelPencil {
-                        ui.label(RichText::new("Dureza").size(12.0));
-                        let mut h = b.hardness * 100.0;
-                        if crate::theme::num_field!(ui, &mut h, 0.0..=100.0, ui.add(crate::units::Num::new(&mut h).range(0.0..=100.0).suffix(" %"))).changed() {
-                            b.hardness = h / 100.0;
-                        }
+                        field(ui, 1, "Dureza", &mut b.hardness, (0.0, 100.0), " %", true);
                     }
-                    if matches!(t, Tool::Blur | Tool::Sharpen | Tool::Smudge | Tool::Dodge | Tool::Burn | Tool::Sponge) {
-                        ui.label(RichText::new("Intensidad").size(12.0));
-                        let mut s = b.strength * 100.0;
-                        if crate::theme::num_field!(ui, &mut s, 1.0..=100.0, ui.add(crate::units::Num::new(&mut s).range(1.0..=100.0).suffix(" %"))).changed() {
-                            b.strength = s / 100.0;
-                        }
-                    } else {
-                        ui.label(RichText::new("Opacidad").size(12.0));
-                        let mut o = b.opacity * 100.0;
-                        if crate::theme::num_field!(ui, &mut o, 1.0..=100.0, ui.add(crate::units::Num::new(&mut o).range(1.0..=100.0).suffix(" %"))).changed() {
-                            b.opacity = o / 100.0;
-                        }
-                        ui.label(RichText::new("Flujo").size(12.0));
-                        let mut f = b.flow * 100.0;
-                        if crate::theme::num_field!(ui, &mut f, 1.0..=100.0, ui.add(crate::units::Num::new(&mut f).range(1.0..=100.0).suffix(" %"))).changed() {
-                            b.flow = f / 100.0;
-                        }
+                    ui.end_row();
+                    field(ui, 0, "Opacidad", &mut b.opacity, (1.0, 100.0), " %", true);
+                    field(ui, 1, "Flujo", &mut b.flow, (1.0, 100.0), " %", true);
+                    if strength {
+                        ui.end_row();
+                        field(ui, 0, "Intensidad", &mut b.strength, (1.0, 100.0), " %", true);
                     }
-                    if t == Tool::Clone {
-                        if self.clone_src.is_some() { ui.label(RichText::new("Origen definido").size(12.0).color(pal.muted)); }
+                    if t == Tool::Clone && self.clone_src.is_some() {
+                        ui.end_row();
+                        ui.label(RichText::new("Origen definido").size(12.0).color(pal.muted));
                     }
                 }
                 Tool::Zoom | Tool::Hand => {

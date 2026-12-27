@@ -91,14 +91,17 @@ body.pres:hover #bar{opacity:1}
 #pnotes{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);max-width:72%;padding:10px 16px;border-radius:12px;background:rgba(30,30,32,.9);color:#eee;font-size:15px;line-height:1.4;white-space:pre-wrap;display:none}
 #tap{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);color:#fff;font-size:22px;cursor:pointer}
 #ctl{display:none;position:absolute;inset:0;padding:14px 18px;box-sizing:border-box;flex-direction:column;gap:14px}
-#ctl header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-#ctl h1{font-size:26px;font-weight:700;margin:0 10px 0 0;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#where{color:#9a9aa2;font-size:13px;margin-right:auto}
-#clock{font:600 26px ui-monospace,Menlo,monospace}
-#hour{color:#9a9aa2;font-size:14px;margin-right:8px}
-#ctl button{background:#2c2c30;color:#eeeef0;border:1px solid #3a3a40;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer}
+#ctl .row{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;flex:none;min-width:0}
+#vname{font-size:20px;font-weight:700;max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#where{color:#9a9aa2;font-size:13px;margin-right:8px;white-space:nowrap}
+#clock{font:600 24px ui-monospace,Menlo,monospace;white-space:nowrap}
+#hour{color:#9a9aa2;font-size:14px;margin-right:4px;white-space:nowrap}
+#ctl button{background:#2c2c30;color:#eeeef0;border:1px solid #3a3a40;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;white-space:nowrap;flex:none}
+#ctl .row button{padding:7px 16px;font-size:14px}
 #ctl button:hover{background:#38383d}
 #ctl button.main{background:#0a84ff;border-color:#0a84ff}
+#ctl button.on{background:#ff9f0a;border-color:#ff9f0a;color:#1c1c1e}
+#ctl button#cend{border-color:#ff453a;color:#ff6b5b}
 #views{flex:1;min-height:0;display:grid;grid-template-columns:3fr 1fr;gap:18px}
 #vnow{min-height:0}
 #vnow .box,#side .box{flex:none;align-self:center}
@@ -122,12 +125,11 @@ body.pres:hover #bar{opacity:1}
 <div id="bar"><button id="bm" title="Vistas">☰</button><button id="bp" title="Anterior">‹</button><span id="bn"></span><button id="bx" title="Siguiente">›</button><button id="bo" title="Notas (N)">✎</button><button id="bf" title="Pantalla completa">⤢</button></div>
 <div id="tap">Pantalla completa: haz clic aquí</div>
 <div id="ctl">
-<header><h1 id="ttl"></h1><span id="where"></span><span id="clock">0:00</span><span id="hour"></span>
-<button id="creset" title="El reloj a cero">Reiniciar reloj</button>
-<button id="cprev" title="Vista anterior (←)">‹ Anterior</button><button id="cnext" class="main" title="Vista siguiente (→)">Siguiente ›</button>
-<button id="copen" title="Abre la presentación en una ventana nueva">Abrir presentación</button><button id="cfull" title="La ventana de la presentación a pantalla completa, o como estaba">Pantalla completa</button></header>
 <div id="views">
-<div class="view now" id="vnow"><div class="lab">Vista activa</div><div class="box"></div><div class="lab name"></div></div>
+<div class="view now" id="vnow"><div class="lab">Vista activa</div><div class="box"></div>
+<div class="row" id="r1"><span id="vname"></span><span id="where"></span><span id="clock">0:00</span><span id="hour"></span><button id="cpause" title="Detiene el reloj y el avance automático, o los sigue">Pausar</button><button id="creset" title="El reloj a cero">Reiniciar reloj</button></div>
+<div class="row" id="r2"><button id="cprev" title="Vista anterior (←)">‹ Anterior</button><button id="cnext" class="main" title="Vista siguiente (→)">Siguiente ›</button><button id="copen" title="Abre la presentación en una ventana nueva">Abrir presentación</button><button id="cfull" title="La ventana de la presentación a pantalla completa, o como estaba">Pantalla completa</button><button id="cend" title="Cierra la ventana de la presentación y detiene el reloj">Terminar</button></div>
+</div>
 <div id="side">
 <div class="view side" id="vprev"><div class="lab">Vista anterior</div><div class="box" data-none="Es la primera"></div><div class="lab name"></div></div>
 <div class="view side" id="vnext"><div class="lab">Vista siguiente</div><div class="box" data-none="Fin de la presentación"></div><div class="lab name"></div></div>
@@ -145,7 +147,10 @@ function mk(t,a){const e=document.createElementNS(NS,t);for(const k in a)e.setAt
 // A viewport: its own SVG with the camera holding the paper and every layer (each in a group of
 // its own for its effect, `f`, with the rectangle that uncovers it, `r`).
 let CPN=0;
-function viewport(parent){const vw=1600,vh=1600/A,s=mk('svg',{viewBox:'0 0 '+vw+' '+vh,preserveAspectRatio:'xMidYMid meet'}),defs=mk('defs'),cam=mk('g');s.appendChild(defs);s.appendChild(cam);cam.appendChild(mk('use',{href:'#paper'}));const g={};for(const l of LAY){const e=mk('g'),f=mk('g'),cid='cp'+(++CPN),cp=mk('clipPath',{id:cid,clipPathUnits:'userSpaceOnUse'}),r=mk('rect');cp.appendChild(r);defs.appendChild(cp);f.appendChild(mk('use',{href:'#L'+l[0]}));e.appendChild(f);cam.appendChild(e);g[l[0]]={e,f,r,cid};}parent.appendChild(s);return {svg:s,cam,g,vw,vh};}
+function viewport(parent){const vw=1600,vh=1600/A,s=mk('svg',{viewBox:'0 0 '+vw+' '+vh,preserveAspectRatio:'xMidYMid meet'}),defs=mk('defs'),cam=mk('g');s.appendChild(defs);s.appendChild(cam);cam.appendChild(mk('use',{href:'#paper'}));const g={};for(const l of LAY){const e=mk('g'),f=mk('g'),cid='cp'+(++CPN),cp=mk('clipPath',{id:cid,clipPathUnits:'userSpaceOnUse'}),r=mk('rect');cp.appendChild(r);defs.appendChild(cp);
+// Its brightness (the fade to black): its colours scaled toward black, its shape kept.
+const fid='fb'+CPN,flt=mk('filter',{id:fid,'color-interpolation-filters':'sRGB'}),ct=mk('feComponentTransfer'),fn=['feFuncR','feFuncG','feFuncB'].map(t=>mk(t,{type:'linear',slope:1}));for(const q of fn)ct.appendChild(q);flt.appendChild(ct);defs.appendChild(flt);
+f.appendChild(mk('use',{href:'#L'+l[0]}));e.appendChild(f);cam.appendChild(e);g[l[0]]={e,f,r,cid,fid,fn};}parent.appendChild(s);return {svg:s,cam,g,vw,vh};}
 // A view's look: its camera and each layer's showing, zoom and place.
 function lookOf(i){const v=V[i],L={};for(const l of LAY){const o=v.L[l[0]]||[l[3]?1:0,100,0,0];L[l[0]]={o:o[0],k:o[1]/100,dx:o[2],dy:o[3],ax:l[1],ay:l[2]};}return {cx:v.cx,cy:v.cy,w:v.w,a:v.a,L};}
 function put(vp,c){const s=Math.min(vp.vw/c.w,vp.vh/(c.w/A));vp.cam.setAttribute('transform','translate('+vp.vw/2+' '+vp.vh/2+') scale('+s+') rotate('+(-c.a)+') translate('+(-c.cx)+' '+(-c.cy)+')');for(const id in c.L){const l=c.L[id],x=vp.g[id];if(!x)continue;const e=x.e;e.setAttribute('transform','translate('+(l.ax+l.dx)+' '+(l.ay+l.dy)+') scale('+l.k+') translate('+(-l.ax)+' '+(-l.ay)+')');e.setAttribute('opacity',l.o);e.style.display=l.o>0.003?'':'none';}}
@@ -176,14 +181,16 @@ case 17:return {m:I,o:1,p:[0,0,out,1]};
 case 18:return {m:I,o:1,p:[0,0,1,out]};
 case 19:return {m:I,o:1,p:[.5-out/2,0,.5+out/2,1]};
 case 20:return {m:mul(T(0,-(1-out)*span*1.4),about(cx,cy,R(-(1-out)*.5))),o:fade,p:all};
-case 21:return {m:T(0,(1-out)*span*.35),o:out,p:all};}
+case 21:return {m:T(0,(1-out)*span*.35),o:out,p:all};
+case 22:return {m:I,o:t*t*(3-2*t),p:all};
+case 23:{if(t<.5)return {m:I,o:t/.5,p:all,b:0};const u=(t-.5)/.5;return {m:I,o:1,p:all,b:u*u*(3-2*u)};}}
 return {m:I,o:1,p:all};}
-function fxReset(vp){for(const id in vp.g){const x=vp.g[id];x.f.removeAttribute('transform');x.f.removeAttribute('opacity');x.f.removeAttribute('clip-path');}}
+function fxReset(vp){for(const id in vp.g){const x=vp.g[id];x.f.removeAttribute('transform');x.f.removeAttribute('opacity');x.f.removeAttribute('clip-path');x.f.removeAttribute('filter');}}
 // The layers of view `i` that come in with an effect, hidden until it starts.
 function fxHide(vp,i){fxReset(vp);const F=V[i].F||{};for(const id in F){const x=vp.g[id];if(x)x.f.setAttribute('opacity',0);}}
 let fxRun=0;
 function fxStart(vp,i){const run=++fxRun,F=V[i].F||{},ids=Object.keys(F);if(!ids.length){fxReset(vp);return;}const t0=performance.now(),box={};for(const l of LAY)box[l[0]]=l[4];
-function frame(now){if(run!=fxRun)return;const s=(now-t0)/1000;let busy=false;for(const id of ids){const x=vp.g[id];if(!x)continue;const q=F[id],b=box[id]||[0,0,1,1],w=b[2]-b[0],h=b[3]-b[1];if(s<q[1]){x.f.setAttribute('opacity',0);busy=true;continue;}const tt=Math.min(1,(s-q[1])/Math.max(.01,q[2]));if(tt<1)busy=true;const r=fxAt(q[0],tt,(b[0]+b[2])/2,(b[1]+b[3])/2,w,h);x.f.setAttribute('transform','matrix('+r.m.join(' ')+')');x.f.setAttribute('opacity',r.o);if(r.p[0]>0||r.p[1]>0||r.p[2]<1||r.p[3]<1){x.r.setAttribute('x',b[0]+w*r.p[0]);x.r.setAttribute('y',b[1]+h*r.p[1]);x.r.setAttribute('width',Math.max(0,w*(r.p[2]-r.p[0])));x.r.setAttribute('height',Math.max(0,h*(r.p[3]-r.p[1])));x.f.setAttribute('clip-path','url(#'+x.cid+')');}else x.f.removeAttribute('clip-path');}
+function frame(now){if(run!=fxRun)return;const s=(now-t0)/1000;let busy=false;for(const id of ids){const x=vp.g[id];if(!x)continue;const q=F[id],b=box[id]||[0,0,1,1],w=b[2]-b[0],h=b[3]-b[1];if(s<q[1]){x.f.setAttribute('opacity',0);busy=true;continue;}const tt=Math.min(1,(s-q[1])/Math.max(.01,q[2]));if(tt<1)busy=true;const r=fxAt(q[0],tt,(b[0]+b[2])/2,(b[1]+b[3])/2,w,h);x.f.setAttribute('transform','matrix('+r.m.join(' ')+')');x.f.setAttribute('opacity',r.o);if(r.b!==undefined&&r.b<1){for(const fq of x.fn)fq.setAttribute('slope',r.b);x.f.setAttribute('filter','url(#'+x.fid+')');}else x.f.removeAttribute('filter');if(r.p[0]>0||r.p[1]>0||r.p[2]<1||r.p[3]<1){x.r.setAttribute('x',b[0]+w*r.p[0]);x.r.setAttribute('y',b[1]+h*r.p[1]);x.r.setAttribute('width',Math.max(0,w*(r.p[2]-r.p[0])));x.r.setAttribute('height',Math.max(0,h*(r.p[3]-r.p[1])));x.f.setAttribute('clip-path','url(#'+x.cid+')');}else x.f.removeAttribute('clip-path');}
 if(busy)requestAnimationFrame(frame);else fxReset(vp);}
 requestAnimationFrame(frame);}
 function ease(k,t){t=Math.max(0,Math.min(1,t));if(k==0)return t;if(k==2){const c=1.6;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(t-1,2);}if(k==3)return t*t*t;if(k==4)return 1-Math.pow(1-t,3);if(k==5)return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;return t*t*(3-2*t);}
@@ -220,7 +227,8 @@ case 14:B.transform='translateX('+((1-e)*100)+'%)';break;
 case 15:B.transform='scale('+(.35+.65*e)+')';B.opacity=e;break;
 case 16:{if(e>=.995){mask('none');break;}const c=dc.getContext('2d'),im=c.createImageData(40,24);for(let i=0;i<960;i++)im.data[i*4+3]=h01(i+101)<e?255:0;c.putImageData(im,0,0);mask('url('+dc.toDataURL()+')');}break;}}
 function show(i){$('bn').textContent=(i+1)+' / '+V.length+(V[i].n?' · '+V[i].n:'');if(D.progress)prog.style.width=((i+1)/V.length*100)+'%';pn.textContent=V[i].o||'';pn.style.display=(wantNotes&&V[i].o)?'block':'none';}
-function later(b){const a=b.auto>0?b.auto:D.auto;if(a>0&&(at+1<V.length||D.loop))timer=setTimeout(()=>go(at+1),a*1000);}
+let stopped=false;
+function later(b){if(stopped)return;const a=b.auto>0?b.auto:D.auto;if(a>0&&(at+1<V.length||D.loop))timer=setTimeout(()=>go(at+1),a*1000);}
 function tell(i){try{if(window.opener)window.opener.postMessage({k:'at',i},'*');}catch(e){}}
 function go(i,quiet,now){if(!V.length)return;if(i<0)i=0;if(i>=V.length)i=D.loop?0:V.length-1;const b=V[i],to=lookOf(i),a=cur,run=++anim,d=Math.max(.01,b.d)*1000,t0=performance.now();
 at=i;show(i);clearTimeout(timer);plain();if(!quiet)tell(i);
@@ -249,7 +257,7 @@ let tx=null,ty=null;
 stage.addEventListener('touchstart',e=>{if(e.touches.length!=1){tx=null;return;}tx=e.touches[0].clientX;ty=e.touches[0].clientY;},{passive:true});
 stage.addEventListener('touchend',e=>{if(tx===null)return;const t=e.changedTouches[0],dx=t.clientX-tx,dy=t.clientY-ty;tx=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.4){swiped=true;setTimeout(()=>{swiped=false;},400);go(dx<0?at+1:at-1);}},{passive:true});
 // What the Control page says.
-window.addEventListener('message',e=>{const m=e.data||{};if(m.k=='go')go(m.i,true,m.now);else if(m.k=='full')full();});
+window.addEventListener('message',e=>{const m=e.data||{};if(m.k=='go')go(m.i,true,m.now);else if(m.k=='full')full();else if(m.k=='pause'){stopped=!!m.on;clearTimeout(timer);if(!stopped&&V[at])later(V[at]);}});
 if(V.length){put(PB,cur);show(0);fxHide(PB,0);fxStart(PB,0);later(V[0]);}
 try{if(window.opener)window.opener.postMessage({k:'ready'},'*');}catch(e){}
 }
@@ -257,37 +265,46 @@ try{if(window.opener)window.opener.postMessage({k:'ready'},'*');}catch(e){}
 // ---- The Control page
 function control(){
 document.body.className='ctl';$('ctl').style.display='flex';
-document.title='Control · '+document.title;$('ttl').textContent=D.title||'Presentación';
+document.title='Control · '+document.title;
 // Full screen from the start: asked at once; where the browser wants a click first, at the first
 // click or key anywhere (not the ones that open or show the presentation's window).
 let wantFull=true;
 function enterFull(){if(!wantFull||document.fullscreenElement)return;wantFull=false;$('gofull').style.display='none';try{const p=document.documentElement.requestFullscreen();if(p&&p.catch)p.catch(()=>{wantFull=true;$('gofull').style.display='block';});}catch(e){wantFull=true;$('gofull').style.display='block';}}
 enterFull();
-document.addEventListener('pointerdown',e=>{if(e.target&&(e.target.id=='copen'||e.target.id=='cfull'))return;enterFull();},true);
+document.addEventListener('pointerdown',e=>{if(e.target&&(e.target.id=='copen'||e.target.id=='cfull'||e.target.id=='cend'))return;enterFull();},true);
 document.addEventListener('keydown',()=>enterFull(),true);
 const box=id=>document.querySelector('#'+id+' .box'),P=viewport(box('vprev')),N=viewport(box('vnow')),X=viewport(box('vnext'));
-let at=0,pres=null,t0=null,size=20;
+let at=0,pres=null,t0=null,size=20,paused=false,held=0;
 function near(i){if(i<0)return D.loop&&V.length>1?V.length-1:-1;if(i>=V.length)return D.loop&&V.length>1?0:-1;return i;}
 function name(i){return (i+1)+(V[i].n?' · '+V[i].n:'');}
-function paint(vp,id,i){const b=box(id);if(i<0){b.classList.add('none');vp.svg.style.display='none';document.querySelector('#'+id+' .name').textContent='';return;}b.classList.remove('none');vp.svg.style.display='';put(vp,lookOf(i));document.querySelector('#'+id+' .name').textContent=name(i);}
-function show(){if(!V.length){$('where').textContent='Sin vistas';return;}paint(N,'vnow',at);paint(P,'vprev',near(at-1));paint(X,'vnext',near(at+1));$('where').textContent='Vista '+(at+1)+' de '+V.length;const o=V[at].o||'';$('notes').textContent=o||'Esta vista no tiene notas.';$('notes').style.color=o?'#eeeef0':'#9a9aa2';}
+function label(id,t){const l=document.querySelector('#'+id+' .name');if(l)l.textContent=t;}
+function paint(vp,id,i){const b=box(id);if(i<0){b.classList.add('none');vp.svg.style.display='none';label(id,'');return;}b.classList.remove('none');vp.svg.style.display='';put(vp,lookOf(i));label(id,name(i));}
+// Under the active view: its name, where it is, the clock with Pausar and Reiniciar reloj, then
+// the buttons (asked for on 2026-12-26).
+function show(){if(!V.length){$('vname').textContent='Sin vistas';$('where').textContent='';return;}paint(N,'vnow',at);paint(P,'vprev',near(at-1));paint(X,'vnext',near(at+1));$('vname').textContent=V[at].n||('Vista '+(at+1));$('vname').title=D.title||'';$('where').textContent=(at+1)+' de '+V.length;const o=V[at].o||'';$('notes').textContent=o||'Esta vista no tiene notas.';$('notes').style.color=o?'#eeeef0':'#9a9aa2';}
 function send(m){if(pres&&!pres.closed){try{pres.postMessage(m,'*');}catch(e){}}}
 function go(i){if(!V.length)return;i=near(i);if(i<0)return;at=i;show();send({k:'go',i});if(t0===null)t0=Date.now();}
 function open(){const url=location.href.split('#')[0]+'#presentacion';if(!pres||pres.closed){pres=window.open(url,'yad-presentacion','popup,width='+Math.round(screen.availWidth*.8)+',height='+Math.round(screen.availHeight*.8));}else pres.focus();if(t0===null)t0=Date.now();}
 $('cprev').onclick=()=>go(at-1);$('cnext').onclick=()=>go(at+1);$('copen').onclick=open;
 $('cfull').onclick=()=>{if(!pres||pres.closed)open();try{pres.moveTo(0,0);pres.resizeTo(screen.availWidth,screen.availHeight);}catch(e){}send({k:'full'});};
-$('creset').onclick=()=>{t0=Date.now();tick();};
+// Pausar stops the clock and the views moving on by themselves (Continuar goes on); Reiniciar
+// reloj sets it to zero; Terminar closes the presentation's window and stops the clock.
+function elapsed(){return t0===null?0:(paused?held:(Date.now()-t0)/1000);}
+function pause(on){if(on==paused)return;if(on){held=elapsed();paused=true;}else{paused=false;if(t0!==null)t0=Date.now()-held*1000;}$('cpause').textContent=paused?'Continuar':'Pausar';$('cpause').classList.toggle('on',paused);send({k:'pause',on:paused});tick();}
+$('cpause').onclick=()=>pause(!paused);
+$('creset').onclick=()=>{t0=Date.now();held=0;tick();};
+$('cend').onclick=()=>{pause(true);if(pres&&!pres.closed){try{pres.close();}catch(e){}}pres=null;wantFull=false;if(document.fullscreenElement){try{document.exitFullscreen();}catch(e){}}};
 $('vprev').onclick=()=>go(at-1);$('vnext').onclick=()=>go(at+1);
 $('nsm').onclick=()=>{size=Math.max(10,size-2);$('notes').style.fontSize=size+'px';};$('nbg').onclick=()=>{size=Math.min(48,size+2);$('notes').style.fontSize=size+'px';};
-window.addEventListener('message',e=>{const m=e.data||{};if(m.k=='ready'){send({k:'go',i:at,now:1});}else if(m.k=='at'&&typeof m.i=='number'){at=m.i;show();}});
+window.addEventListener('message',e=>{const m=e.data||{};if(m.k=='ready'){send({k:'go',i:at,now:1});send({k:'pause',on:paused});}else if(m.k=='at'&&typeof m.i=='number'){at=m.i;show();}});
 document.addEventListener('keydown',e=>{if(['ArrowRight','ArrowDown','PageDown',' ','Enter'].includes(e.key)){go(at+1);e.preventDefault();}else if(['ArrowLeft','ArrowUp','PageUp','Backspace'].includes(e.key)){go(at-1);e.preventDefault();}else if(e.key=='Home')go(0);else if(e.key=='End')go(V.length-1);else if(e.key=='f')$('cfull').onclick();});
-function tick(){const s=t0===null?0:(Date.now()-t0)/1000,plan=D.plan*60;$('clock').textContent=clock(s)+(plan>0?' / '+clock(plan):'');$('clock').style.color=plan>0&&s>plan?'#ff6b5b':(plan>0&&s>plan*.85?'#ffb84d':'#eeeef0');$('hour').textContent=new Date().toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'});}
+function tick(){const s=elapsed(),plan=D.plan*60;$('clock').textContent=clock(s)+(plan>0?' / '+clock(plan):'');$('clock').style.color=plan>0&&s>plan?'#ff6b5b':(plan>0&&s>plan*.85?'#ffb84d':'#eeeef0');$('hour').textContent=new Date().toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'});}
 setInterval(tick,500);tick();show();
 // The active, previous and next views each as large as they fit with the presentation's own
 // proportions (asked for on 2026-12-26): the active one in its three quarters, the other two in
 // the side's column, the notes keeping the rest.
 function fitBox(id,W,H){const b=box(id);if(!b)return;let w=Math.max(0,W),h=w/A;if(h>H){h=Math.max(0,H);w=h*A;}b.style.width=Math.floor(w)+'px';b.style.height=Math.floor(h)+'px';}
-function labs(id){let s=0;document.querySelectorAll('#'+id+' .lab').forEach(l=>{s+=l.offsetHeight+6;});return s;}
+function labs(id){let s=0;document.querySelectorAll('#'+id+' .lab,#'+id+' .row').forEach(l=>{s+=l.offsetHeight+6;});return s;}
 function fitAll(){const vn=$('vnow'),sd=$('side');fitBox('vnow',vn.clientWidth,vn.clientHeight-labs('vnow'));const sw=sd.clientWidth,nb=$('notesbar').offsetHeight,room=sd.clientHeight-nb-60-12*3-labs('vprev')-labs('vnext');const each=Math.max(20,Math.min(sw/A,room/2));fitBox('vprev',sw,each);fitBox('vnext',sw,each);}
 window.addEventListener('resize',fitAll);if(window.ResizeObserver)new ResizeObserver(fitAll).observe($('views'));fitAll();
 }
@@ -300,5 +317,12 @@ if(location.hash.indexOf('#presentacion')==0)presentation();else control();
 pub fn control_page_checks(tab: &DocTab) -> bool {
     let deck = Deck { aspect: 16.0 / 9.0, frames: vec![crate::deck::DeckFrame { page: 0, w: 400.0, ..Default::default() }], ..Default::default() };
     let page = html(tab, &deck);
-    ["function fitBox(", "fitBox('vnow'", "fitBox('vprev'", "fitBox('vnext'", "ResizeObserver(fitAll)", "aspect-ratio:1.7778"].iter().all(|s| page.contains(s)) && !page.contains("aspect-ratio:auto")
+    let sized = ["function fitBox(", "fitBox('vnow'", "fitBox('vprev'", "fitBox('vnext'", "ResizeObserver(fitAll)", "aspect-ratio:1.7778"].iter().all(|s| page.contains(s)) && !page.contains("aspect-ratio:auto");
+    // Under the active view, in this order (asked for on 2026-12-26): its name, the clock, Pausar
+    // and Reiniciar reloj; then Anterior, Siguiente, Abrir presentación (on one line), Pantalla
+    // completa and Terminar. No bar on top.
+    let order = ["id=\"vnow\"", "class=\"box\"", "id=\"vname\"", "id=\"clock\"", "id=\"cpause\"", "id=\"creset\"", "id=\"cprev\"", "id=\"cnext\"", "id=\"copen\"", "id=\"cfull\"", "id=\"cend\"", "id=\"side\""];
+    let at: Vec<Option<usize>> = order.iter().map(|s| page.find(s)).collect();
+    let in_order = at.iter().all(|a| a.is_some()) && at.windows(2).all(|w| w[0] < w[1]);
+    sized && in_order && !page.contains("<header>") && page.contains("white-space:nowrap;flex:none") && page.contains("k=='pause'")
 }

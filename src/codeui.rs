@@ -135,7 +135,7 @@ impl App {
         };
         code.built = None;
         let (before, ink_before) = (code.clone(), ink);
-        let built = code.outline(&self.fonts);
+        let fonts = &self.fonts;
         section(ui, &pal, "Código", None, |ui| {
             crate::theme::combo("code-kind").width(ui.available_width()).height(440.0).selected_text(code.kind.name()).show_ui(ui, |ui| {
                 for (g, kinds) in GROUPS {
@@ -148,7 +148,9 @@ impl App {
                 }
             });
             crate::theme::note(ui, code.kind.about());
-            // The preview: the code as it will be placed (or as it is on the Lienzo).
+            // The preview: the code as it will be placed (or as it is on the Lienzo), built from
+            // the kind just chosen (2026-12-26: it showed the one before, kept under the new name).
+            let built = code.outline(fonts);
             let ph = if code.kind.is_2d() { 150.0 } else { 110.0 };
             let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ph), egui::Sense::hover());
             ui.painter().rect_filled(r, 8.0, if pal.dark { Color32::from_gray(58) } else { Color32::from_gray(236) });
@@ -263,7 +265,9 @@ impl App {
                 segmented(ui, &pal, &mut code.eyes, &[(0, "Cuadradas"), (1, "Redondeadas"), (2, "Circulares")], ui.available_width());
             }
         });
-        // The logo area and frame, the reading check and the series (codeplus.rs).
+        // The logo area and frame, the reading check and the series (codeplus.rs), with the code as
+        // it is now.
+        let built = code.outline(&self.fonts);
         self.code_extras(ui, &mut code, ink, target, &built);
         ui.add_space(4.0);
         let mut place = false;

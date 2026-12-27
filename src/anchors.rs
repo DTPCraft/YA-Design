@@ -257,6 +257,54 @@ pub fn follow_frames(doc: &mut Document) -> bool {
     moved
 }
 
+/// Where an object anchored in a text's flow sits in it: the text frame it's laid out in, the
+/// story, the paragraph and the character (with a paragraph: its own paragraph; as a character:
+/// its character).
+pub fn anchor_spot(tab: &DocTab, id: u64) -> Option<(u64, u64, usize, usize)> {
+    for s in &tab.doc.stories {
+        for (pi, p) in s.paras.iter().enumerate() {
+            let ci = if p.anchor == Some(id) {
+                Some(0)
+            } else {
+                let mut at = 0;
+                let mut found = None;
+                for r in &p.runs {
+                    if r.fmt.inline == Some(id) && r.len > 0 {
+                        found = Some(at);
+                        break;
+                    }
+                    at += r.len;
+                }
+                found
+            };
+            if let Some(ci) = ci {
+                let frame = tab.layouts.get(&s.id).and_then(|l| l.frames.iter().find(|f| f.lines.iter().any(|x| x.para == pi)).map(|f| f.node)).or_else(|| s.frames.first().copied())?;
+                return Some((frame, s.id, pi, ci));
+            }
+        }
+    }
+    None
+}
+
+impl App {
+    /// The Text tool on an object anchored in a text (2026-12-26): the object chosen as text there
+    /// (its paragraph, or its character), for the paragraph's options and the text's. Whether it
+    /// was one.
+    pub(crate) fn edit_text_at_object(&mut self, id: u64) -> bool {
+        let Some((frame, story, pi, ci)) = self.tab().and_then(|t| anchor_spot(t, id)) else { return false };
+        let as_char = self.tab().and_then(|t| t.doc.story(story)).and_then(|s| s.paras.get(pi)).is_some_and(|p| p.anchor.is_none());
+        let tab = &mut self.docs[self.active];
+        let caret = if as_char { (pi, ci + 1) } else { (pi, ci) };
+        tab.text = Some(crate::app::TextEdit { node: frame, story, caret, anchor: (pi, ci) });
+        tab.sel = vec![frame];
+        tab.typing_snap = false;
+        if let Some(p) = tab.page_of(frame) {
+            tab.page = p;
+        }
+        true
+    }
+}
+
 /// Objects anchored as characters: each on its character's line, its foot on the baseline at the
 /// character's place, on that frame's Lienzo.
 pub fn place_inline(doc: &mut Document, layouts: &std::collections::HashMap<u64, crate::text::StoryLayout>) {

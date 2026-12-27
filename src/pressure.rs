@@ -134,7 +134,7 @@ impl Pressure {
         self.opts.get(&tool).copied().unwrap_or_default()
     }
 
-    fn set_opts(&mut self, tool: Tool, o: PenOpts) {
+    pub(crate) fn set_opts(&mut self, tool: Tool, o: PenOpts) {
         self.opts.insert(tool, o);
     }
 
@@ -320,10 +320,17 @@ impl Pressure {
                 }
                 let mut m = o.min * 100.0;
                 let min_tip = if pixel { "Con el toque más suave: el % del tamaño o de la opacidad completos" } else { "El grosor con el toque más suave, en % del grosor completo" };
-                why(crate::theme::pslider(ui, "Mínimo", &mut m, 0.0..=100.0, " %", 0, false).tip(min_tip));
-                o.min = m / 100.0;
+                let sens_tip = "Más: un toque suave ya llega lejos.\nMenos: hace falta apretar más.";
                 let mut s = o.sensitivity * 100.0;
-                why(crate::theme::pslider(ui, "Sensibilidad", &mut s, 0.0..=100.0, " %", 0, false).tip("Más: un toque suave ya llega lejos.\nMenos: hace falta apretar más."));
+                if pixel {
+                    // Pixel's brushes: number fields only, no sliders (asked for on 2026-12-26).
+                    why(crate::theme::num_row(ui, "Mínimo", &mut m, 0.0..=100.0, " %", 0).tip(min_tip));
+                    why(crate::theme::num_row(ui, "Sensibilidad", &mut s, 0.0..=100.0, " %", 0).tip(sens_tip));
+                } else {
+                    why(crate::theme::pslider(ui, "Mínimo", &mut m, 0.0..=100.0, " %", 0, false).tip(min_tip));
+                    why(crate::theme::pslider(ui, "Sensibilidad", &mut s, 0.0..=100.0, " %", 0, false).tip(sens_tip));
+                }
+                o.min = m / 100.0;
                 o.sensitivity = s / 100.0;
                 why(self.curve(ui, pal, &o).tip("Cómo responde: de un toque suave (izquierda) a uno firme (derecha)"));
             });
@@ -787,7 +794,7 @@ pub fn selftest_checks() -> Vec<(String, bool)> {
                 pr.feed(&[sample(p)]);
                 let pen = pr.dabs(Tool::Brush, first);
                 first = false;
-                let bp = crate::raster::BrushParams { size: 20.0, hardness: 0.9, opacity: 1.0, flow: 1.0, spacing: 0.1, color: Rgba::BLACK, mode: crate::raster::BrushMode::Paint, strength: 1.0, pen };
+                let bp = crate::raster::BrushParams { size: 20.0, hardness: 0.9, opacity: 1.0, flow: 1.0, spacing: 0.1, color: Rgba::BLACK, mode: crate::raster::BrushMode::Paint, strength: 1.0, pen, grain: 0.0, scatter: 0.0 };
                 crate::raster::stroke_to(layer, sb, x, 30.0, &bp, &|_, _| 1.0);
             };
             for i in 0..=18 {

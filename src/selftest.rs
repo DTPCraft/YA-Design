@@ -1256,7 +1256,7 @@ pub fn run() -> bool {
         let mut pm = base.clone();
         let mut sb = crate::raster::StrokeBuf::new(pm.clone());
         sb.clone_offset = (20.0, 10.0);
-        let bp = crate::raster::BrushParams { size: 20.0, hardness: 0.5, opacity: 1.0, flow: 1.0, spacing: 0.1, color: Rgba::hex(0x00FF00), mode, strength: 1.0, pen: None };
+        let bp = crate::raster::BrushParams { size: 20.0, hardness: 0.5, opacity: 1.0, flow: 1.0, spacing: 0.1, color: Rgba::hex(0x00FF00), mode, strength: 1.0, pen: None, grain: 0.0, scatter: 0.0 };
         for i in 0..20 {
             crate::raster::stroke_to(&mut pm, &mut sb, 20.0 + i as f32 * 5.0, 60.0, &bp, &|_, _| 1.0);
         }
@@ -3191,6 +3191,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (n, ok) in crate::anchors::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec: anchoring and wrapping
     for (n, ok) in crate::framescale::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec: ⇧⌘ scales a frame with its content
     for (n, ok) in crate::pedidos1226::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec: fills, Deck, units, web Control
+    for (n, ok) in crate::pedidos1226b::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec (2nd): outlines, fades, Pixel, brushes, guides, anchors
     for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
     for (n, ok) in crate::graphplus::test::selftest_checks(fonts) { check(&n, ok, r); }
