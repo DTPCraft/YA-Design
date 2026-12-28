@@ -31,6 +31,8 @@ pub enum PicTarget {
     Series(u64, usize),
     Point(u64, usize),
     Background(u64),
+    /// The plot area's picture («Fondo del área»).
+    PlotArea(u64),
 }
 
 type PicAnswer = std::pin::Pin<Box<dyn std::future::Future<Output = Option<std::path::PathBuf>>>>;
@@ -59,6 +61,63 @@ pub fn ask_picture(to: PicTarget) {
         Box::pin(std::future::ready(None))
     };
     PIC_ASK.with(|a| *a.borrow_mut() = Some((fut, to)));
+}
+
+thread_local! {
+    /// The file window open for a chart's data from a CSV file (one at a time), and the chart.
+    static CSV_ASK: std::cell::RefCell<Option<(PicAnswer, u64)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A file window for a CSV file to take a chart's data from (asked for on 2026-12-28: «Datos
+/// CSV» in «Datos del gráfico»).
+pub fn ask_csv(chart: u64) {
+    if CSV_ASK.with(|a| a.borrow().is_some()) {
+        return;
+    }
+    let exts = ["csv", "tsv", "txt"];
+    #[cfg(target_os = "macos")]
+    let fut: PicAnswer = {
+        let d = rfd::AsyncFileDialog::new().set_title("Datos para el gráfico").add_filter("Tablas (CSV)", &exts);
+        Box::pin(async move { d.pick_file().await.map(|h| h.path().to_path_buf()) })
+    };
+    #[cfg(all(not(target_os = "macos"), not(any(target_os = "android", target_os = "ios"))))]
+    let fut: PicAnswer = Box::pin(std::future::ready(rfd::FileDialog::new().set_title("Datos para el gráfico").add_filter("Tablas (CSV)", &exts).pick_file()));
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let fut: PicAnswer = {
+        let _ = exts;
+        Box::pin(std::future::ready(None))
+    };
+    CSV_ASK.with(|a| *a.borrow_mut() = Some((fut, chart)));
+}
+
+/// The CSV file window's answer, once it closes.
+fn csv_answer(ctx: &egui::Context) -> Option<(u64, std::path::PathBuf)> {
+    CSV_ASK.with(|a| {
+        let mut slot = a.borrow_mut();
+        let (fut, chart) = slot.as_mut()?;
+        let chart = *chart;
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match fut.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(answer) => {
+                *slot = None;
+                answer.map(|p| (chart, p))
+            }
+            std::task::Poll::Pending => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                None
+            }
+        }
+    })
+}
+
+/// A CSV file's text (UTF-8, else Latin-1 as spreadsheets in Spanish often write it), without
+/// its byte-order mark.
+pub fn csv_text(bytes: &[u8]) -> String {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => bytes.iter().map(|b| *b as char).collect(),
+    };
+    text.trim_start_matches('\u{feff}').to_string()
 }
 
 /// The picture file window's answer, once it closes.
@@ -107,6 +166,7 @@ pub fn set_pic(c: &mut Chart, to: PicTarget, pic: Option<crate::chart::chartmore
             }
         }
         PicTarget::Background(_) => put(&mut c.more.bg, pic),
+        PicTarget::PlotArea(_) => put(&mut c.more.plot_pic, pic),
     }
 }
 
@@ -249,13 +309,28 @@ impl App {
     pub(crate) fn chart_step(&mut self, ctx: &egui::Context) {
         self.chart_plus_test(ctx);
         self.chart_turn_control(ctx);
+        // A CSV file chosen for a chart's data: its table becomes the chart's data, one step to
+        // undo.
+        if let Some((id, path)) = csv_answer(ctx) {
+            let now = self.chart.now;
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let text = csv_text(&bytes);
+                    let mut ok = false;
+                    self.chart_edit(id, "Datos CSV", |c| ok = c.from_table(&text));
+                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    self.notify(if ok { format!("Datos tomados de «{name}».") } else { format!("«{name}» no tiene una tabla de números.") }, now);
+                }
+                Err(e) => self.notify(format!("No se pudo abrir el archivo: {e}"), now),
+            }
+        }
         // A picture chosen in the file window goes where it was asked for.
         if let Some((to, path)) = pic_answer(ctx) {
             let now = self.chart.now;
             match crate::fileio::load_image(&path) {
                 Ok(pm) => {
                     let id = match to {
-                        PicTarget::Series(id, _) | PicTarget::Point(id, _) | PicTarget::Background(id) => id,
+                        PicTarget::Series(id, _) | PicTarget::Point(id, _) | PicTarget::Background(id) | PicTarget::PlotArea(id) => id,
                     };
                     let pic = crate::chart::chartmore::Pic::new(pm);
                     self.edit("Imagen del gráfico", |t| {
@@ -311,6 +386,37 @@ impl App {
             }
         }
         let _ = key;
+        changed
+    }
+
+    /// A chosen picture's settings in a chart's card (the plot area's, under «Fondo del área»):
+    /// its small picture, how it fills («Rellenar», «Estirar», «Mosaico»), the tiles' size and
+    /// «Quitar». True when they changed.
+    pub(crate) fn pic_settings(&mut self, ui: &mut egui::Ui, fill: &mut Option<crate::chart::chartmore::PicFill>) -> bool {
+        use crate::chart::chartmore::PicFit;
+        let pal = self.pal;
+        let mut changed = false;
+        let Some(p) = fill.as_ref().and_then(|f| f.pic.clone()) else { return false };
+        ui.horizontal(|ui| {
+            let size = egui::vec2(34.0, 24.0);
+            let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            if let Some(tex) = pic_texture(ui.ctx(), &p) {
+                egui::Image::new((tex.id(), size)).corner_radius(4).paint_at(ui, r);
+            }
+            ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(0.5, pal.line), egui::StrokeKind::Inside);
+            if ui.button("Quitar").tip("Quita la imagen del área").clicked() {
+                *fill = None;
+                changed = true;
+            }
+        });
+        if let Some(f) = fill.as_mut() {
+            let opts: Vec<(PicFit, &str)> = PicFit::ALL.iter().map(|x| (*x, x.name())).collect();
+            let w = ui.available_width();
+            changed |= crate::theme::segmented(ui, &pal, &mut f.fit, &opts, w);
+            if f.fit == PicFit::Tile {
+                changed |= crate::theme::pslider(ui, "Tamaño del mosaico", &mut f.tile, 4.0..=400.0, " pt", 0, true).changed();
+            }
+        }
         changed
     }
 

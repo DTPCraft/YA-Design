@@ -1163,6 +1163,52 @@ impl Chart {
     }
     /// A table pasted from a spreadsheet (tabs, semicolons or commas between cells): its first
     /// row the series' names and its first column the categories, when they are words.
+    /// The data in the order of series `by`'s values, smallest first (`ascending`) or largest
+    /// first, empty values last; each category takes its values in every series, its sizes, its
+    /// colour, its picture and whether it's pulled out or a total along (asked for on
+    /// 2026-12-28).
+    pub fn sort_rows(&mut self, by: usize, ascending: bool) {
+        let n = self.rows();
+        if n < 2 {
+            return;
+        }
+        let key = |i: usize| self.series.get(by).and_then(|s| s.values.get(i).copied().flatten());
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&a, &b| match (key(a), key(b)) {
+            (Some(x), Some(y)) => {
+                if ascending {
+                    x.total_cmp(&y)
+                } else {
+                    y.total_cmp(&x)
+                }
+            }
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            _ => std::cmp::Ordering::Equal,
+        });
+        fn permute<T: Clone>(v: &mut Vec<T>, order: &[usize], empty: T) {
+            if v.is_empty() {
+                return;
+            }
+            let old = std::mem::take(v);
+            *v = order.iter().map(|&i| old.get(i).cloned().unwrap_or_else(|| empty.clone())).collect();
+        }
+        permute(&mut self.categories, &order, String::new());
+        for s in &mut self.series {
+            permute(&mut s.values, &order, None);
+            permute(&mut s.sizes, &order, None);
+        }
+        permute(&mut self.point_colors, &order, None);
+        permute(&mut self.pulled, &order, false);
+        permute(&mut self.totals, &order, false);
+        for (k, _) in &mut self.more.point_pics {
+            if let Some(now) = order.iter().position(|&o| o == *k as usize) {
+                *k = now as u32;
+            }
+        }
+        self.built = None;
+    }
+
     pub fn from_table(&mut self, text: &str) -> bool {
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         if lines.is_empty() {
@@ -2915,6 +2961,10 @@ impl B<'_> {
         self.inner = Some(plot);
         if let Some(bg) = c.plot_bg {
             self.fill(plot.to_path(0.1), bg);
+        }
+        // Its picture, over its colour and under the grid and the data (src/chartmore.rs).
+        if let Some(p) = c.more.plot_pic.as_ref().filter(|p| p.pic.is_some()) {
+            self.pic_fill(&plot.to_path(0.1), p);
         }
         let vpos = |s: &Scale, v: f64| -> f64 {
             let t = s.frac(v);

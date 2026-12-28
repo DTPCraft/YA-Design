@@ -1129,6 +1129,14 @@ Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
   debajo del icono en «Acerca de». Las versiones se numeran desde Alfa 1.0.0 (compilación 1), y
   después Beta, Release Candidate y la versión final (brand.rs: STAGE y BUILD).
 
+## Pedidos del 28 de diciembre de 2026 (hechos el mismo día)
+
+- Chart, Estilo: «Fondo del área» tiene, tras su color, el botón «Imagen» para poner una imagen
+  detrás de los datos (con Rellenar, Estirar o Mosaico, y Quitar).
+- Chart, «Datos del gráfico»: «Datos CSV», tras «Pegar tabla», toma los datos de un archivo CSV
+  (comas, punto y coma o tabuladores; UTF-8 o Latin-1); «Orden ascendente» y «Orden descendente»
+  ordenan los datos según la serie elegida (o la primera), cada categoría con todo lo suyo.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

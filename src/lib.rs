@@ -218,6 +218,7 @@ mod pedidos1226;
 mod pedidos1226b;
 mod pedidos1227;
 mod pedidos1227b;
+mod pedidos1228;
 mod presetfield;
 mod richedit;
 mod richruns;

@@ -52,11 +52,14 @@ pub struct More {
     /// A category's own picture (a slice, a tile, a stage, a bar with one colour each).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub point_pics: Vec<(u32, PicFill)>,
+    /// A picture behind the data, in the plot area (over its colour; asked for on 2026-12-28).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plot_pic: Option<PicFill>,
 }
 
 impl Default for More {
     fn default() -> Self {
-        More { notes: vec![], table: false, high_low: false, hole: 0.22, gauge: Gauge::default(), bg: None, point_pics: vec![] }
+        More { notes: vec![], table: false, high_low: false, hole: 0.22, gauge: Gauge::default(), bg: None, point_pics: vec![], plot_pic: None }
     }
 }
 

@@ -3197,6 +3197,7 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (n, ok) in crate::pedidos1227::selftest_checks(fonts) { check(&n, ok, r); } // 27 Dec: clock, Silueta outlines, guides, crop, columns, colours
     for (n, ok) in crate::pedidos1227b::selftest_checks() { check(&n, ok, r); } // 27 Dec (2nd): numbers, profiles in applications, boxes
     for (n, ok) in crate::themes::selftest_checks() { check(&n, ok, r); } // 27 Dec (4th): the twenty shared themes
+    for (n, ok) in crate::pedidos1228::selftest_checks() { check(&n, ok, r); } // 28 Dec: chart data sorted and from CSV
     for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
     for (n, ok) in crate::graphplus::test::selftest_checks(fonts) { check(&n, ok, r); }

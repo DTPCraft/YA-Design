@@ -125,7 +125,7 @@ impl App {
         found
     }
 
-    fn chart_edit(&mut self, id: u64, label: &str, f: impl FnOnce(&mut Chart)) {
+    pub(crate) fn chart_edit(&mut self, id: u64, label: &str, f: impl FnOnce(&mut Chart)) {
         self.edit(label, |t| {
             if let Some(c) = chart_mut(t, id) {
                 f(c);
@@ -753,13 +753,19 @@ impl App {
             crate::theme::field_row(ui, "Cuadrícula", |ui| {
                 changed |= crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut v.grid_color));
             });
-            crate::theme::field_row(ui, "Fondo del área", |ui| {
+            // Its colour and, after it, «Imagen» for a picture behind the data (asked for on
+            // 2026-12-28), with its settings once there is one.
+            crate::theme::field_row_n(ui, "Fondo del área", 2, |ui| {
                 let mut bgc = v.plot_bg.unwrap_or(Rgba::CLEAR);
                 if crate::colorui::edit_or_none(ui, &mut bgc) {
                     v.plot_bg = (bgc.a > 0.0).then_some(bgc);
                     changed = true;
                 }
+                if ui.button("Imagen").tip("Una imagen detrás de los datos, en el área del gráfico").clicked() {
+                    crate::chartplus::ask_picture(crate::chartplus::PicTarget::PlotArea(id));
+                }
             });
+            changed |= self.pic_settings(ui, &mut v.more.plot_pic);
             changed |= pslider(ui, "Esquinas del fondo", &mut v.corner, 0.0..=40.0, " pt", 0, false).changed();
             // A picture behind the whole chart (src/chartmore.rs).
             changed |= self.pic_row(ui, "chart-bg-pic", "Imagen de fondo", &mut v.more.bg, crate::chartplus::PicTarget::Background(id), false);
@@ -778,6 +784,7 @@ impl App {
                     c.plot_bg = v.plot_bg;
                     c.corner = v.corner;
                     c.more.bg = v.more.bg;
+                    c.more.plot_pic = v.more.plot_pic;
                 });
             }
         });
@@ -1456,7 +1463,10 @@ impl App {
                         ("− Serie", "col-", "Quita la última serie (o la elegida)"),
                         ("Filas ⇄ columnas", "swap", "Las filas pasan a ser las series"),
                         ("Pegar tabla", "paste", "Cambia los datos por la tabla del portapapeles"),
+                        ("Datos CSV", "csv", "Cambia los datos por los de un archivo CSV (con comas, punto y coma o tabuladores)"),
                         ("Copiar", "copy", "Copia los datos como una tabla"),
+                        ("Orden ascendente", "sort-asc", "Ordena los datos de menor a mayor según la serie elegida (o la primera)"),
+                        ("Orden descendente", "sort-desc", "Ordena los datos de mayor a menor según la serie elegida (o la primera)"),
                     ] {
                         if ui.button(label).tip(tip).clicked() {
                             op = Some(what);
@@ -1606,6 +1616,14 @@ impl App {
                     set_clipboard_text(&c.to_tsv());
                     let now = self.chart.now;
                     self.notify("Datos del gráfico copiados.", now);
+                }
+                // A CSV file's table (src/chartplus.rs: the file window, then the data).
+                "csv" => crate::chartplus::ask_csv(id),
+                // By the chosen series' values (the first when none is chosen).
+                "sort-asc" | "sort-desc" => {
+                    let up = what == "sort-asc";
+                    let by = sel_col.or(self.chart.series.filter(|(cid, _)| *cid == id).map(|(_, s)| s)).unwrap_or(0);
+                    self.chart_edit(id, if up { "Orden ascendente" } else { "Orden descendente" }, |c| c.sort_rows(by, up));
                 }
                 _ => {}
             }
