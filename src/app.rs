@@ -1826,6 +1826,7 @@ impl eframe::App for App {
         crate::pressure::frame(self, &ctx);
         self.overflow_test_step(&ctx);
         self.opciones_test_step(&ctx);
+        self.tools_inside_test_step();
         self.presets_step(&ctx); // the lists' Esc, and YADESIGN_LISTA=… (src/presetfield.rs)
         self.keyclip_test(&ctx); // YADESIGN_TECLADO=… (src/keyclip.rs)
         self.pulido_test(&ctx);
@@ -2037,6 +2038,16 @@ impl eframe::App for App {
                     let page = t.page;
                     t.insert(page, n);
                 }
+                // =…,vinetas: its paragraphs a bulleted list (the Párrafo card's «Viñetas» rows).
+                if how.contains("vinetas") {
+                    let story = first.and_then(|id| t.doc.get(id)).and_then(|n| if let Kind::Text(x) = &n.kind { Some(x.story) } else { None });
+                    if let Some(s) = story.and_then(|s| t.doc.story_mut(s)) {
+                        for p in &mut s.paras {
+                            p.fmt.list = crate::model::ListKind::Bullet;
+                        }
+                    }
+                    t.touch();
+                }
                 // =…,rellenos: a fill over its letters and a second background in its frame.
                 if how.contains("rellenos") {
                     if let Some(n) = first.and_then(|id| t.doc.get_mut(id)) {
@@ -2095,7 +2106,7 @@ impl eframe::App for App {
         }
         // With YADESIGN_SELTEXT or YADESIGN_LEYENDA, YADESIGN_SCROLL=<points> scrolls the tool
         // options that far down (the pointer then goes away, so no pop-up help covers them).
-        if std::env::var_os("YADESIGN_SELTEXT").is_some() || std::env::var_os("YADESIGN_LEYENDA").is_some() || std::env::var("YADESIGN_TEST").is_ok_and(|t| t.starts_with("m2-deck") || t == "tool:selección") {
+        if std::env::var_os("YADESIGN_SELTEXT").is_some() || std::env::var_os("YADESIGN_LEYENDA").is_some() || std::env::var("YADESIGN_TEST").is_ok_and(|t| t.starts_with("m2-deck") || t.starts_with("tool:")) && std::env::var_os("YADESIGN_DOCK").is_none() {
             if let Some(down) = std::env::var("YADESIGN_SCROLL").ok().and_then(|s| s.trim().parse::<f32>().ok()) {
                 if self.frame_no == 80 {
                     self.pending_events.push(egui::Event::PointerMoved(egui::pos2(200.0, 420.0)));
@@ -2261,14 +2272,14 @@ impl eframe::App for App {
         }
         if self.settings.right_open && ui_shown {
             egui::Panel::left("options")
-                .exact_size(crate::sidebar::side_w(!strip_shown))
+                .exact_size(crate::sidebar::side_w(crate::sidebar::OPTIONS_W, !strip_shown))
                 .resizable(false)
                 .frame(egui::Frame::NONE.fill(pal.pasteboard))
                 .show(root, |ui| self.options_sidebar(ui));
         }
         if self.settings.left_open && ui_shown {
             egui::Panel::right("layers")
-                .exact_size(crate::sidebar::side_w(true))
+                .exact_size(crate::sidebar::side_w(crate::sidebar::CARD_W, true))
                 .resizable(false)
                 .frame(egui::Frame::NONE.fill(pal.pasteboard))
                 .show(root, |ui| self.layers_sidebar(ui));

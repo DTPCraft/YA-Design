@@ -107,11 +107,116 @@ pub fn shape_outline(g: &Geom) -> kurbo::BezPath {
     out
 }
 
+/// A line's motif as objects of their own, where the Lienzo draws it (src/motifbend.rs), in the
+/// page's units: each bent piece a path with its paint, each placed copy its shapes with their
+/// fills and lines.
+fn motif_nodes(s: &ShapeData, m: &Motif) -> Vec<Node> {
+    use crate::motifbend::MotifPiece;
+    let tint = if m.tint && !s.stroke.paint.is_none() { Some(&s.stroke.paint) } else { None };
+    let paints = crate::paints::shape_paints(&m.shapes, tint);
+    let a = s.xf.a();
+    let tol = 0.01 / a.determinant().abs().sqrt().max(1e-9);
+    let shape = |bez: &kurbo::BezPath, fill: Paint, stroke: StrokeStyle| Node::new(0, "Motivo", Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(bez)), fill, stroke, xf: Xf::default(), frame: false }));
+    let mut out = vec![];
+    for piece in crate::motifbend::motif_pieces(&s.geom.to_bez(), &s.stroke, m, tol) {
+        match piece {
+            MotifPiece::Bent(mut b, si, outline) => {
+                let Some(p) = paints.get(si).and_then(|(fill, line)| if outline { line.clone() } else { Some(fill.clone()) }) else { continue };
+                b.apply_affine(a);
+                out.push(shape(&b, p, StrokeStyle::default()));
+            }
+            MotifPiece::Area(mut b, p, _) => {
+                b.apply_affine(a);
+                out.push(shape(&b, p, StrokeStyle::default()));
+            }
+            MotifPiece::Copy(xf) => {
+                let k = (a * xf).determinant().abs().sqrt();
+                for (sh, (fill, line)) in m.shapes.iter().zip(&paints) {
+                    let mut p = sh.path.to_bez();
+                    p.apply_affine(a * xf);
+                    let stroke = match (&sh.stroke, line) {
+                        (Some((_, w)), Some(lp)) => StrokeStyle { paint: lp.clone(), width: w * k, ..StrokeStyle::default() },
+                        _ => StrokeStyle::default(),
+                    };
+                    out.push(shape(&p, fill.clone(), stroke));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The document with every object but paragraph text (text frames) turned into plain outlines —
+/// live shapes, effects, motifs, artistic text — as «Crear contornos» makes them: what other design
+/// applications read best (asked for on 2026-12-27 for files of other applications: AI, CDR, CMX,
+/// SVG and the other vector formats).
+pub(crate) fn outlined_tab(tab: &DocTab, fonts: &crate::text::FontDb) -> DocTab {
+    fn all(t: &DocTab, n: &Node) -> Node {
+        if matches!(&n.kind, Kind::Text(x) if x.kind == TextKind::Frame) {
+            return n.clone();
+        }
+        if let Some(m) = outlined(t, n, false) {
+            return m;
+        }
+        let mut c = n.clone();
+        if matches!(n.kind, Kind::Group) {
+            c.children = n.children.iter().map(|k| all(t, k)).collect();
+        }
+        c
+    }
+    let mut doc = tab.doc.clone();
+    for (pi, page) in tab.doc.pages.iter().enumerate() {
+        for (li, layer) in page.layers.iter().enumerate() {
+            let kids: Vec<Node> = layer.children.iter().map(|k| all(tab, k)).collect();
+            if let Some(l) = doc.pages.get_mut(pi).and_then(|p| p.layers.get_mut(li)) {
+                l.children = kids;
+            }
+        }
+    }
+    // New parts get ids of their own.
+    let mut next = doc.new_id();
+    for p in &mut doc.pages {
+        for l in &mut p.layers {
+            l.walk_mut(&mut |x| {
+                if x.id == 0 {
+                    x.id = next;
+                    next += 1;
+                }
+            });
+        }
+    }
+    let mut out = DocTab::new(doc, None);
+    out.relayout(fonts);
+    out
+}
+
 /// What «Crear contornos» makes of an object (its new parts with id 0), or None when it has
 /// nothing to turn into outlines: a text its letters' outlines, a figure a path; with a contour
 /// (Silueta) a group of the paths of its steps round its own (outside ones behind it); a blend
 /// (Mezcla, or anything inside one: `in_blend`) a group of the paths of its objects and steps.
 pub(crate) fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
+    // A line with a motif along it: the motif's copies and pieces as objects of their own, each
+    // with its fill and line, in a group with the line itself when it still shows (asked for on
+    // 2026-12-27).
+    if let Kind::Shape(s) = &n.kind {
+        if let Some(m) = s.stroke.motif.as_ref().filter(|_| s.stroke.visible()) {
+            let parts = motif_nodes(s, m);
+            if !parts.is_empty() {
+                let mut g = Node::new(0, &n.name, Kind::Group);
+                g.expanded = false;
+                if m.keep_line {
+                    let mut line = n.clone();
+                    if let Kind::Shape(ls) = &mut line.kind {
+                        ls.stroke.motif = None;
+                    }
+                    line.id = 0;
+                    g.children.push(outlined(tab, &line, in_blend).unwrap_or(line));
+                }
+                g.children.extend(parts);
+                return Some(g);
+            }
+        }
+    }
     // An extrusion (a shape's or a text's): a group of its faces' paths round the object's own
     // outlines (src/textfx.rs).
     let extruded = n.vfx.extrude.is_some()

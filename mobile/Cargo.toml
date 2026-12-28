@@ -1,6 +1,6 @@
 [package]
 name = "yadesign-mobile"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
 description = "YA! Design para Android (la app entera está en la biblioteca yadesign)"
 publish = false

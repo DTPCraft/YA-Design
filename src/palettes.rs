@@ -834,7 +834,7 @@ impl App {
                 ui.label(RichText::new("Sin relleno.").color(pal.muted));
             }
             Paint::Solid(c) => {
-                crate::theme::field_row(ui, "Color", |ui| {
+                crate::theme::field_row_n(ui, "Color", 2, |ui| {
                     if none_ok {
                         crate::colorui::edit_or_none(ui, c);
                     } else {
@@ -852,9 +852,9 @@ impl App {
             }
             Paint::Mesh(m) => {
                 let max = crate::model::MESH_MAX;
-                crate::theme::field_row(ui, "Nodos", |ui| {
+                crate::theme::field_row_n(ui, "Nodos", 2, |ui| {
                     let (mut c, mut r) = (m.cols, m.rows);
-                    let ch = crate::theme::num_field!(ui, &mut c, 2..=max, ui.add(crate::units::Num::new(&mut c).range(2..=max).prefix("↔ "))).changed() | crate::theme::num_field!(ui, &mut r, 2..=max, ui.add(crate::units::Num::new(&mut r).range(2..=max).prefix("↕ "))).changed();
+                    let ch = crate::theme::box_num(ui, |ui| ui.add(crate::units::Num::new(&mut c).range(2..=max).prefix("↔ "))).changed() | crate::theme::box_num(ui, |ui| ui.add(crate::units::Num::new(&mut r).range(2..=max).prefix("↕ "))).changed();
                     if ch {
                         *m = m.resized(c, r);
                     }
@@ -899,7 +899,7 @@ impl App {
                 let tiles = self.tab().map(|t| t.doc.library.patterns.clone()).unwrap_or_default();
                 crate::theme::field_row(ui, "Motivo", |ui| {
                     let shown = pf.tile.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| pf.kind.name().to_string());
-                    let r = crate::theme::combo("pattern-kind").width(150.0).height(440.0).selected_text(shown).show_ui(ui, |ui| {
+                    let r = crate::theme::box_combo("pattern-kind").height(440.0).selected_text(shown).show_ui(ui, |ui| {
                         for k in PatternKind::ALL {
                             let mut q = pf.clone();
                             q.kind = k;
@@ -925,7 +925,7 @@ impl App {
                     });
                     crate::presetfield::after_combo(ui.ctx(), "Motivo", &r);
                 });
-                crate::theme::field_row(ui, "Colores", |ui| {
+                crate::theme::field_row_n(ui, "Colores", 2, |ui| {
                     crate::colorui::edit_or_none(ui, &mut pf.fg);
                     crate::colorui::edit_or_none(ui, &mut pf.bg);
                 });
@@ -934,7 +934,7 @@ impl App {
             }
             Paint::Texture(tf) => {
                 crate::theme::field_row(ui, "Textura", |ui| {
-                    let r = crate::theme::combo("texture-kind").width(150.0).height(440.0).selected_text(tf.kind.name()).show_ui(ui, |ui| {
+                    let r = crate::theme::box_combo("texture-kind").height(440.0).selected_text(tf.kind.name()).show_ui(ui, |ui| {
                         for k in TextureKind::ALL {
                             let mut q = tf.clone();
                             q.kind = k;
@@ -946,7 +946,7 @@ impl App {
                     });
                     crate::presetfield::after_combo(ui.ctx(), "Textura", &r);
                 });
-                crate::theme::field_row(ui, "Colores", |ui| {
+                crate::theme::field_row_n(ui, "Colores", 2, |ui| {
                     crate::colorui::edit_or_none(ui, &mut tf.a);
                     crate::colorui::edit_or_none(ui, &mut tf.b);
                 });
@@ -955,7 +955,7 @@ impl App {
             }
             Paint::Dots(d) => {
                 crate::theme::field_row(ui, "Forma", |ui| {
-                    let r = crate::theme::combo("dots-shape").width(150.0).height(440.0).selected_text(d.shape.name()).show_ui(ui, |ui| {
+                    let r = crate::theme::box_combo("dots-shape").height(440.0).selected_text(d.shape.name()).show_ui(ui, |ui| {
                         for k in DotShape::ALL {
                             let mut q = d.clone();
                             q.shape = k;
@@ -967,7 +967,7 @@ impl App {
                     });
                     crate::presetfield::after_combo(ui.ctx(), "Forma", &r);
                 });
-                crate::theme::field_row(ui, "Colores", |ui| {
+                crate::theme::field_row_n(ui, "Colores", 2, |ui| {
                     crate::colorui::edit_or_none(ui, &mut d.fg);
                     crate::colorui::edit_or_none(ui, &mut d.bg);
                 });
@@ -985,7 +985,7 @@ impl App {
             }
             Paint::Procedural(pf) => {
                 crate::theme::field_row(ui, "Tipo", |ui| {
-                    let r = crate::theme::combo("proc-kind").width(150.0).height(440.0).selected_text(pf.kind.name()).show_ui(ui, |ui| {
+                    let r = crate::theme::box_combo("proc-kind").height(440.0).selected_text(pf.kind.name()).show_ui(ui, |ui| {
                         for k in ProcKind::ALL {
                             let mut q = pf.clone();
                             q.kind = k;
@@ -1122,14 +1122,14 @@ impl App {
                 if let Paint::Solid(c) = &mut st.paint {
                     color_button(ui, c);
                 } else if !st.paint.is_none() {
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(30.0, 18.0), egui::Sense::hover());
-                    crate::theme::paint_chip(ui.painter(), r, &st.paint, 3.0);
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(crate::colorui::SWATCH), egui::Sense::hover());
+                    crate::theme::paint_chip(ui.painter(), r, &st.paint, 4.0);
                 }
             });
             crate::theme::right_num(ui, "Grosor", &mut st.width, 0.0..=500.0, " pt", 2, Some(0.1));
             // Each style with a picture of it; the document's own ones can be taken away.
             let cur = dashes.iter().find(|d| d.dash == st.dash).map(|d| d.name.clone()).unwrap_or_else(|| "Personalizado".into());
-            crate::theme::field_row(ui, "Estilo", |ui| crate::theme::combo("outline-dash").selected_text(cur).show_ui(ui, |ui| {
+            crate::theme::field_row(ui, "Estilo", |ui| crate::theme::box_combo("outline-dash").selected_text(cur).show_ui(ui, |ui| {
                 for (i, d) in dashes.iter().enumerate() {
                     ui.horizontal(|ui| {
                         let pic = crate::widths::dash_preview(ui, &pal, &d.dash, Vec2::new(56.0, 16.0));
@@ -1149,7 +1149,7 @@ impl App {
             // «Borde rugoso» goes right after «Línea»: a line with a dry-brush edge.
             let rough = st.rough > 0.0 && st.pattern == LinePattern::None;
             let shown = if rough { "Borde rugoso" } else { st.pattern.name() };
-            crate::theme::field_row(ui, "Dibujo", |ui| crate::theme::combo("outline-pattern").selected_text(shown).show_ui(ui, |ui| {
+            crate::theme::field_row(ui, "Dibujo", |ui| crate::theme::box_combo("outline-pattern").selected_text(shown).show_ui(ui, |ui| {
                 for k in LinePattern::ALL {
                     ui.horizontal(|ui| {
                         let pic = crate::widths::pattern_preview(ui, &pal, k, Vec2::new(56.0, 16.0));
@@ -1202,7 +1202,7 @@ impl App {
                 dash_pairs(ui, "dash-pairs", &mut st.dash);
                 let w = ui.available_width();
                 crate::widths::dash_preview(ui, &pal, &st.dash, Vec2::new(w, 14.0));
-                crate::theme::note(ui, "En grosores de línea: «Guion 0» dibuja un punto redondo.");
+                crate::theme::note(ui, "En grosores de línea: un guion de 0 dibuja un punto redondo.");
                 if !st.dash.is_empty() {
                     if let Some(name) = name_popup(ui, "dash-save", "Añadir a los estilos del documento…", "Mi estilo") {
                         lib_op = Some(LibOp::AddDash(NamedDash { name, dash: st.dash.clone() }));
@@ -1213,10 +1213,13 @@ impl App {
         if !dashed {
             crate::theme::note(ui, "Elige un estilo de guiones para editarlo.");
         }
+        // Icons for the corners, the ends and the place, all of one size, at the right of their
+        // line as wide as its boxes (asked for on 2026-12-27); their names are their pop-up help.
         ui.vertical(|ui| {
-            crate::theme::field_row(ui, "Esquinas", |ui| crate::theme::segmented(ui, &pal, &mut st.join, &[(Join::Miter, "Inglete"), (Join::Round, "Redonda"), (Join::Bevel, "Bisel")], 180.0));
-            crate::theme::field_row(ui, "Extremos", |ui| crate::theme::segmented(ui, &pal, &mut st.cap, &[(Cap::Butt, "Planos"), (Cap::Round, "Redondos"), (Cap::Square, "Cuadrados")], 180.0));
-            crate::theme::field_row(ui, "Posición", |ui| crate::theme::segmented(ui, &pal, &mut st.align, &[(StrokeAlign::Inside, "Dentro"), (StrokeAlign::Center, "Centro"), (StrokeAlign::Outside, "Fuera")], 180.0));
+            let w = crate::theme::BOX_W;
+            crate::theme::field_row(ui, "Esquinas", |ui| crate::theme::icon_segmented(ui, &pal, &mut st.join, &[(Join::Miter, "join-miter", "Inglete"), (Join::Round, "join-round", "Redonda"), (Join::Bevel, "join-bevel", "Bisel")], w));
+            crate::theme::field_row(ui, "Extremos", |ui| crate::theme::icon_segmented(ui, &pal, &mut st.cap, &[(Cap::Butt, "cap-butt", "Planos"), (Cap::Round, "cap-round", "Redondos"), (Cap::Square, "cap-square", "Cuadrados")], w));
+            crate::theme::field_row(ui, "Posición", |ui| crate::theme::icon_segmented(ui, &pal, &mut st.align, &[(StrokeAlign::Inside, "stroke-inside", "Dentro"), (StrokeAlign::Center, "stroke-center", "Centro"), (StrokeAlign::Outside, "stroke-outside", "Fuera")], w));
         });
         // Several lines side by side (striped strokes): up to three more, each with its
         // colour, width, dashes and gap to the next; all together inside, on or outside.
@@ -1304,12 +1307,13 @@ impl App {
                 }
             });
             if !st.lines.is_empty() {
-                // The lines as they will sit, side by side.
+                // The lines as they will sit, side by side (taller since 2026-12-27, so each line
+                // and its gap read clearly).
                 let w = ui.available_width();
-                let (r, _) = ui.allocate_exact_size(Vec2::new(w, 34.0), egui::Sense::hover());
+                let (r, _) = ui.allocate_exact_size(Vec2::new(w, 64.0), egui::Sense::hover());
                 ui.painter().rect_filled(r, 6.0, pal.field);
                 let total = st.band_width().max(1e-6);
-                let k = ((r.height() - 8.0) as f64 / total).min(6.0);
+                let k = ((r.height() - 12.0) as f64 / total).min(10.0);
                 let mut y = r.center().y as f64 - total * k / 2.0;
                 for (paint, lw, dash, gap) in st.all_lines() {
                     let h = (lw * k).max(1.0) as f32;
@@ -1473,7 +1477,7 @@ impl App {
                     lib_op = Some(LibOp::AddProfile(NamedProfile { name, widths: st.width_points().unwrap_or_default() }));
                 }
             }
-            if let Some(name) = name_popup(ui, "brush-save", "Guardar esta línea como pincel…", "Mi pincel") {
+            if let Some(name) = name_popup(ui, "brush-save", "Guardar línea como pincel", "Mi pincel") {
                 lib_op = Some(LibOp::AddBrush(BrushPreset::from_stroke(&name, &st)));
             }
         });
@@ -1574,20 +1578,21 @@ impl App {
             match k {
                 10 => {
                 crate::theme::section_title(ui, &pal, "Transparencia");
-                ui.horizontal(|ui| {
-                    ui.label("Opacidad");
-                    let mut o = n.opacity * 100.0;
-                    if crate::theme::num_field!(ui, &mut o, 0.0..=100.0, ui.add(crate::units::Num::new(&mut o).range(0.0..=100.0).suffix(" %"))).changed() {
-                        n.opacity = o / 100.0;
-                    }
-                });
+                // Its box at the right of its line, as every other (asked for on 2026-12-27).
+                let mut o = n.opacity * 100.0;
+                if crate::theme::field_row(ui, "Opacidad", |ui| crate::theme::num_fixed(ui, &mut o, 0.0..=100.0, " %", 0)).changed() {
+                    n.opacity = o / 100.0;
+                }
                 let mut kind = match &n.vfx.fade {
                     None => 0,
                     Some(f) if f.radial => 2,
                     Some(_) => 1,
                 };
                 let k0 = kind;
-                crate::theme::segmented(ui, &pal, &mut kind, &[(0, "Uniforme"), (1, "Lineal"), (2, "Radial")], ui.available_width().min(240.0));
+                // As wide as the card, its three buttons sharing it evenly (the shadow's three
+                // boxes below line up with them).
+                let w = ui.available_width();
+                crate::theme::segmented(ui, &pal, &mut kind, &[(0, "Uniforme"), (1, "Lineal"), (2, "Radial")], w);
                 if kind != k0 {
                     n.vfx.fade = match kind {
                         0 => None,
@@ -1595,34 +1600,44 @@ impl App {
                     };
                 }
                 if let Some(f) = &mut n.vfx.fade {
-                    ui.horizontal(|ui| {
-                        for (l, val) in [("Desde", &mut f.from), ("Hasta", &mut f.to)] {
-                            ui.label(l);
-                            let mut t = *val * 100.0;
-                            if crate::theme::num_field!(ui, &mut t, 0.0..=100.0, ui.add(crate::units::Num::new(&mut t).range(0.0..=100.0).suffix(" %"))).changed() {
-                                *val = t / 100.0;
-                            }
+                    for (l, val) in [("Desde", &mut f.from), ("Hasta", &mut f.to)] {
+                        let mut t = *val * 100.0;
+                        if crate::theme::field_row(ui, l, |ui| crate::theme::num_fixed(ui, &mut t, 0.0..=100.0, " %", 0)).changed() {
+                            *val = t / 100.0;
                         }
-                    });
+                    }
                 }
                 }
                 0 => {
                 crate::theme::section_title(ui, &pal, "Sombra");
                 ui.horizontal(|ui| {
                     let s = &mut n.effects.drop_shadow;
-                    crate::theme::checkbox(ui, &mut s.on, "");
+                    crate::theme::checkbox(ui, &mut s.on, "").tip("Con sombra");
                     color_button(ui, &mut s.color);
-                    crate::theme::num_field!(ui, &mut s.blur, 0.0..=200.0, ui.add(crate::units::Num::new(&mut s.blur).range(0.0..=200.0).prefix("Desenf. ").suffix(" pt")));
                 });
-                ui.horizontal(|ui| {
+                // «Desenfocar» whole, its box at the right (2026-12-27).
+                {
                     let s = &mut n.effects.drop_shadow;
-                    crate::theme::num_field!(ui, &mut s.dx, -500.0..=500.0, ui.add(crate::units::Num::new(&mut s.dx).range(-500.0..=500.0).prefix("X ").suffix(" pt")));
-                    crate::theme::num_field!(ui, &mut s.dy, -500.0..=500.0, ui.add(crate::units::Num::new(&mut s.dy).range(-500.0..=500.0).prefix("Y ").suffix(" pt")));
-                    let mut o = s.opacity * 100.0;
-                    if crate::theme::num_field!(ui, &mut o, 0.0..=100.0, ui.add(crate::units::Num::new(&mut o).range(0.0..=100.0).suffix(" %"))).changed() {
-                        s.opacity = o / 100.0;
+                    crate::theme::field_row(ui, "Desenfocar", |ui| crate::theme::num_fixed(ui, &mut s.blur, 0.0..=200.0, " pt", 1));
+                }
+                // X, Y and its opacity in three boxes under «Uniforme», «Lineal» and «Radial».
+                let s = &mut n.effects.drop_shadow;
+                let mut o = s.opacity * 100.0;
+                let mut changed_o = false;
+                crate::theme::thirds(ui, |ui, i, w| match i {
+                    0 => {
+                        crate::theme::fit_num(ui, w, |ui| ui.add(crate::units::Num::new(&mut s.dx).range(-500.0..=500.0).prefix("X ").suffix(" pt"))).tip("Desplazamiento horizontal");
+                    }
+                    1 => {
+                        crate::theme::fit_num(ui, w, |ui| ui.add(crate::units::Num::new(&mut s.dy).range(-500.0..=500.0).prefix("Y ").suffix(" pt"))).tip("Desplazamiento vertical");
+                    }
+                    _ => {
+                        changed_o = crate::theme::fit_num(ui, w, |ui| ui.add(crate::units::Num::new(&mut o).range(0.0..=100.0).suffix(" %"))).tip("Opacidad de la sombra").changed();
                     }
                 });
+                if changed_o {
+                    s.opacity = o / 100.0;
+                }
                 }
                 11 => {
                 if others {
@@ -1775,7 +1790,7 @@ impl App {
         let path_id = self.node_sel.map(|k| k.0).filter(|k| paths.contains(k)).or(paths.first().copied());
         let Some(id) = path_id else {
             crate::theme::note(ui, "Elige una curva para editar sus nodos. Las formas y el texto pasan a curvas con «Crear contornos».");
-            if ui.button("Crear contornos").clicked() {
+            if ui.button("Crear contornos / Editar nodos").tip("Pasa la forma o el texto a curvas para editar sus nodos").clicked() {
                 let ctx = ui.ctx().clone();
                 self.action(crate::menus::Action::CreateOutlines, &ctx);
             }
@@ -2346,14 +2361,31 @@ fn dash_pairs(ui: &mut egui::Ui, salt: &str, dash: &mut Vec<f64>) -> bool {
         pairs[i] = (v[0], v.get(1).copied().unwrap_or(v[0]));
     }
     let mut edited = false;
-    egui::Grid::new(salt).num_columns(3).spacing([8.0, 4.0]).show(ui, |ui| {
-        for (i, (d, g)) in pairs.iter_mut().enumerate() {
-            ui.label(format!("{}", i + 1));
-            edited |= crate::theme::num_field!(ui, d, 0.0..=100.0, ui.add(crate::units::Num::new(d).range(0.0..=100.0).speed(0.05).max_decimals(2).prefix("Guion ").suffix(" ×"))).tip("En grosores de línea; «Guion 0» dibuja un punto redondo").changed();
-            edited |= crate::theme::num_field!(ui, g, 0.0..=100.0, ui.add(crate::units::Num::new(g).range(0.0..=100.0).speed(0.05).max_decimals(2).prefix("Hueco ").suffix(" ×"))).changed();
-            ui.end_row();
-        }
-    });
+    let _ = salt;
+    // Each pair on its line: its number at the left; at the right a dash's icon and its length,
+    // a gap's icon and its length (asked for on 2026-12-27: icons instead of «Guion» and «Hueco»
+    // in the fields).
+    let all = ui.available_width();
+    let pal = crate::theme::Pal::new(ui.visuals().dark_mode);
+    for (i, (d, g)) in pairs.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let (label_w, icon_w) = (14.0, 18.0);
+            let field_w = ((all - label_w - 2.0 * icon_w - 5.0 * gap) / 2.0).floor().clamp(40.0, crate::theme::BOX_W);
+            crate::theme::fit_label(ui, label_w, egui::RichText::new(format!("{}", i + 1)).size(12.0));
+            let used = label_w + 2.0 * icon_w + 2.0 * field_w + 4.0 * gap;
+            ui.add_space((all - used - gap).max(0.0));
+            let icon = |ui: &mut egui::Ui, name: &str, tip: &str| {
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(icon_w, crate::theme::BOX_H), egui::Sense::hover());
+                crate::icons::paint(ui, name, egui::Rect::from_center_size(r.center(), Vec2::splat(16.0)), pal.muted);
+                resp.tip(tip);
+            };
+            icon(ui, "dash-dash", "Guion");
+            edited |= crate::theme::fit_num(ui, field_w, |ui| ui.add(crate::units::Num::new(d).range(0.0..=100.0).speed(0.05).max_decimals(2).suffix(" ×"))).tip("Guion, en grosores de línea; 0 dibuja un punto redondo").changed();
+            icon(ui, "dash-gap", "Hueco");
+            edited |= crate::theme::fit_num(ui, field_w, |ui| ui.add(crate::units::Num::new(g).range(0.0..=100.0).speed(0.05).max_decimals(2).suffix(" ×"))).tip("Hueco, en grosores de línea").changed();
+        });
+    }
     if edited {
         *dash = pairs.iter().filter(|(d, g)| *d > 0.0 || *g > 0.0).flat_map(|(d, g)| [d.max(0.01), if *g <= 0.0 { d.max(1.0) } else { *g }]).collect();
     }

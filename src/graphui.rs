@@ -572,14 +572,14 @@ impl App {
                 self.graph_grab(did, nid, page, pt, !mods.alt);
             }
             (_, Some((did, _))) => self.graph_choose(did, None),
-            // A click away from everything with something chosen only lets it go: no node or
-            // diagram appears that wasn't asked for.
+            // A click away from every diagram with something chosen: back to the selection, which
+            // answers the click there (asked for on 2026-12-27: Diagrama stays while the work goes
+            // on inside a diagram); no node or diagram appears that wasn't asked for.
             (Tool::Diagram, None) if self.graph.sel.is_some() || self.graph.line.is_some() || self.tab().is_some_and(|t| !t.sel.is_empty()) => {
                 self.graph.sel = None;
                 self.graph.line = None;
-                if let Some(t) = self.tab_mut() {
-                    t.sel.clear();
-                }
+                self.set_tool(Tool::Move);
+                self.press_move(page, pt, pos, mods);
             }
             (Tool::Diagram, None) => {
                 // A new diagram where the Lienzo was clicked, its root ready to type in.
@@ -607,9 +607,9 @@ impl App {
                     self.graph_choose(id, Some(r));
                     self.graph_type(id, r, None);
                 }
-                // Made, its frame stays chosen with the selection tool (its root being typed in;
-                // Tab and ↩ still add ideas to it).
-                self.set_tool(Tool::Move);
+                // Made, it stays chosen with Diagrama while the work goes on inside it (its root
+                // being typed in; Tab and ↩ add ideas to it); a click away from it goes back to the
+                // selection (2026-12-27).
             }
             (Tool::GraphLink, None) => {
                 self.graph.sel = None;
@@ -1620,22 +1620,14 @@ impl App {
         self.gantt_cards(ui, id);
         // The look: theme, shapes, lines, type and spacing.
         section(ui, &pal, "Estilo", None, |ui| {
-            ui.label(RichText::new("Tema").size(11.0).color(pal.muted));
+            // The themes every mode with themes shares, as Chart shows them (src/themes.rs).
+            ui.label(RichText::new("Temas").size(11.0).color(pal.muted));
             let mut theme = None;
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
-                for (i, t) in graph::THEMES.iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(54.0, 22.0), egui::Sense::click());
-                    let on = d.theme % graph::THEMES.len() == i;
-                    ui.painter().rect_filled(r, 6.0, pal.field);
-                    let cw = (r.width() - 8.0) / 5.0;
-                    let colours = [t.root, t.colors[0], t.colors[1], t.colors[2], t.colors[3]];
-                    for (k, c) in colours.iter().enumerate() {
-                        let cr = egui::Rect::from_min_size(egui::pos2(r.left() + 4.0 + k as f32 * cw, r.top() + 4.0), Vec2::new(cw - 1.0, r.height() - 8.0));
-                        ui.painter().rect_filled(cr, 2.0, Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, *c as u8));
-                    }
-                    ui.painter().rect_stroke(r, 6.0, Stroke::new(if on && d.colors.is_empty() { 2.0 } else { 1.0 }, if on && d.colors.is_empty() { pal.accent } else { pal.line }), egui::StrokeKind::Inside);
-                    if resp.tip(t.name).clicked() {
+                for (i, t) in crate::themes::THEMES.iter().enumerate() {
+                    let on = d.theme % crate::themes::THEMES.len() == i && d.colors.is_empty();
+                    if crate::themes::tile(ui, &pal, t, on).clicked() {
                         theme = Some(i);
                     }
                 }
@@ -1665,9 +1657,9 @@ impl App {
                 self.graph_edit(id, "Esquema del diagrama", |dg| dg.colors = cols);
             }
             let mut shape = d.shape;
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Formas").size(12.0));
-                crate::theme::combo("graph-shapes").width((ui.available_width() - 4.0).max(120.0)).selected_text(shape.name()).show_ui(ui, |ui| {
+            // Its box as wide as every other of the options (2026-12-27).
+            crate::theme::field_row(ui, "Formas", |ui| {
+                crate::theme::box_combo("graph-shapes").selected_text(shape.name()).show_ui(ui, |ui| {
                     for s in NodeShape::ALL {
                         ui.selectable_value(&mut shape, s, s.name());
                     }
@@ -2256,7 +2248,10 @@ impl App {
         let root = self.diagram_of(made).and_then(|(d, _, _)| d.roots().first().copied());
         self.graph.sel = root.map(|r| (made, r));
         self.graph.outline = None;
-        self.set_tool(Tool::Move);
+        // With Diagrama in use it stays (2026-12-27); else the selection tool chooses it.
+        if self.tool() != Tool::Diagram {
+            self.set_tool(Tool::Move);
+        }
     }
 
     /// An example of the kind chosen, in the middle of the page.

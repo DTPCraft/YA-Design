@@ -371,11 +371,13 @@ pub struct Theme {
     pub line: u32,
 }
 
-/// The diagram's theme: its own, or one made from the document's colour scheme it uses.
+/// The diagram's theme: its own (one of the themes every mode with themes shares, src/themes.rs),
+/// or one made from the document's colour scheme it uses.
 fn theme_of(d: &Diagram) -> Theme {
-    let t = &THEMES[d.theme % THEMES.len()];
+    let t = crate::themes::get(d.theme);
+    let six: [u32; 6] = std::array::from_fn(|i| t.colors[i]);
     if d.colors.is_empty() {
-        return Theme { name: t.name, root: t.root, colors: t.colors, line: t.line };
+        return Theme { name: t.name, root: t.root, colors: six, line: t.line };
     }
     let hexu = |c: Rgba| ((c.r.clamp(0.0, 1.0) * 255.0).round() as u32) << 16 | ((c.g.clamp(0.0, 1.0) * 255.0).round() as u32) << 8 | (c.b.clamp(0.0, 1.0) * 255.0).round() as u32;
     let n = d.colors.len();
@@ -383,16 +385,7 @@ fn theme_of(d: &Diagram) -> Theme {
     Theme { name: "Esquema", root: hexu(darker(d.colors[0], 0.35)), colors, line: t.line }
 }
 
-pub const THEMES: [Theme; 8] = [
-    Theme { name: "Sistema", root: 0x1C1C1E, colors: [0x0A84FF, 0x30D158, 0xFF9F0A, 0xFF375F, 0xBF5AF2, 0x40C8E0], line: 0x8E8E93 },
-    Theme { name: "Clásico", root: 0x1D3557, colors: [0x457B9D, 0xE63946, 0x2A9D8F, 0xF4A261, 0x8E7DBE, 0xE9C46A], line: 0x6B7280 },
-    Theme { name: "Pastel", root: 0x4A4E69, colors: [0x9BB8F5, 0xF5A3A3, 0xA8E6A1, 0xF9C784, 0xC3B1E1, 0xF6E58D], line: 0x9CA3AF },
-    Theme { name: "Océano", root: 0x03045E, colors: [0x0077B6, 0x00B4D8, 0x0096C7, 0x48CAE4, 0x023E8A, 0x90E0EF], line: 0x5A7A9A },
-    Theme { name: "Bosque", root: 0x1B4332, colors: [0x2D6A4F, 0x40916C, 0x52B788, 0x74C69D, 0x95D5B2, 0x081C15], line: 0x6B8F71 },
-    Theme { name: "Atardecer", root: 0x370617, colors: [0xD00000, 0xE85D04, 0xFAA307, 0xDC2F02, 0x9D0208, 0xF48C06], line: 0x9A6B5A },
-    Theme { name: "Grafito", root: 0x111111, colors: [0x3A3A3C, 0x48484A, 0x636366, 0x8E8E93, 0x2C2C2E, 0xAEAEB2], line: 0x8E8E93 },
-    Theme { name: "Neón", root: 0x240046, colors: [0xF72585, 0x4361EE, 0x4CC9F0, 0x7209B7, 0x3A0CA3, 0xB5179E], line: 0x7B6F95 },
-];
+// (The themes are the ones every mode with themes shares: src/themes.rs.)
 
 // ---------------------------------------------------------------------------------------------
 // The diagram

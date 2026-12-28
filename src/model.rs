@@ -1833,11 +1833,19 @@ pub struct ParaBorder {
     pub weight: [f64; 4],
     pub color: Rgba,
     pub pad: [f64; 4],
+    /// Its lines' style: unbroken, dotted, dashed, double… (2026-12-27).
+    pub style: LineKind,
+    /// Its corners' roundness, in points (with the same weight on every side).
+    pub radius: f64,
+    /// As wide as the text's longest line instead of the column.
+    pub text_width: bool,
+    /// One border round the paragraphs next to each other that have the same one.
+    pub merge: bool,
 }
 
 impl Default for ParaBorder {
     fn default() -> Self {
-        ParaBorder { weight: [1.0; 4], color: Rgba::BLACK, pad: [4.0, 6.0, 4.0, 6.0] }
+        ParaBorder { weight: [1.0; 4], color: Rgba::BLACK, pad: [4.0, 6.0, 4.0, 6.0], style: LineKind::Solid, radius: 0.0, text_width: false, merge: false }
     }
 }
 
@@ -1949,11 +1957,13 @@ pub struct ParaRule {
     pub right: f64,
     /// As wide as the column (else as the text).
     pub column: bool,
+    /// Its style: unbroken, dotted, dashed, double… (2026-12-27).
+    pub style: LineKind,
 }
 
 impl Default for ParaRule {
     fn default() -> Self {
-        ParaRule { weight: 1.0, color: Rgba::BLACK, offset: 6.0, left: 0.0, right: 0.0, column: true }
+        ParaRule { weight: 1.0, color: Rgba::BLACK, offset: 6.0, left: 0.0, right: 0.0, column: true, style: LineKind::Solid }
     }
 }
 
@@ -1964,11 +1974,18 @@ pub struct Shading {
     pub color: Rgba,
     /// Room round the text: top, right, bottom, left.
     pub pad: [f64; 4],
+    /// Its corners' roundness, in points (2026-12-27).
+    pub radius: f64,
+    /// As wide as the text's longest line instead of the column.
+    pub text_width: bool,
+    /// One colour behind the paragraphs next to each other that have the same one, the room
+    /// between them filled too.
+    pub merge: bool,
 }
 
 impl Default for Shading {
     fn default() -> Self {
-        Shading { color: Rgba::hex(0xEDE7FF), pad: [2.0, 4.0, 2.0, 4.0] }
+        Shading { color: Rgba::hex(0xEDE7FF), pad: [2.0, 4.0, 2.0, 4.0], radius: 0.0, text_width: false, merge: false }
     }
 }
 
@@ -4238,7 +4255,7 @@ pub enum ColorMode {
 }
 
 impl ColorMode {
-    pub const ALL: [(ColorMode, &'static str); 5] = [(ColorMode::Rgb, "RGB"), (ColorMode::Cmyk, "CMYK"), (ColorMode::Lab, "LAB"), (ColorMode::Gray, "Gris"), (ColorMode::Hdr, "HDR")];
+    pub const ALL: [(ColorMode, &'static str); 5] = [(ColorMode::Rgb, "RGB"), (ColorMode::Cmyk, "CMYK"), (ColorMode::Lab, "LAB"), (ColorMode::Gray, "GRIS"), (ColorMode::Hdr, "HDR")];
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

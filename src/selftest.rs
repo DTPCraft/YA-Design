@@ -53,6 +53,8 @@ pub fn scripted_input(frame: u64, ev: &mut Vec<eframe::egui::Event>) {
         // Every tool on the canvas: src/tooltest.rs sends its own events. tool:<name> only picks
         // a tool (app.rs).
         Ok("alltools") => return,
+        // Chart's and Graph's tools inside and away from their objects (src/pedidos1227b.rs).
+        Ok("herramientasdentro" | "acerca") => return,
         // export:<extension>: «Exportar» open on that format (app.rs).
         Ok(t) if t.starts_with("export:") => return,
         Ok(t) if t.starts_with("tool:") || t.starts_with("palette:") || matches!(t, "guides" | "seltext" | "widths" | "startform" | "docsetup" | "textframe" | "canvassize" | "imagesize" | "pages" | "tracecurves" | "traceresult" | "traceapply" | "traceplace" | "textpath" | "tabruler" | "fillgizmo" | "gradmove" | "arrowedit" | "strokepanel" | "dashes" | "effects" | "repeat" | "repeatgrid" | "scrollstrips" | "graphkinds" | "graphedit" | "graphtype" | "graphexpand" | "chartkinds" | "chartdata" | "chartsel" | "chartpart" | "chartexpand" | "graphline" | "graphmove" | "tablemode" | "tabledialog" | "tablestyles" | "overflow" | "cornerlines" | "linepatterns" | "fxwarp" | "stylecolor" | "threads" | "gradplus" | "stepper" | "packkinds" | "pack3d" | "stitchsample" | "stitchsim" | "stitchdesign" | "stitchkinds" | "chartframe" | "graphframe" | "arrowmade" | "arrowmenu" | "arrowmenupic" | "objmenu" | "objmenupic" | "cornereditor" | "cornercustom" | "outlinefit") || t.starts_with("pack3d:") || t.starts_with("graphshow:") => return,
@@ -3193,6 +3195,8 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     for (n, ok) in crate::pedidos1226::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec: fills, Deck, units, web Control
     for (n, ok) in crate::pedidos1226b::selftest_checks(fonts) { check(&n, ok, r); } // 26 Dec (2nd): outlines, fades, Pixel, brushes, guides, anchors
     for (n, ok) in crate::pedidos1227::selftest_checks(fonts) { check(&n, ok, r); } // 27 Dec: clock, Silueta outlines, guides, crop, columns, colours
+    for (n, ok) in crate::pedidos1227b::selftest_checks() { check(&n, ok, r); } // 27 Dec (2nd): numbers, profiles in applications, boxes
+    for (n, ok) in crate::themes::selftest_checks() { check(&n, ok, r); } // 27 Dec (4th): the twenty shared themes
     for (n, ok) in crate::formtest::selftest_checks(fonts) { check(&n, ok, r); }
     for (n, ok) in crate::pressure::selftest_checks() { check(&n, ok, r); }
     for (n, ok) in crate::graphplus::test::selftest_checks(fonts) { check(&n, ok, r); }

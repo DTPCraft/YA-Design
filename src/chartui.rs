@@ -342,8 +342,11 @@ impl App {
             t.sel = vec![id];
             made = id;
         });
-        // Made, it stays chosen with the selection tool.
-        self.set_tool(Tool::Move);
+        // Made, it stays chosen: with Gráfico, if that's the tool in use (a click away from it
+        // goes back to the selection: 2026-12-27), else with the selection tool.
+        if self.tool() != Tool::Chart {
+            self.set_tool(Tool::Move);
+        }
         self.chart.series = Some((made, 0));
         self.chart.point = None;
     }
@@ -565,16 +568,22 @@ impl App {
             }
         });
         let (Some(id), Some(c)) = (target, current) else { return };
-        // «Estilos» first: the whole look in one click (src/chartlook.rs).
-        self.chart_style_strip(ui, id, &c);
-        self.chart_part_card(ui, id, &c);
-        // The chosen piece's text (or the whole chart's) with Draw's own «Carácter» and «Párrafo».
-        let part = self.chart.part.filter(|(cid, _)| *cid == id).map(|(_, p)| p);
-        self.mode_text_cards(ui, crate::unify::Host::Chart(id, part));
-        self.chart_styles_card(ui, id, &c);
+        // In Graph's order where both have the same cards (asked for on 2026-12-27): «Estilo» right
+        // after the kind (with the styles' pictures, which were a card of their own), the whole
+        // chart's text with Draw's own «Carácter» and «Párrafo», «Vista 3D»; then the chosen piece
+        // with its text (as a diagram's chosen node), what is a chart's own, and «Organizar».
         self.chart_style_card(ui, id, &c);
-        self.chart_kind_card(ui, id, &c);
+        let part = self.chart.part.filter(|(cid, _)| *cid == id).map(|(_, p)| p);
+        if part.is_none() {
+            self.mode_text_cards(ui, crate::unify::Host::Chart(id, None));
+        }
         self.chart_view3d_card(ui, id, &c);
+        if part.is_some() {
+            self.chart_part_card(ui, id, &c);
+            self.mode_text_cards(ui, crate::unify::Host::Chart(id, part));
+        }
+        self.chart_kind_card(ui, id, &c);
+        self.chart_styles_card(ui, id, &c);
         if c.kind.cartesian() || c.kind == ChartKind::Radar {
             fold_section(ui, &pal, "chart-axes", "Ejes", false, |ui| self.chart_axes(ui, id, &c));
         }
@@ -601,22 +610,23 @@ impl App {
         use crate::theme::{pslider, section};
         let pal = self.pal;
         section(ui, &pal, "Estilo", None, |ui| {
-            ui.label(RichText::new("Colores").size(11.0).color(pal.muted));
+            // The styles first, as pictures of the chart in each (they were a card of their own,
+            // «Estilos», until 2026-12-27; src/chartlook.rs).
+            ui.label(RichText::new("Estilos").size(11.0).color(pal.muted));
+            self.chart_style_pictures(ui, id, c);
+            // The themes, as Graph names and shows them (the twenty every mode with themes shares,
+            // src/themes.rs): the styles' own colours first (for their pictures), then each theme.
+            ui.label(RichText::new("Temas").size(11.0).color(pal.muted));
             let mut palette = None;
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
-                for (i, p) in chart::PALETTES.iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(Vec2::new(54.0, 22.0), egui::Sense::click());
-                    let on = c.palette % chart::PALETTES.len() == i;
-                    ui.painter().rect_filled(r, 6.0, pal.field);
-                    let cw = (r.width() - 8.0) / 5.0;
-                    for (k, col) in p.colors.iter().take(5).enumerate() {
-                        let cr = egui::Rect::from_min_size(egui::pos2(r.left() + 4.0 + k as f32 * cw, r.top() + 4.0), Vec2::new(cw - 1.0, r.height() - 8.0));
-                        ui.painter().rect_filled(cr, 2.0, Color32::from_rgb((col >> 16) as u8, (col >> 8) as u8, *col as u8));
-                    }
-                    ui.painter().rect_stroke(r, 6.0, Stroke::new(if on { 2.0 } else { 1.0 }, if on { pal.accent } else { pal.line }), egui::StrokeKind::Inside);
-                    if resp.tip(p.name).clicked() {
+                self.chart_own_colours_chip(ui, id);
+                for (i, t) in crate::themes::THEMES.iter().enumerate() {
+                    let on = c.palette % crate::themes::THEMES.len() == i && c.colors.is_empty();
+                    if crate::themes::tile(ui, &pal, t, on).clicked() {
                         palette = Some(i);
+                        // The styles' pictures show in it too.
+                        self.chart_theme_chosen(ui, id, i);
                     }
                 }
             });
@@ -663,10 +673,10 @@ impl App {
             });
             changed |= ui.add(egui::TextEdit::multiline(&mut v.subtitle).desired_rows(1).desired_width(f32::INFINITY).hint_text("Subtítulo")).changed();
             // Where the title (and the subtitle) go: above, below, or turned along a side.
+            // Each name at the left and its box at the right, as wide as every other (2026-12-27).
             ui.add_enabled_ui(v.show_title || !v.subtitle.trim().is_empty(), |ui| {
-                ui.horizontal(|ui| {
-                    crate::theme::fit_label(ui, 52.0, "Posición");
-                    crate::theme::combo("chart-title-pos").width((ui.available_width() - 4.0).max(110.0)).selected_text(v.title_pos.name()).show_ui(ui, |ui| {
+                crate::theme::field_row(ui, "Posición", |ui| {
+                    crate::theme::box_combo("chart-title-pos").selected_text(v.title_pos.name()).show_ui(ui, |ui| {
                         for p in chart::TitlePos::ALL {
                             let tip = match p {
                                 chart::TitlePos::Left => "En vertical, de abajo arriba",
@@ -679,9 +689,9 @@ impl App {
                     });
                 });
             });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Leyenda").size(12.0));
-                crate::theme::combo("chart-legend").width((ui.available_width() - 4.0).max(120.0)).height(460.0).selected_text(v.legend.name()).show_ui(ui, |ui| {
+            crate::theme::field_row(ui, "Leyenda", |ui| {
+                crate::theme::box_combo("chart-legend").height(460.0).selected_text(v.legend.name()).show_ui(ui, |ui| {
+                    ui.set_min_width(200.0);
                     // None; around the data (above, below, the sides); over the data, in a corner.
                     for (k, p) in LegendPos::LISTED.iter().enumerate() {
                         if k == 1 || k == 11 {
@@ -693,10 +703,9 @@ impl App {
             });
             // The legend's marks: their shape and their size beside its type.
             ui.add_enabled_ui(v.legend != LegendPos::None, |ui| {
-                ui.horizontal(|ui| {
-                    crate::theme::fit_label(ui, 52.0, "Marcas");
+                crate::theme::field_row(ui, "Marcas", |ui| {
                     let shown = v.finish.key_mark.shown(v.finish.round_keys);
-                    crate::theme::combo("chart-key-mark").width((ui.available_width() - 4.0).max(110.0)).selected_text(shown.name()).show_ui(ui, |ui| {
+                    crate::theme::box_combo("chart-key-mark").selected_text(shown.name()).show_ui(ui, |ui| {
                         for m in chart::KeyMark::LISTED {
                             if ui.selectable_label(shown == m, m.name()).clicked() && shown != m {
                                 v.finish.key_mark = m;
@@ -714,12 +723,14 @@ impl App {
             let mut moved = false;
             let mut back = false;
             ui.add_enabled_ui(v.legend != LegendPos::None, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Desplazar").size(12.0)).tip("Mueve la leyenda desde su sitio (también se arrastra en el Lienzo)");
-                    moved |= crate::theme::num_field!(ui, &mut dx, -2000.0..=2000.0, ui.add(crate::units::Num::new(&mut dx).range(-2000.0..=2000.0).prefix("X ").suffix(" pt"))).changed();
-                    moved |= crate::theme::num_field!(ui, &mut dy, -2000.0..=2000.0, ui.add(crate::units::Num::new(&mut dy).range(-2000.0..=2000.0).prefix("Y ").suffix(" pt"))).changed();
-                    back = crate::theme::icon_button(ui, &pal, "undo-2", 22.0, false, "A su sitio").clicked() && (lk.dx != 0.0 || lk.dy != 0.0);
+                crate::theme::field_row_n(ui, "Desplazar", 2, |ui| {
+                    moved |= crate::theme::box_num(ui, |ui| ui.add(crate::units::Num::new(&mut dx).range(-2000.0..=2000.0).prefix("X ").suffix(" pt"))).tip("Mueve la leyenda desde su sitio (también se arrastra en el Lienzo)").changed();
+                    moved |= crate::theme::box_num(ui, |ui| ui.add(crate::units::Num::new(&mut dy).range(-2000.0..=2000.0).prefix("Y ").suffix(" pt"))).tip("Mueve la leyenda desde su sitio (también se arrastra en el Lienzo)").changed();
                 });
+                // Moved: a way back to its place.
+                if lk.dx != 0.0 || lk.dy != 0.0 {
+                    back = ui.button("Volver a su sitio").tip("La leyenda donde la pone su posición").clicked();
+                }
             });
             if moved || back {
                 let (dx, dy) = if back { (0.0, 0.0) } else { (dx, dy) };
@@ -739,12 +750,10 @@ impl App {
             }
             // (The whole chart's type is Draw's «Carácter» and «Párrafo», with no piece chosen:
             // src/modetext.rs.)
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Cuadrícula").size(12.0));
+            crate::theme::field_row(ui, "Cuadrícula", |ui| {
                 changed |= crate::colorui::stroke_fields(true, || crate::colorui::edit(ui, &mut v.grid_color));
             });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Fondo del área").size(12.0)).tip("El rectángulo donde se dibujan los datos (el fondo de todo el gráfico es el relleno del objeto)");
+            crate::theme::field_row(ui, "Fondo del área", |ui| {
                 let mut bgc = v.plot_bg.unwrap_or(Rgba::CLEAR);
                 if crate::colorui::edit_or_none(ui, &mut bgc) {
                     v.plot_bg = (bgc.a > 0.0).then_some(bgc);
@@ -754,13 +763,7 @@ impl App {
             changed |= pslider(ui, "Esquinas del fondo", &mut v.corner, 0.0..=40.0, " pt", 0, false).changed();
             // A picture behind the whole chart (src/chartmore.rs).
             changed |= self.pic_row(ui, "chart-bg-pic", "Imagen de fondo", &mut v.more.bg, crate::chartplus::PicTarget::Background(id), false);
-            // In 3D (its settings in «Vista 3D», below, while it's on).
-            let mut three = c.view3d.on;
-            let can3d = chart::chart3d::has_3d(c.kind);
-            if ui.add_enabled(can3d, crate::theme::Check::new(&mut three, "Vista 3D")).tip("En volumen, con luz y sombras; se ajusta en «Vista 3D»").changed() {
-                let nv = if three { c.view3d.turned_on(c.kind) } else { chart::chart3d::View3D { on: false, ..c.view3d.clone() } };
-                self.look_edit(id, if three { "Vista 3D" } else { "Vista plana" }, false, move |c| c.view3d = nv);
-            }
+            // (3D is turned on and off in its own card, «Vista 3D», as a diagram's: 2026-12-27.)
             if changed {
                 self.chart_live(id, "Estilo del gráfico", move |c| {
                     c.title = v.title;

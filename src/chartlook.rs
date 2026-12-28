@@ -193,6 +193,11 @@ pub fn write_sheets(fonts: &FontDb, dir: &std::path::Path) -> usize {
 // (The «Vista 3D» card's controls — the views to start from, the light's looks — are shared
 // with Graph's: src/view3dui.rs.)
 
+/// Where the theme the styles' pictures show in is kept, per chart (None: each style's own).
+fn style_theme_key(id: u64) -> egui::Id {
+    egui::Id::unique(("chart-style-theme", id))
+}
+
 impl App {
     /// The object's fill (the chart's background).
     fn chart_bg_now(&self, id: u64) -> Option<Rgba> {
@@ -244,24 +249,23 @@ impl App {
         egui::Image::new((tex.id(), r.size())).corner_radius(5).paint_at(ui, r);
     }
 
-    /// «Estilos» at the top of a chart's options: the chart in each style as small live pictures
-    /// (three at a time, ‹ › and dots for the rest), in the colours of the theme chosen under them
-    /// («Colores»: each style's own, or one of the palettes, which colours the chart at once). A
-    /// click puts the style on in those colours; the data and titles stay.
-    pub(crate) fn chart_style_strip(&mut self, ui: &mut egui::Ui, id: u64, c: &Chart) {
-        use crate::chart::PALETTES;
+    /// The styles at the top of a chart's «Estilo» card (they were a card of their own, «Estilos»,
+    /// until 2026-12-27): the chart in each style as small live pictures (three at a time, ‹ ›
+    /// and dots for the rest), in the colours of the theme chosen in «Colores» below them (each
+    /// style's own, or one of the palettes, which colours the chart at once). A click puts the
+    /// style on in those colours; the data and titles stay.
+    pub(crate) fn chart_style_pictures(&mut self, ui: &mut egui::Ui, id: u64, c: &Chart) {
         let pal = self.pal;
         let bg_now = self.chart_bg_now(id);
         let page_key = egui::Id::unique(("chart-style-page", id));
-        let theme_key = egui::Id::unique(("chart-style-theme", id));
+        let theme_key = style_theme_key(id);
         let per = 3;
         let pages = STYLES.len().div_ceil(per);
         let worn_page = STYLES.iter().position(|s| s.worn_by(c, bg_now)).map(|i| i / per);
         let mut page = ui.data(|d| d.get_temp::<usize>(page_key)).or(worn_page).unwrap_or(0).min(pages - 1);
-        let mut theme: Option<usize> = ui.data(|d| d.get_temp::<Option<usize>>(theme_key)).unwrap_or(None);
+        let theme: Option<usize> = ui.data(|d| d.get_temp::<Option<usize>>(theme_key)).unwrap_or(None);
         let mut chosen = None;
-        let mut recolour = None;
-        crate::theme::section(ui, &pal, "Estilos", None, |ui| {
+        {
             let gap = 5.0;
             let arrow_w = 14.0;
             let tile_w = ((ui.available_width() - 2.0 * arrow_w - gap * (per + 1) as f32) / per as f32).floor().max(30.0);
@@ -337,40 +341,11 @@ impl App {
                     page = p;
                 }
             }
-            // The themes: each style's own colours, or a palette for all of them.
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                let chip = Vec2::new(22.0, 14.0);
-                let (r, resp) = ui.allocate_exact_size(chip, Sense::click());
-                let own = theme.is_none();
-                ui.painter().rect_filled(r, 4.0, pal.field);
-                for (k, s) in STYLES.iter().take(3).enumerate() {
-                    let col = PALETTES[s.palette % PALETTES.len()].colors[0];
-                    ui.painter().circle_filled(Pos2::new(r.left() + 5.0 + k as f32 * 6.0, r.center().y), 2.6, Color32::from_rgb((col >> 16) as u8, (col >> 8) as u8, col as u8));
-                }
-                ui.painter().rect_stroke(r, 4.0, Stroke::new(if own { 1.8 } else { 0.8 }, if own { pal.accent } else { pal.line }), egui::StrokeKind::Inside);
-                if resp.tip("Los colores de cada estilo").clicked() {
-                    theme = None;
-                }
-                for (i, p) in PALETTES.iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(chip, Sense::click());
-                    let on = theme == Some(i);
-                    let cw = (r.width() - 4.0) / 3.0;
-                    for (k, col) in p.colors.iter().take(3).enumerate() {
-                        let cr = Rect::from_min_size(Pos2::new(r.left() + 2.0 + k as f32 * cw, r.top() + 2.0), Vec2::new(cw, r.height() - 4.0));
-                        ui.painter().rect_filled(cr, 1.5, Color32::from_rgb((col >> 16) as u8, (col >> 8) as u8, *col as u8));
-                    }
-                    ui.painter().rect_stroke(r, 4.0, Stroke::new(if on { 1.8 } else { 0.8 }, if on { pal.accent } else { pal.line }), egui::StrokeKind::Inside);
-                    if resp.tip(p.name).clicked() {
-                        theme = Some(i);
-                        recolour = Some(i);
-                    }
-                }
-            });
-        });
+            // (The themes — each style's own colours, or a palette for all of them — are the
+            // card's «Colores», below: one row, not two.)
+        }
         ui.data_mut(|d| {
             d.insert_temp(page_key, page);
-            d.insert_temp(theme_key, theme);
         });
         if let Some(i) = chosen {
             let st = &STYLES[i];
@@ -393,19 +368,32 @@ impl App {
                     }
                 }
             });
-        } else if let Some(i) = recolour {
-            self.edit("Colores del gráfico", |t| {
-                if let Some(c) = crate::chartui::chart_mut(t, id) {
-                    c.colors.clear();
-                    c.palette = i;
-                    // The palette paints every series and slice again.
-                    for s in &mut c.series {
-                        s.color = None;
-                    }
-                    c.point_colors.clear();
-                }
-            });
         }
+    }
+
+    /// The first of «Colores» in a chart's «Estilo» card: the styles' pictures above in each
+    /// style's own colours (the palettes after it colour the chart and the pictures).
+    pub(crate) fn chart_own_colours_chip(&self, ui: &mut egui::Ui, id: u64) {
+        use crate::chart::PALETTES;
+        let pal = self.pal;
+        let key = style_theme_key(id);
+        let theme: Option<usize> = ui.data(|d| d.get_temp::<Option<usize>>(key)).unwrap_or(None);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(54.0, 22.0), Sense::click());
+        let own = theme.is_none();
+        ui.painter().rect_filled(r, 6.0, pal.field);
+        for (k, s) in STYLES.iter().take(5).enumerate() {
+            let col = PALETTES[s.palette % PALETTES.len()].colors[0];
+            ui.painter().circle_filled(Pos2::new(r.left() + 9.0 + k as f32 * 9.0, r.center().y), 3.2, Color32::from_rgb((col >> 16) as u8, (col >> 8) as u8, col as u8));
+        }
+        ui.painter().rect_stroke(r, 6.0, Stroke::new(if own { 2.0 } else { 1.0 }, if own { pal.accent } else { pal.line }), egui::StrokeKind::Inside);
+        if resp.tip("Los colores de cada estilo, en sus vistas previas").clicked() {
+            ui.data_mut(|d| d.insert_temp::<Option<usize>>(key, None));
+        }
+    }
+
+    /// A palette chosen in «Colores»: the styles' pictures show in it too.
+    pub(crate) fn chart_theme_chosen(&self, ui: &egui::Ui, id: u64, palette: usize) {
+        ui.data_mut(|d| d.insert_temp::<Option<usize>>(style_theme_key(id), Some(palette)));
     }
 
     /// «Acabado»: the chart's finish (gradient, shadow, labels on a backing, round keys; the
@@ -463,10 +451,12 @@ impl App {
         use crate::theme::{pslider, segmented};
         let pal = self.pal;
         let k = c.kind;
-        // Turned on in «Estilo»: its settings show while it's on.
-        if !c.view3d.on {
+        // Turned on and off by the checkbox in its title, as a diagram's (it was in «Estilo»
+        // until 2026-12-27); its settings show while it's on. Only the kinds drawn in 3D have it.
+        if !chart3d::has_3d(k) {
             return;
         }
+        let mut on = c.view3d.on;
         let mut v = c.view3d.clone();
         let (mut live, mut step) = (false, false);
         let ns = c.series.len();
@@ -478,10 +468,10 @@ impl App {
         let spec = Spec { presets: &presets, which: v.which(k), yaws, pitches, turn_tip: "Gira el gráfico a izquierda o derecha", bevel };
         let (mut depth, mut oblique, mut solid) = (v.depth, v.oblique, v.solid);
         let (mut floor, mut walls, mut rows, mut gap) = (v.floor, v.walls, v.rows, v.gap);
-        let out = view3dui::card_with(
+        let out = view3dui::card(
             ui,
             &pal,
-            None,
+            &mut on,
             &spec,
             &mut cv,
             |ui| {
@@ -530,7 +520,11 @@ impl App {
             v = v.preset(i, k);
             step = true;
         }
-        if step || live {
+        if on != c.view3d.on {
+            // Turned on: the kind's own view to start from; off: flat, its settings kept.
+            let nv = if on { c.view3d.turned_on(k) } else { View3D { on: false, ..c.view3d.clone() } };
+            self.look_edit(id, if on { "Vista 3D" } else { "Vista plana" }, false, move |c| c.view3d = nv);
+        } else if step || live {
             self.look_edit(id, "Vista 3D", live && !step, move |c| c.view3d = v);
         }
     }
@@ -580,7 +574,7 @@ impl App {
                 self.docs.push(tab);
                 self.active = self.docs.len() - 1;
                 self.set_tool(crate::tools::Tool::Move);
-                let card = if test == "chart3d" { "Vista 3D" } else { "Estilos" };
+                let card = if test == "chart3d" { "Vista 3D" } else { "Estilo" };
                 ctx.data_mut(|d| d.insert_temp(egui::Id::unique("section-reveal"), card.to_string()));
                 // What doesn't fit in the options (as the overflow check notes it).
                 if let Ok(mut at) = crate::theme::OVERFLOW_AT.lock() {

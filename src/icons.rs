@@ -58,8 +58,40 @@ pub(crate) const PACK_ICONS: &[(&str, &str)] = &[
     ("pack-tag", pack_icon!("<path d=\"M6 10h12v9a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z\"/>", "<path d=\"M9 10V6a3 3 0 0 1 6 0v4\"/>", "<circle cx=\"12\" cy=\"14\" r=\"1\"/>")),
 ];
 
+/// The options' own icons, in the same line (asked for on 2026-12-27): a stroke's corners, ends and
+/// place, a dash and a gap, where a dimension's text goes, and the paragraph's alignments.
+pub(crate) const UI_ICONS: &[(&str, &str)] = &[
+    // Corners: a thick bend, its outer corner sharp, round or cut.
+    ("join-miter", pack_icon!("<path d=\"M4 20V4h16v6H10v10z\"/>")),
+    ("join-round", pack_icon!("<path d=\"M4 20V9a5 5 0 0 1 5-5h11v6H10v10z\"/>")),
+    ("join-bevel", pack_icon!("<path d=\"M4 20V9l5-5h11v6H10v10z\"/>")),
+    // Ends: a thick line stopping at the path's end (the thin upright), round past it, or square past it.
+    ("cap-butt", pack_icon!("<path d=\"M3 8h12v8H3\"/>", "<path d=\"M15 4v16\" stroke-width=\"1\" stroke-dasharray=\"1.6 1.6\"/>")),
+    ("cap-round", pack_icon!("<path d=\"M3 8h12a4 4 0 0 1 0 8H3\"/>", "<path d=\"M15 4v16\" stroke-width=\"1\" stroke-dasharray=\"1.6 1.6\"/>")),
+    ("cap-square", pack_icon!("<path d=\"M3 8h16v8H3\"/>", "<path d=\"M15 4v16\" stroke-width=\"1\" stroke-dasharray=\"1.6 1.6\"/>")),
+    // Where a stroke goes: inside the shape's edge (the dashed square), on it, or outside it.
+    ("stroke-inside", pack_icon!("<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"1\" stroke-width=\"1\" stroke-dasharray=\"1.6 1.6\"/>", "<rect x=\"7.5\" y=\"7.5\" width=\"9\" height=\"9\" stroke-width=\"3\"/>")),
+    ("stroke-center", pack_icon!("<rect x=\"4.5\" y=\"4.5\" width=\"15\" height=\"15\" stroke-width=\"1.2\"/>", "<rect x=\"9.5\" y=\"9.5\" width=\"5\" height=\"5\" stroke-width=\"1.2\"/>", "<rect x=\"7\" y=\"7\" width=\"10\" height=\"10\" stroke-width=\"1\" stroke-dasharray=\"1.6 1.6\"/>")),
+    ("stroke-outside", pack_icon!("<rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" stroke-width=\"1\" stroke-dasharray=\"1.6 1.6\"/>", "<rect x=\"4.5\" y=\"4.5\" width=\"15\" height=\"15\" stroke-width=\"3\"/>")),
+    // A dash (its length between the ticks) and a gap (the room between two dashes).
+    ("dash-dash", pack_icon!("<path d=\"M6 14h12\" stroke-width=\"3.2\"/>", "<path d=\"M6 6v4M18 6v4M6 8h12\" stroke-width=\"1\"/>")),
+    ("dash-gap", pack_icon!("<path d=\"M1.5 14h6M16.5 14h6\" stroke-width=\"3.2\"/>", "<path d=\"M8.5 6v4M15.5 6v4M8.5 8h7\" stroke-width=\"1\"/>")),
+    // A dimension's text above its line, on it (the line broken round it), or below it.
+    ("dim-above", pack_icon!("<path d=\"M3 16h18M3 13v6M21 13v6\"/>", "<path d=\"M8 9h8\" stroke-width=\"3\"/>")),
+    ("dim-on", pack_icon!("<path d=\"M3 12h4M17 12h4M3 9v6M21 9v6\"/>", "<path d=\"M9.5 12h5\" stroke-width=\"3\"/>")),
+    ("dim-below", pack_icon!("<path d=\"M3 8h18M3 5v6M21 5v6\"/>", "<path d=\"M8 15h8\" stroke-width=\"3\"/>")),
+    // A paragraph justified, its last line at the left, centred, at the right, or spread out too.
+    ("text-justify-left", pack_icon!("<path d=\"M3 5h18M3 10h18M3 15h18M3 20h9\"/>")),
+    ("text-justify-center", pack_icon!("<path d=\"M3 5h18M3 10h18M3 15h18M7.5 20h9\"/>")),
+    ("text-justify-right", pack_icon!("<path d=\"M3 5h18M3 10h18M3 15h18M12 20h9\"/>")),
+    ("text-justify-all", pack_icon!("<path d=\"M3 5h18M3 10h18M3 15h18M3 20h4M10 20h4M17 20h4\"/>")),
+    // Two facing pages: the lines towards the spine between them, or away from it.
+    ("text-to-spine", pack_icon!("<path d=\"M12 3v18\" stroke-width=\"1.2\"/>", "<path d=\"M3 7h7M5 11h5M3 15h7M7 19h3M14 7h7M14 11h5M14 15h7M14 19h3\"/>")),
+    ("text-from-spine", pack_icon!("<path d=\"M12 3v18\" stroke-width=\"1.2\"/>", "<path d=\"M3 7h7M3 11h5M3 15h7M3 19h3M14 7h7M16 11h5M14 15h7M18 19h3\"/>")),
+];
+
 fn svg_source(name: &str) -> Option<String> {
-    let s = ICONS.iter().chain(PACK_ICONS.iter()).find(|(n, _)| *n == name)?.1;
+    let s = ICONS.iter().chain(PACK_ICONS.iter()).chain(UI_ICONS.iter()).find(|(n, _)| *n == name)?.1;
     // White strokes, a touch thinner than Lucide's 2 px for a calmer, Apple-like line.
     Some(s.replace("currentColor", "#ffffff").replace("stroke-width=\"2\"", "stroke-width=\"1.8\""))
 }
@@ -279,6 +311,30 @@ pub fn paint_with(p: &egui::Painter, ctx: &egui::Context, name: &str, rect: Rect
     if let Some(tex) = texture(ctx, name, px) {
         p.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), color);
     }
+}
+
+/// YA! Design's logotype (the person's drawing).
+pub const LOGO_SVG: &str = include_str!("../assets/yadesign-logo.svg");
+
+/// The logotype as a texture `px` pixels wide, and its width over its height.
+pub fn logo(ctx: &egui::Context, px: u32) -> Option<(TextureHandle, f32)> {
+    let key = ("__logo".to_string(), px);
+    let opt = resvg::usvg::Options::default();
+    let tree = resvg::usvg::Tree::from_str(LOGO_SVG, &opt).ok()?;
+    let size = tree.size();
+    let aspect = size.width() / size.height().max(1.0);
+    if let Some(t) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return t.map(|t| (t, aspect));
+    }
+    let h = ((px as f32) / aspect).round().max(1.0) as u32;
+    let made = resvg::tiny_skia::Pixmap::new(px, h).map(|mut pm| {
+        let k = px as f32 / size.width();
+        resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
+        let img = egui::ColorImage::from_rgba_premultiplied([px as usize, h as usize], pm.data());
+        ctx.load_texture("yadesign-logo", img, egui::TextureOptions::LINEAR)
+    });
+    CACHE.with(|c| c.borrow_mut().insert(key, made.clone()));
+    made.map(|t| (t, aspect))
 }
 
 /// YA! Design's icon as a texture (About window, start screen).

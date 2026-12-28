@@ -825,9 +825,11 @@ impl App {
     /// chosen; then the styles.
     pub(crate) fn font_picker(&mut self, ui: &mut egui::Ui, cf: &CharFmt) -> Option<(String, String)> {
         let mut out = None;
-        // The two pickers share the row's width; the family list is as tall as the window allows.
-        let row = ui.available_width() - ui.spacing().item_spacing.x - 8.0;
-        let (fw, sw) = ((row * 0.6).max(100.0), (row * 0.4).max(70.0));
+        // The style's list is a box as wide as the rows' boxes below it and lined up with them at
+        // the right (asked for on 2026-12-27); the family takes the rest of the row. The family
+        // list is as tall as the window allows.
+        let sw = crate::theme::BOX_W;
+        let fw = (ui.available_width() - ui.spacing().item_spacing.x - sw).clamp(100.0, 280.0);
         // The family's chevron, inside the field's box at its right, takes its room from the field.
         let fw = fw - crate::presetfield::CHEVRON_W - crate::presetfield::TIGHT;
         let tall = (ui.ctx().content_rect().height() - 220.0).clamp(200.0, 560.0);
@@ -843,7 +845,7 @@ impl App {
         let base = if open { orig.unwrap_or_else(|| cf.family.clone()) } else { cf.family.clone() };
         let shown = if self.fonts.has_family(&base) { base.clone() } else { format!("{base} (falta)") };
         let mut text = typed.clone().unwrap_or_else(|| shown.clone());
-        let (resp, chev) = crate::presetfield::family_field(ui, open, |ui| ui.add(egui::TextEdit::singleline(&mut text).id(id).desired_width(fw).hint_text("Fuente")));
+        let (resp, chev) = crate::presetfield::family_field(ui, open, |ui| ui.add(egui::TextEdit::singleline(&mut text).id(id).desired_width(fw).min_size(egui::vec2(0.0, crate::theme::BOX_H)).align(egui::Align2::LEFT_CENTER).hint_text("Fuente")));
         // A capture asked for this list (YADESIGN_LISTA=Fuente): the field takes the keyboard.
         if crate::presetfield::take_request(ui.ctx(), "Fuente") {
             ui.memory_mut(|m| m.request_focus(id));
@@ -1522,33 +1524,10 @@ impl App {
 /// The names of Transformar's reference points, across and down.
 pub const REF_NAMES: [&str; 9] = ["Arriba a la izquierda", "Arriba al centro", "Arriba a la derecha", "Centro a la izquierda", "Centro", "Centro a la derecha", "Abajo a la izquierda", "Abajo al centro", "Abajo a la derecha"];
 
-/// The reference point picker: a box with its corners, the middles of its sides and its centre
-/// (a proxy of the object's box); the chosen one filled. Returns a new one.
+/// The reference point picker: the corners, the middles of the sides and the centre of the
+/// object's box, the chosen one filled — the same picker as the content's anchor in the document's
+/// setup, with no box round it (asked for on 2026-12-27: one design). Returns a new one.
 pub fn ref_proxy(ui: &mut egui::Ui, pal: &crate::theme::Pal, current: u8) -> Option<u8> {
-    let size = 56.0;
-    let (r, resp) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
-    let p = ui.painter();
-    p.rect_filled(r, 8.0, pal.field);
-    let inner = r.shrink(11.0);
-    p.rect_stroke(inner, 2.0, egui::Stroke::new(1.0, pal.line), egui::StrokeKind::Middle);
-    p.line_segment([egui::pos2(inner.center().x, inner.top()), egui::pos2(inner.center().x, inner.bottom())], egui::Stroke::new(0.6, pal.line));
-    p.line_segment([egui::pos2(inner.left(), inner.center().y), egui::pos2(inner.right(), inner.center().y)], egui::Stroke::new(0.6, pal.line));
-    let at = |k: u8| egui::pos2(inner.left() + (k % 3) as f32 * inner.width() / 2.0, inner.top() + (k / 3) as f32 * inner.height() / 2.0);
-    let hover = resp.hover_pos();
-    let mut picked = None;
-    for k in 0..9u8 {
-        let c = at(k);
-        let hot = hover.is_some_and(|h| h.distance(c) <= 8.0);
-        if k == current {
-            p.circle_filled(c, 5.0, pal.accent);
-            p.circle_filled(c, 1.8, egui::Color32::WHITE);
-        } else {
-            p.circle(c, if hot { 4.5 } else { 3.5 }, pal.card, egui::Stroke::new(1.2, if hot { pal.accent } else { pal.muted }));
-        }
-        if resp.clicked() && hover.is_some_and(|h| h.distance(c) <= 9.0) {
-            picked = Some(k);
-        }
-    }
-    resp.tip("Elige desde qué esquina, lado o centro se miden la posición y el tamaño, y alrededor de qué punto se gira y se voltea");
-    picked.filter(|k| *k != current)
+    let tip = "Elige desde qué esquina, lado o centro se miden la posición y el tamaño, y alrededor de qué punto se gira y se voltea";
+    crate::theme::nine_points(ui, pal, (current % 3, current / 3), tip).map(|(col, row)| row * 3 + col)
 }

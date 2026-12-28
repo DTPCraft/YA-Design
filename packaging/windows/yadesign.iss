@@ -2,7 +2,7 @@
 ; (Intel and AMD) and for ARM64 (Snapdragon and other ARM PCs), sees which processor the PC has
 ; and installs only the one made for it. Compiled with Inno Setup 6.3 or later by
 ; build-installer.ps1 (or the GitHub build), which passes the version:
-;   ISCC.exe /DAppVersion=0.2.0 packaging\windows\yadesign.iss
+;   ISCC.exe /DAppVersion=1.0.0 packaging\windows\yadesign.iss
 ; Paths are relative to this file; the programs and the icon must be built first.
 
 #ifndef AppVersion

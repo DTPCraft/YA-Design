@@ -993,7 +993,7 @@ pub fn draw_glyphs_as(target: &mut Pixmap, fl: &crate::text::FrameLayout, fx: Af
     };
     let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
     for f in &fl.fills {
-        if let Some(p) = to_skia_path(&bend(kurbo::Shape::to_path(&f.rect, 0.1))) {
+        if let Some(p) = to_skia_path(&bend(f.shape())) {
             paint.set_color(skia_color(f.color));
             target.fill_path(&p, &paint, FillRule::Winding, skia_xf(fx), clip);
         }
@@ -1054,7 +1054,7 @@ pub fn draw_glyphs(target: &mut Pixmap, fl: &crate::text::FrameLayout, fx: Affin
     let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
     // Paragraph shading, behind the letters.
     for f in &fl.fills {
-        if let Some(p) = to_skia_path(&kurbo::Shape::to_path(&f.rect, 0.1)) {
+        if let Some(p) = to_skia_path(&f.shape()) {
             paint.set_color(skia_color(f.color));
             target.fill_path(&p, &paint, FillRule::Winding, skia_xf(fx), clip);
         }

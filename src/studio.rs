@@ -536,15 +536,16 @@ impl App {
         let c = out.unwrap_or(c);
         ui.horizontal(|ui| {
             // The colour itself, to drag onto any object.
-            let (cr, cresp) = ui.allocate_exact_size(Vec2::new(30.0, 18.0), Sense::drag());
+            let (cr, cresp) = ui.allocate_exact_size(Vec2::splat(crate::colorui::SWATCH), Sense::drag());
             crate::theme::paint_chip(ui.painter(), cr, &Paint::Solid(c), 4.0);
             crate::dropstyle::source(&cresp, crate::dropstyle::StyleDrop::Color(c));
             cresp.tip(crate::keys::os("Arrastra el color a un objeto: relleno; a su borde o con ⌥, trazo"));
             ui.label(RichText::new("Hex").size(11.0).color(pal.muted));
             let hex_key = egui::Id::unique(("color-hex", key));
             let mut s = ui.data(|d| d.get_temp::<String>(hex_key)).unwrap_or_else(|| c.to_hex());
-            let w = (ui.available_width() - 34.0).clamp(48.0, 76.0);
-            let r = ui.add(egui::TextEdit::singleline(&mut s).desired_width(w));
+            // A box as wide and tall as the options' others (2026-12-27).
+            let w = (ui.available_width() - 34.0).clamp(48.0, crate::theme::BOX_W);
+            let r = ui.add_sized([w, crate::theme::BOX_H], egui::TextEdit::singleline(&mut s).align(egui::Align2::CENTER_CENTER));
             if r.changed() {
                 if let Some(nc) = Rgba::parse_hex(&s) {
                     out = Some(nc.with_a(c.a));
@@ -734,7 +735,7 @@ impl App {
         }
         let draft_id = egui::Id::unique((SWATCH_DRAFT, key));
         let mut draft: SwatchDraft = ui.ctx().data(|d| d.get_temp(draft_id)).unwrap_or_default();
-        let cell = 22.0;
+        let cell = crate::colorui::SWATCH;
         let per_row = ((ui.available_width() + 4.0) / (cell + 4.0)).floor().max(1.0) as usize;
         let mut pick: Option<Paint> = None;
         let mut remove: Option<usize> = None;

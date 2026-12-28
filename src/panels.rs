@@ -55,7 +55,7 @@ impl App {
                     }
                     if tool == Tool::Node {
                         sep(ui, &pal);
-                        if ui.button("Crear contornos").clicked() {
+                        if ui.button("Crear contornos / Editar nodos").clicked() {
                             act = Some(Action::CreateOutlines);
                         }
                         if ui.button("Cerrar curva").clicked() {

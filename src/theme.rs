@@ -412,32 +412,48 @@ pub fn capsule_divider(p: &egui::Painter, x: f32, r: Rect, pal: &Pal) {
 /// and its centre; the chosen one filled, arrows from it to where the page grows. True when it
 /// changed. `anchor` is (column, row), each 0..=2.
 pub fn anchor_picker(ui: &mut Ui, pal: &Pal, anchor: &mut (u8, u8)) -> bool {
+    match nine_points(ui, pal, *anchor, "Ancla: el contenido se queda en este punto") {
+        Some(p) => {
+            *anchor = p;
+            true
+        }
+        None => false,
+    }
+}
+
+/// The nine points of a box — its corners, the middles of its sides and its centre — on a small
+/// page with no box round it, the chosen one filled in the accent: the content's anchor in the
+/// document's setup and the reference point of «Posición y tamaño» are this same picker (asked
+/// for on 2026-12-27: one design). `chosen` is (column, row), each 0..=2; `tip` each point's pop-up
+/// help. Returns the point clicked when it's another.
+pub fn nine_points(ui: &mut Ui, pal: &Pal, chosen: (u8, u8), tip: &str) -> Option<(u8, u8)> {
     let size = 66.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let page = rect.shrink(9.0);
     let p = ui.painter();
     p.rect_filled(page, CornerRadius::same(3), if pal.dark { Color32::from_gray(52) } else { Color32::from_gray(236) });
     p.rect_stroke(page, CornerRadius::same(3), Stroke::new(1.0, pal.faint), egui::StrokeKind::Inside);
-    let mut changed = false;
+    // Each point's id from this picker's own place (two pickers never share them).
+    let base = ui.next_auto_id().with("nine-points");
+    let mut picked = None;
     for row in 0..3u8 {
         for col in 0..3u8 {
             let c = egui::pos2(page.left() + page.width() * col as f32 / 2.0, page.top() + page.height() * row as f32 / 2.0);
             let hit = Rect::from_center_size(c, Vec2::splat(16.0));
-            let resp = ui.interact(hit, ui.scope_id().with(("anchor", col, row)), Sense::click());
-            let on = *anchor == (col, row);
+            let resp = ui.interact(hit, base.with((col, row)), Sense::click());
+            let on = chosen == (col, row);
             if on {
                 ui.painter().circle_filled(c, 5.0, pal.accent);
             } else {
                 ui.painter().circle_filled(c, 4.0, if resp.hovered() { pal.muted } else { pal.card });
                 ui.painter().circle_stroke(c, 4.0, Stroke::new(1.2, pal.muted));
             }
-            if resp.tip("Ancla: el contenido se queda en este punto").clicked() && !on {
-                *anchor = (col, row);
-                changed = true;
+            if resp.tip(tip).clicked() && !on {
+                picked = Some((col, row));
             }
         }
     }
-    changed
+    picked
 }
 
 /// macOS segmented control in YA! Design's grouping style: options side by side in a capsule
@@ -472,6 +488,38 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, pal: &Pal, value: &mut T, opt
             ui.painter().text(r.center(), Align2::CENTER_CENTER, *label, FontId::proportional(size), if on { pal.ink } else { pal.muted });
         }
         if resp.clicked() && !on {
+            *value = *v;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Choices drawn as icons side by side in the app's capsule, each part the same size with its
+/// icon the same size in it, its name as pop-up help (asked for on 2026-12-27: icons for the
+/// stroke's corners, ends and place, and for a dimension's text). `options`: (value, icon, name).
+/// `width` wide (`BOX_W` to line up with the rows' boxes). True when it changed.
+pub fn icon_segmented<T: PartialEq + Copy>(ui: &mut Ui, pal: &Pal, value: &mut T, options: &[(T, &str, &str)], width: f32) -> bool {
+    let h = BOX_H + 2.0;
+    let n = options.len().max(1) as f32;
+    let width = width.min(ui.available_width()).max(24.0 * n);
+    let (rect, base) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+    capsule_track(ui.painter(), rect, pal);
+    let w = rect.width() / n;
+    let side = (h - 8.0).min(w - 8.0).max(10.0);
+    let mut changed = false;
+    for (i, (v, icon, name)) in options.iter().enumerate() {
+        let r = Rect::from_min_size(Pos2::new(rect.left() + w * i as f32, rect.top()), Vec2::new(w, h)).shrink(2.0);
+        let resp = ui.interact(r, base.id.with(("icon-seg", i)), Sense::click());
+        let on = *value == *v;
+        if on {
+            capsule_knob(ui.painter(), r, pal, false);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same((r.height() / 2.0) as u8), pal.hover);
+        }
+        crate::icons::paint(ui, icon, Rect::from_center_size(r.center(), Vec2::splat(side)), if on { pal.ink } else { pal.muted });
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, *name));
+        if resp.tip(*name).clicked() && !on {
             *value = *v;
             changed = true;
         }
@@ -1013,9 +1061,49 @@ pub fn num_row<N: egui::emath::Numeric>(ui: &mut Ui, label: &str, v: &mut N, ran
     right_num(ui, label, v, range, suffix, decimals, None)
 }
 
+/// The width of every box in the options' rows: number fields, lists, a field with its list's
+/// chevron, colour wells (asked for on 2026-12-27: all of them the same width and height, lined
+/// up at the right of their line).
+pub const BOX_W: f32 = 88.0;
+/// Their height (the font's family and style lists' too).
+pub const BOX_H: f32 = 22.0;
+
 /// How wide a number field at the right of its line is (`num_row`, and the sliders of the tool
-/// options, shown as number fields).
-pub const RIGHT_FIELD_W: f32 = 88.0;
+/// options, shown as number fields): a box.
+pub const RIGHT_FIELD_W: f32 = BOX_W;
+
+thread_local! {
+    /// The width of each box of the row being laid out (`field_row_n`); 0: `BOX_W`.
+    static ROW_BOX_W: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// The width of a box now: `BOX_W`, or a little less in a row of several boxes that wouldn't fit
+/// otherwise (a palette kept inside the options card has less room).
+pub fn box_w() -> f32 {
+    let w = ROW_BOX_W.with(|c| c.get());
+    if w > 0.0 {
+        w
+    } else {
+        BOX_W
+    }
+}
+
+/// A list (pop-up button) as wide as a box, for a row of the options: its chosen item cut short
+/// («…») when it's longer, the whole of it in the list.
+pub fn box_combo(id: impl std::hash::Hash + std::fmt::Debug) -> egui::ComboBox<'static> {
+    combo(id).width(box_w())
+}
+
+/// A number field as wide as a box (`add` adds it).
+pub fn box_num(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    fit_num(ui, box_w(), add)
+}
+
+/// The number field of a box that also holds its list's chevron (`presetfield::field_and_chevron`):
+/// the box's width less the chevron's.
+pub fn box_num_before_chevron(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    fit_num(ui, box_w() - crate::presetfield::CHEVRON_W - crate::presetfield::TIGHT, add)
+}
 
 /// A name and its number field at the right of the line (asked for on 2026-12-27: every number
 /// field of the tool options lined up at the right), the field `RIGHT_FIELD_W` wide, the name in
@@ -1042,6 +1130,12 @@ pub fn right_num<N: egui::emath::Numeric>(ui: &mut Ui, label: &str, v: &mut N, r
 /// (asked for on 2026-12-27: the tool options' fields lined up at the right): where the controls
 /// start comes from the width they took the frame before.
 pub fn field_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    field_row_n(ui, label, 1, add)
+}
+
+/// `field_row` whose controls are `boxes` boxes side by side: each `BOX_W` wide, or as wide as the
+/// row allows when it's narrower (a palette kept inside the options card).
+pub fn field_row_n<R>(ui: &mut Ui, label: &str, boxes: usize, add: impl FnOnce(&mut Ui) -> R) -> R {
     // Each row its own (two rows of one name in two sections, «Color» in Carácter and in Trazado,
     // took each other's width with the parent's id, which isn't unique).
     let key = ui.next_auto_id().with(("field-row", label));
@@ -1059,7 +1153,12 @@ pub fn field_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) ->
             ui.add_space(free - last);
         }
         let start = ui.cursor().min.x;
+        // Its boxes as wide as every other, or what the row leaves each of them.
+        let n = boxes.max(1) as f32;
+        let each = ((free - gap * (n - 1.0)) / n).floor().clamp(40.0, BOX_W);
+        let before = ROW_BOX_W.with(|c| c.replace(each));
         let r = add(ui);
+        ROW_BOX_W.with(|c| c.set(before));
         let used = (ui.min_rect().right() - start).max(0.0);
         if (used - last).abs() > 0.5 {
             ui.data_mut(|d| d.insert_temp(key, used));
@@ -1070,9 +1169,25 @@ pub fn field_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) ->
     .inner
 }
 
+/// Three boxes side by side, each in the place of one part of a three-part segmented control as
+/// wide as the line (their edges line up with its knob's): `add(ui, i, w)` adds the i-th, `w`
+/// wide (asked for on 2026-12-27: the shadow's X, Y and opacity under «Uniforme», «Lineal» and
+/// «Radial»).
+pub fn thirds(ui: &mut Ui, mut add: impl FnMut(&mut Ui, usize, f32)) {
+    let w = ui.available_width();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.add_space(2.0);
+        let each = ((w - 4.0 - 2.0 * 4.0) / 3.0).floor().max(30.0);
+        for i in 0..3 {
+            add(ui, i, each);
+        }
+    });
+}
+
 /// A number field `RIGHT_FIELD_W` wide (for `field_row`).
 pub fn num_fixed<N: egui::emath::Numeric>(ui: &mut Ui, v: &mut N, range: std::ops::RangeInclusive<N>, suffix: &str, decimals: usize) -> Response {
-    fit_num(ui, RIGHT_FIELD_W, |ui| ui.add(crate::units::Num::new(v).range(range).suffix(suffix).max_decimals(if N::INTEGRAL { 0 } else { decimals })))
+    fit_num(ui, box_w(), |ui| ui.add(crate::units::Num::new(v).range(range).suffix(suffix).max_decimals(if N::INTEGRAL { 0 } else { decimals })))
 }
 
 thread_local! {
@@ -1191,25 +1306,6 @@ pub fn option_tile(ui: &mut Ui, pal: &Pal, w: f32, icon: &str, label: &str, on: 
 /// The width of a number field's stepper (its ▲ ▼ inside the field's right edge).
 pub(crate) const STEPPER_W: f32 = 13.0;
 
-/// Number fields' own look (asked for on 2026-12-26): a fill that stands out from the card they're
-/// on, with an edge that reads, a shade darker under the pointer and while dragged.
-fn number_field_look(ui: &mut Ui) {
-    let dark = ui.visuals().dark_mode;
-    let (fill, hover, press, edge, edge_hover) = if dark {
-        (Color32::from_rgb(0x43, 0x43, 0x4A), Color32::from_rgb(0x4C, 0x4C, 0x54), Color32::from_rgb(0x55, 0x55, 0x5D), Color32::from_rgb(0x6E, 0x6E, 0x77), Color32::from_rgb(0x88, 0x88, 0x91))
-    } else {
-        (Color32::from_rgb(0xEE, 0xEE, 0xF2), Color32::from_rgb(0xE7, 0xE7, 0xEC), Color32::from_rgb(0xDF, 0xDF, 0xE5), Color32::from_rgb(0xB0, 0xB0, 0xB9), Color32::from_rgb(0x94, 0x94, 0x9E))
-    };
-    let w = &mut ui.visuals_mut().widgets;
-    for (s, f, e) in [(&mut w.inactive, fill, Some(edge)), (&mut w.hovered, hover, Some(edge_hover)), (&mut w.active, press, None)] {
-        s.weak_bg_fill = f;
-        s.bg_fill = f;
-        if let Some(e) = e {
-            s.bg_stroke = Stroke::new(1.0, e);
-        }
-    }
-}
-
 /// A number field's padding on each side, from the buttons' `pad`: a little less than theirs, plus
 /// half the stepper (the value, centred, stays clear of the arrows on its right). Never less than
 /// the stepper's column and its edge, so in menus too (their buttons' padding is smaller) the last
@@ -1218,16 +1314,15 @@ pub fn number_pad(pad: f32) -> f32 {
     ((pad - 2.0).max(4.0) + STEPPER_W / 2.0).max(STEPPER_W + 1.5)
 }
 
-/// Adds number field `dv` with the number fields' look and room inside its right edge for its
-/// stepper (the value never goes under the arrows).
+/// Adds number field `dv` with room inside its right edge for its stepper (the value never goes
+/// under the arrows). Its box is drawn as every list's and button's is, the same fill and edge as
+/// the font's family and style (asked for on 2026-12-27: every box of the options alike); inside a
+/// box that also holds its list's chevron it has no box of its own.
 pub fn number_field(ui: &mut Ui, dv: egui::DragValue<'_>) -> Response {
-    let saved = ui.visuals().widgets.clone();
     let pad = ui.spacing().button_padding;
-    number_field_look(ui);
     // (Without ▲▼, no room kept for them.)
     ui.spacing_mut().button_padding.x = if stepper_off() { (pad.x - 2.0).max(4.0) } else { number_pad(pad.x) };
     let r = ui.add(dv);
-    ui.visuals_mut().widgets = saved;
     ui.spacing_mut().button_padding = pad;
     r
 }
@@ -1281,7 +1376,7 @@ pub fn field_stepper(ui: &mut Ui, r: Response, integral: bool, lo: f64, hi: f64,
     let hover = resp.hover_pos();
     let up_half = |y: f32| y < sr.center().y;
     // Their column: a shade apart from the field, with a hairline at its left.
-    let (col_fill, col_hover) = if vis.dark_mode { (Color32::from_rgb(0x50, 0x50, 0x58), Color32::from_rgb(0x5C, 0x5C, 0x65)) } else { (Color32::from_rgb(0xE0, 0xE0, 0xE7), Color32::from_rgb(0xD5, 0xD5, 0xDD)) };
+    let (col_fill, col_hover) = if vis.dark_mode { (Color32::from_rgb(0x42, 0x42, 0x48), Color32::from_rgb(0x4E, 0x4E, 0x55)) } else { (Color32::from_rgb(0xEE, 0xEE, 0xF2), Color32::from_rgb(0xE3, 0xE3, 0xE9)) };
     let corner = CornerRadius { nw: 0, sw: 0, ne: 5, se: 5 };
     p.rect_filled(sr, corner, col_fill);
     if let Some(q) = hover.filter(|_| enabled) {

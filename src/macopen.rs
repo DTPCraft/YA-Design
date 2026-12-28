@@ -176,10 +176,26 @@ pub fn selftest_checks() -> Vec<(String, bool)> {
     let icon = crate::icons::rasterize(&svg, 256);
     let drawn = icon.as_ref().is_some_and(|pm| {
         let at = |x: u32, y: u32| pm.pixel(x, y).map(|p| p.alpha()).unwrap_or(0);
-        // Nothing in the corner, the page's white, and the app's violet icon on it.
-        at(2, 2) == 0 && at(128, 40) == 255 && pm.pixel(78, 153).is_some_and(|p| p.alpha() == 255 && i32::from(p.blue()) - i32::from(p.green()) > 40)
+        // The person's drawing (2026-12-27): nothing in the corner, the page's white, its violet
+        // outline and nib, and the green flower.
+        let (mut white, mut violet, mut green) = (0, 0, 0);
+        for p in pm.pixels() {
+            let c = p.demultiply();
+            let (r, g, b) = (i32::from(c.red()), i32::from(c.green()), i32::from(c.blue()));
+            if c.alpha() < 250 {
+                continue;
+            }
+            if r > 240 && g > 240 && b > 240 {
+                white += 1;
+            } else if b - g > 60 && r - g > 20 {
+                violet += 1;
+            } else if g - r > 60 && g - b > 60 {
+                green += 1;
+            }
+        }
+        at(2, 2) == 0 && white > 4000 && violet > 2000 && green > 300
     });
-    out.push(("el icono de los documentos: una página con la esquina doblada y el icono de la app".to_string(), !svg.contains("@APP_ICON@") && drawn));
+    out.push(("el icono de los documentos: la página con su esquina doblada, la flor y la plumilla".to_string(), !svg.contains("@APP_ICON@") && drawn));
     out.push((
         "los archivos de los argumentos se abren al arrancar, no las opciones ni lo que añade el sistema".to_string(),
         files_from_args(&["YADesign", "--screenshot", "a.png", "uno.presscraft", "-psn_0_4242", "--studio", "draw", "-NSDocumentRevisionsDebugMode", "YES", "/tmp/dos.pdf", "--version"].map(String::from)) == [PathBuf::from("uno.presscraft"), PathBuf::from("/tmp/dos.pdf")]

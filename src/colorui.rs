@@ -24,7 +24,7 @@ pub enum ColorModel {
 }
 
 impl ColorModel {
-    pub const ALL: [(ColorModel, &'static str); 5] = [(ColorModel::Rgb, "RGB"), (ColorModel::Cmyk, "CMYK"), (ColorModel::Hsb, "HSB"), (ColorModel::Lab, "LAB"), (ColorModel::Gray, "Gris")];
+    pub const ALL: [(ColorModel, &'static str); 5] = [(ColorModel::Rgb, "RGB"), (ColorModel::Cmyk, "CMYK"), (ColorModel::Hsb, "HSB"), (ColorModel::Lab, "LAB"), (ColorModel::Gray, "GRIS")];
     /// The model a document's colour mode calls for.
     pub fn for_mode(m: crate::model::ColorMode) -> ColorModel {
         match m {
@@ -281,7 +281,9 @@ pub fn editor_body(ui: &mut egui::Ui, pal: &Pal, c: Rgba, model: ColorModel) -> 
     let [h, s, b] = hsb_of(&ctx, now);
     let [l, la, lb] = lab_of(&ctx, now);
     let [r, g, bb, _] = now.to_u8();
-    let line = format!("#{} · R{r} G{g} B{bb} · C{cc:.1} M{m:.1} Y{y:.1} K{k:.1} · H{h:.0}° S{:.0} B{:.0} · L{l:.1} a{la:.1} b{lb:.1}", now.to_hex(), s * 100.0, b * 100.0);
+    // Only the decimals each value has (C0, not C0.0: 2026-12-27).
+    let n = |v: f64| crate::units::shown_number(v, 0, 1);
+    let line = format!("#{} · R{r} G{g} B{bb} · C{} M{} Y{} K{} · H{h:.0}° S{:.0} B{:.0} · L{} a{} b{}", now.to_hex(), n(cc as f64), n(m as f64), n(y as f64), n(k as f64), s * 100.0, b * 100.0, n(l as f64), n(la as f64), n(lb as f64));
     ui.add(egui::Label::new(RichText::new(line).size(11.0).color(pal.muted)).wrap());
     out
 }
@@ -353,6 +355,10 @@ thread_local! {
     /// While the fields of a Trazado are drawn (`stroke_fields`).
     static STROKE_FIELDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// The side of a colour well: a swatch's of the Color palette's Muestras (asked for on 2026-12-27:
+/// every colour field that size).
+pub const SWATCH: f32 = 22.0;
 
 /// Runs `add` with the colour fields it draws being a Trazado's (`on`): the Color palette, edit-
 /// ing one of them, shows its Trazado chip in front with that colour; any other field is a
@@ -436,7 +442,8 @@ pub fn take_open_request(ctx: &egui::Context) -> bool {
 /// no pop-up mixer of its own.
 fn field(ui: &mut egui::Ui, c: &mut Rgba, none_ok: bool) -> bool {
     let pal = Pal::new(ui.visuals().dark_mode);
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
+    // The size of a swatch of the Color palette's Muestras, everywhere (asked for on 2026-12-27).
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(SWATCH), Sense::click());
     let ctx = ui.ctx().clone();
     let now = ctx.cumulative_pass_nr();
     let mut changed = false;

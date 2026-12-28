@@ -1013,10 +1013,15 @@ pub fn draw_blocks(blocks: &[Block], target: &mut tiny_skia::Pixmap, xf: Affine,
             break;
         }
         let mut groups: Vec<tiny_skia::PathBuilder> = (0..BUCKETS).map(|_| tiny_skia::PathBuilder::new()).collect();
+        // The thread's plies: two fine strands along each stitch, lit with its direction
+        // (2026-12-27: a more lifelike thread).
+        let mut plies: Vec<tiny_skia::PathBuilder> = (0..BUCKETS).map(|_| tiny_skia::PathBuilder::new()).collect();
         let mut used = [false; BUCKETS];
         let mut all = tiny_skia::PathBuilder::new();
         let mut holes = tiny_skia::PathBuilder::new();
         let mut twists = tiny_skia::PathBuilder::new();
+        // The twist's lit side, between its shaded marks: a corded look.
+        let mut twists_lit = tiny_skia::PathBuilder::new();
         let mut twist_left = 6000usize;
         let mut prev: Option<Point> = None;
         for (p, jump) in &b.pts {
@@ -1036,7 +1041,20 @@ pub fn draw_blocks(blocks: &[Block], target: &mut tiny_skia::Pixmap, xf: Affine,
                     all.line_to(p.x as f32, p.y as f32);
                     // Where the needle went through the fabric.
                     holes.push_circle(p.x as f32, p.y as f32, (thread * 0.32) as f32);
-                    // The thread's twist: short slanted marks along long stitches.
+                    // Its plies, a little short of its ends (the thread is pulled thin there).
+                    if len > thread * 0.9 {
+                        let u = d / len;
+                        let n = kurbo::Vec2::new(-u.y, u.x);
+                        let trim = (thread * 0.32).min(len * 0.25);
+                        for side in [-0.22, 0.22] {
+                            let a = q + u * trim + n * thread * side;
+                            let z = *p - u * trim + n * thread * side;
+                            plies[k].move_to(a.x as f32, a.y as f32);
+                            plies[k].line_to(z.x as f32, z.y as f32);
+                        }
+                    }
+                    // The thread's twist: short slanted marks along long stitches, shaded and lit
+                    // in turn.
                     if len > 1.6 * MM && twist_left > 0 {
                         let u = d / len;
                         let n = kurbo::Vec2::new(-u.y, u.x);
@@ -1047,6 +1065,11 @@ pub fn draw_blocks(blocks: &[Block], target: &mut tiny_skia::Pixmap, xf: Affine,
                             let z = c + n * thread * 0.38 + u * thread * 0.22;
                             twists.move_to(a.x as f32, a.y as f32);
                             twists.line_to(z.x as f32, z.y as f32);
+                            let c2 = q + d * ((i as f64 + 0.5) / steps as f64);
+                            let a2 = c2 - n * thread * 0.30 - u * thread * 0.18;
+                            let z2 = c2 + n * thread * 0.30 + u * thread * 0.18;
+                            twists_lit.move_to(a2.x as f32, a2.y as f32);
+                            twists_lit.line_to(z2.x as f32, z2.y as f32);
                             twist_left = twist_left.saturating_sub(1);
                         }
                     }
@@ -1079,16 +1102,30 @@ pub fn draw_blocks(blocks: &[Block], target: &mut tiny_skia::Pixmap, xf: Affine,
             paint.set_color(mix(b.color, if facing > 0.5 { 1.0 } else { 0.0 }, (facing - 0.5).abs() * 0.16));
             let mid = tiny_skia::Stroke { width: (thread * 0.7) as f32, ..round.clone() };
             target.stroke_path(&gp, &paint, &mid, t, clip);
+            // The plies, each a fine strand catching the light a little.
+            if let Some(pp) = std::mem::replace(&mut plies[k], tiny_skia::PathBuilder::new()).finish() {
+                let mut c = mix(b.color, 1.0, 0.10 + 0.24 * facing);
+                c.apply_opacity(0.75);
+                paint.set_color(c);
+                let fine = tiny_skia::Stroke { width: (thread * 0.11) as f32, line_cap: tiny_skia::LineCap::Round, ..Default::default() };
+                target.stroke_path(&pp, &paint, &fine, t, clip);
+            }
             paint.set_color(mix(b.color, 1.0, 0.18 + 0.42 * facing));
             let hi = tiny_skia::Stroke { width: (thread * (0.18 + 0.16 * facing as f64)) as f32, ..round.clone() };
             target.stroke_path(&gp, &paint, &hi, t.pre_translate((-0.05 * MM) as f32, (-0.07 * MM) as f32), clip);
         }
-        // The twist and the needle holes, faint.
+        // The twist (its shaded and its lit marks) and the needle holes, faint.
         if let Some(tw) = twists.finish() {
             let mut c = mix(b.color, 0.0, 0.35);
             c.apply_opacity(0.45);
             paint.set_color(c);
             target.stroke_path(&tw, &paint, &tiny_skia::Stroke { width: (thread * 0.12) as f32, ..Default::default() }, t, clip);
+        }
+        if let Some(tw) = twists_lit.finish() {
+            let mut c = mix(b.color, 1.0, 0.30);
+            c.apply_opacity(0.35);
+            paint.set_color(c);
+            target.stroke_path(&tw, &paint, &tiny_skia::Stroke { width: (thread * 0.10) as f32, ..Default::default() }, t, clip);
         }
         if let Some(h) = holes.finish() {
             paint.set_color(tiny_skia::Color::from_rgba(0.0, 0.0, 0.0, 0.18).unwrap_or(tiny_skia::Color::BLACK));

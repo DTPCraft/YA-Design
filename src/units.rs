@@ -188,6 +188,13 @@ fn decimals_in(unit: Unit, base: usize) -> usize {
     (base + extra).min(6)
 }
 
+/// A number field's value as it shows: only the decimals the value has, at least `least` and at
+/// most `most` (100 %, not 100.0 %; 10.5 pt as it was typed): asked for on 2026-12-27 for every
+/// number of the app, decimals still taken when typed.
+pub fn shown_number(v: f64, least: usize, most: usize) -> String {
+    egui::emath::format_with_decimals_in_range(v, least..=most.max(least))
+}
+
 type GetSet<'a> = Box<dyn 'a + FnMut(Option<f64>) -> f64>;
 type Formatter<'a> = Box<dyn 'a + Fn(f64, RangeInclusive<usize>) -> String>;
 type Parser<'a> = Box<dyn 'a + Fn(&str) -> Option<f64>>;
@@ -298,9 +305,13 @@ impl egui::Widget for Num<'_> {
                 Some(u) => format!(" {}", u.short()),
                 None => suffix,
             };
-            if let Some(f) = formatter {
-                dv = dv.custom_formatter(f);
-            }
+            dv = match formatter {
+                Some(f) => dv.custom_formatter(f),
+                None => {
+                    let least = min_decimals.unwrap_or(0);
+                    dv.custom_formatter(move |v, range| shown_number(v, least, *range.end()))
+                }
+            };
             dv = match parser {
                 Some(p) => dv.custom_parser(p),
                 None => {

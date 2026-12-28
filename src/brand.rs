@@ -9,6 +9,17 @@ use std::path::{Path, PathBuf};
 
 /// The name people see (windows, menus, notices, installers).
 pub const NAME: &str = "YA! Design";
+
+/// The stage of this version (asked for on 2026-12-27: the versions are counted from Alfa 1.0.0,
+/// then Beta, Release Candidate and the release; the number itself is the package's).
+pub const STAGE: &str = "Alfa";
+/// This version's build, counted from 1.
+pub const BUILD: u32 = 1;
+
+/// The version as the person reads it: «Alfa 1.0.0 · compilación 1».
+pub fn version_label() -> String {
+    format!("{STAGE} {} · compilación {BUILD}", env!("CARGO_PKG_VERSION"))
+}
 // The id systems know it by, `app.yadesign`, is written where each system reads it: macbundle.rs,
 // the Info.plist files in packaging/ and mobile/Cargo.toml (Android).
 /// Its folders' name (settings, dictionaries).

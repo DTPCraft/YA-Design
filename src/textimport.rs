@@ -276,7 +276,7 @@ fn to_para(p: &ImpPara, base: &ParaFmt, size: f64) -> ParaFmt {
             .collect();
     }
     if let Some(s) = p.shading {
-        f.shading = Some(Shading { color: rgb(s), pad: [1.0, 2.0, 1.0, 2.0] });
+        f.shading = Some(Shading { color: rgb(s), pad: [1.0, 2.0, 1.0, 2.0], ..Shading::default() });
     }
     f
 }

@@ -175,8 +175,11 @@ fn export_doc(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) -> Re
             Ok(1)
         }
         ExportKind::Svg => {
+            // Every object but paragraph text as plain outlines, as other applications read them
+            // best (2026-12-27).
+            let outl = crate::ops::outlined_tab(tab, fonts);
             for (k, &i) in pages.iter().enumerate() {
-                let s = svg_page(tab, i);
+                let s = svg_page(&outl, i);
                 std::fs::write(numbered(path, k, many), s).map_err(|e| e.to_string())?;
             }
             Ok(pages.len())
@@ -186,7 +189,10 @@ fn export_doc(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) -> Re
         ExportKind::Ai => {
             let data = if st.keep_editing { Some(crate::fileio::document_bytes(&tab.doc)?) } else { None };
             let intent = doc_intent(&tab.doc);
-            std::fs::write(path, crate::pdfwrite::vector_pdf(tab, fonts, &pages, data.as_deref(), intent_ref(&intent))).map_err(|e| e.to_string())?;
+            // Every object but paragraph text as plain outlines (2026-12-27); the document carried
+            // inside it, to open it again here, is the one as it is.
+            let outl = crate::ops::outlined_tab(tab, fonts);
+            std::fs::write(path, crate::pdfwrite::vector_pdf(&outl, fonts, &pages, data.as_deref(), intent_ref(&intent))).map_err(|e| e.to_string())?;
             Ok(1)
         }
         // EPS, PS, CDR, CMX, WMF, EMF, DXF and PLT (vecexport.rs), from each Lienzo's SVG: one
@@ -198,7 +204,9 @@ fn export_doc(tab: &DocTab, fonts: &FontDb, st: &ExportState, path: &Path) -> Re
             if vo.color == crate::vecexport::ColorMode::Cmyk && vo.to_cmyk.is_none() {
                 vo.to_cmyk = Some(crate::inks::cmyk_fn(&tab.doc));
             }
-            let svgs: Vec<String> = crate::colormgmt::keeping_keys(|| pages.iter().map(|&i| svg_page(tab, i)).collect());
+            // Every object but paragraph text as plain outlines (2026-12-27).
+            let outl = crate::ops::outlined_tab(tab, fonts);
+            let svgs: Vec<String> = crate::colormgmt::keeping_keys(|| pages.iter().map(|&i| svg_page(&outl, i)).collect());
             if format.multi_page() {
                 std::fs::write(path, crate::vecexport::write(format, &svgs, &vo)?).map_err(|e| e.to_string())?;
                 return Ok(1);
@@ -998,7 +1006,7 @@ fn svg_glyphs(fl: &crate::text::FrameLayout, fx: Affine, out: &mut String) {
         format!("fill=\"{h}\"{}", if a < 0.999 { format!(" fill-opacity=\"{a:.3}\"") } else { String::new() })
     };
     for f in &fl.fills {
-        let mut p = kurbo::Shape::to_path(&f.rect, 0.1);
+        let mut p = f.shape();
         p.apply_affine(fx);
         out.push_str(&format!("<path d=\"{}\" {}/>", bez_d(&p), paint(f.color)));
     }

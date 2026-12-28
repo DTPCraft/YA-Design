@@ -79,14 +79,32 @@ pub fn card(ui: &mut egui::Ui, pal: &Pal, on: &mut bool, spec: &Spec, v: &mut Co
     card_with(ui, pal, Some(on), spec, v, shape, room)
 }
 
-/// `card`, its checkbox in its title only when `on` is given (a chart's 3D is turned on in its
-/// «Estilo» card, and this card shows while it's on).
+/// `card`, with its «Habilitar» checkbox only when `on` is given: the first line of the card
+/// once it's unfolded, the checkbox at the left of the word (asked for on 2026-12-27: no checkbox
+/// in the title); its settings can be reached only while it's checked (dimmed otherwise).
 pub fn card_with(ui: &mut egui::Ui, pal: &Pal, on: Option<&mut bool>, spec: &Spec, v: &mut Common3D, shape: impl FnOnce(&mut egui::Ui) -> (bool, bool), room: impl FnOnce(&mut egui::Ui) -> (bool, bool)) -> Changed {
-    use crate::theme::pslider;
     let mut out = Changed::default();
-    crate::theme::section(ui, pal, "Vista 3D", on, |ui| {
+    crate::theme::section(ui, pal, "Vista 3D", None, |ui| {
         // The card title's pop-up help.
         crate::theme::note(ui, "En volumen, con luz y sombras: se imprime\ny exporta igual que se ve. Gíralo también\ncon el control redondo de su centro.");
+        let enabled = match on {
+            Some(o) => {
+                if crate::theme::checkbox(ui, o, "Habilitar").tip("En volumen, con luz y sombras").changed() {
+                    out.step = true;
+                }
+                *o
+            }
+            None => true,
+        };
+        ui.add_enabled_ui(enabled, |ui| card_body(ui, pal, spec, v, shape, room, &mut out));
+    });
+    out
+}
+
+/// The card's settings, under «Habilitar».
+fn card_body(ui: &mut egui::Ui, pal: &Pal, spec: &Spec, v: &mut Common3D, shape: impl FnOnce(&mut egui::Ui) -> (bool, bool), room: impl FnOnce(&mut egui::Ui) -> (bool, bool), out: &mut Changed) {
+    use crate::theme::pslider;
+    {
         let w = ui.available_width();
         let mut which = spec.which;
         let presets: Vec<(Option<usize>, &str, &str)> = spec.presets.iter().enumerate().map(|(i, (name, tip))| (Some(i), *name, *tip)).collect();
@@ -112,8 +130,7 @@ pub fn card_with(ui: &mut egui::Ui, pal: &Pal, on: Option<&mut bool>, spec: &Spe
         let (live, step) = room(ui);
         out.live |= live;
         out.step |= step;
-    });
-    out
+    }
 }
 
 /// The app's segmented control whose segments each have their own pop-up help (the views to

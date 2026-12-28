@@ -761,7 +761,24 @@ pub fn selftest_checks(fonts: &FontDb) -> Vec<(String, bool)> {
     let jpg = dir.join("tintas.jpg");
     let wrote = crate::export::export(&tab, fonts, &st, &jpg).is_ok();
     let bytes = std::fs::read(&jpg).unwrap_or_default();
-    let marked = bytes.windows(7).any(|w| w == b"Adobe\x00\x64") && bytes.windows(4).any(|w| w[0] == 0xFF && w[1] == 0xC0) && bytes.windows(2).position(|w| w == [0xFF, 0xC0]).and_then(|i| bytes.get(i + 9)).copied() == Some(4);
+    // The frame's header found by walking the file's segments (an embedded colour profile can
+    // hold the same two bytes anywhere: a printing condition's profile did).
+    let sof_components = |b: &[u8]| -> Option<u8> {
+        let mut i = 2;
+        while i + 4 <= b.len() {
+            if b[i] != 0xFF {
+                return None;
+            }
+            let m = b[i + 1];
+            if m == 0xC0 || m == 0xC1 || m == 0xC2 {
+                return b.get(i + 9).copied();
+            }
+            let len = u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
+            i += 2 + len;
+        }
+        None
+    };
+    let marked = bytes.windows(7).any(|w| w == b"Adobe\x00\x64") && sof_components(&bytes) == Some(4);
     let rgb = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok().map(|i| i.to_rgb8());
     let read = rgb.as_ref().map(|i| (i.get_pixel(90, 250).0, i.get_pixel(90, 90).0, i.get_pixel(400, 600).0));
     let jpeg_ok = wrote && marked && read.is_some_and(|(k, n, paper)| k.iter().all(|v| *v < 12) && n[0] > 243 && n[1].abs_diff(128) < 10 && n[2] < 12 && paper.iter().all(|v| *v > 243));

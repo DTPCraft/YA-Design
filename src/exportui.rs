@@ -142,7 +142,7 @@ fn vector_options(ui: &mut egui::Ui, pal: &Pal, k: ExportKind, v: &mut crate::ve
             crate::theme::segmented(ui, pal, &mut v.ps_level, &[(PsLevel::Level2, "Nivel 2"), (PsLevel::Level3, "Nivel 3")], W);
             ui.end_row();
             ui.label("Color");
-            crate::theme::segmented(ui, pal, &mut v.color, &[(ColorMode::Rgb, "RGB"), (ColorMode::Cmyk, "CMYK"), (ColorMode::Gray, "Gris")], W);
+            crate::theme::segmented(ui, pal, &mut v.color, &[(ColorMode::Rgb, "RGB"), (ColorMode::Cmyk, "CMYK"), (ColorMode::Gray, "GRIS")], W);
             ui.end_row();
             if k == ExportKind::Eps {
                 ui.label("Límites");

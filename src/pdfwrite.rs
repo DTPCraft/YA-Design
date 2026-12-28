@@ -1963,7 +1963,7 @@ impl<'a> Em<'a> {
             None => b,
         };
         for f in &fl.fills {
-            let mut p = bend(f.rect.to_path(0.1));
+            let mut p = bend(f.shape());
             p.apply_affine(fx);
             self.solid(out, &p, f.color, Rule::NonZero);
         }

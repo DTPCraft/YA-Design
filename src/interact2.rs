@@ -480,8 +480,17 @@ impl App {
                 true
             }
             Tool::Chart => {
-                // A click on a chart picks it and its series; elsewhere a new chart is drawn.
+                // A click on a chart picks it and its series: Gráfico stays while the work goes
+                // on inside a chart. Away from every chart, with one chosen, it's back to the
+                // selection, which answers the click there (asked for on 2026-12-27); with nothing
+                // chosen, a new chart is drawn.
                 if self.chart_press(page, p) {
+                    return true;
+                }
+                if self.tab().is_some_and(|t| !t.sel.is_empty()) {
+                    self.set_tool(Tool::Move);
+                    let pos = self.tab().map(|t| crate::canvas::page_to_screen(t, self.canvas_rect, page, p)).unwrap_or_default();
+                    self.press_move(page, p, pos, mods);
                     return true;
                 }
                 self.drag = Drag::Create { page, tool, start: p, node: None };

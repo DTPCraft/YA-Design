@@ -534,7 +534,7 @@ impl App {
         }
     }
 
-    fn press_move(&mut self, page: usize, pt: Point, pos: Pos2, mods: egui::Modifiers) {
+    pub(crate) fn press_move(&mut self, page: usize, pt: Point, pos: Pos2, mods: egui::Modifiers) {
         // A guide under the pointer is moved (on every page with ⌥ or when the page options link
         // them); dropped on a ruler it goes away. A locked one stays. An object under the pointer
         // comes first: an edge snapped onto a guide picks the object, not the guide.
@@ -1663,6 +1663,15 @@ impl App {
                 if t == Tool::FrameText {
                     if let Some(id) = id {
                         self.begin_text_edit(id, None, false);
+                    }
+                } else if t == Tool::Chart {
+                    // A chart made with Gráfico stays chosen with Gráfico while the work goes on
+                    // inside it (a click away from it goes back to the selection: asked for on
+                    // 2026-12-27).
+                    if let Some(id) = id {
+                        self.chart.series = Some((id, 0));
+                        self.chart.point = None;
+                        self.chart.part = None;
                     }
                 } else if id.is_some() {
                     // What was drawn stays chosen with the selection tool: its box to scale,

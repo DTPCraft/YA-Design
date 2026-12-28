@@ -93,11 +93,50 @@ pub struct Deco {
     pub color: Rgba,
 }
 
-/// A colour behind text (paragraph shading).
+/// A colour behind text (paragraph shading, a highlight) or a shape filled with it (a paragraph
+/// border's or a dashed rule's lines).
 #[derive(Clone, Debug)]
 pub struct Fill {
+    /// Its rectangle (the shape's bounds when it has one).
     pub rect: Rect,
     pub color: Rgba,
+    /// The rectangle's corners' roundness.
+    pub radius: f64,
+    /// A shape of its own instead of the rectangle.
+    pub path: Option<kurbo::BezPath>,
+}
+
+impl Fill {
+    /// A plain rectangle of colour.
+    pub fn plain(rect: Rect, color: Rgba) -> Fill {
+        Fill { rect, color, radius: 0.0, path: None }
+    }
+    /// What to fill: its shape, or its rectangle (round-cornered when asked).
+    pub fn shape(&self) -> kurbo::BezPath {
+        if let Some(p) = &self.path {
+            return p.clone();
+        }
+        let r = self.radius.clamp(0.0, self.rect.width().min(self.rect.height()) / 2.0);
+        if r > 0.0 {
+            kurbo::Shape::to_path(&kurbo::RoundedRect::from_rect(self.rect, r), 0.05)
+        } else {
+            kurbo::Shape::to_path(&self.rect, 0.1)
+        }
+    }
+    /// Moved by `v`.
+    pub fn moved(&self, v: kurbo::Vec2) -> Fill {
+        Fill { rect: self.rect + v, color: self.color, radius: self.radius, path: self.path.as_ref().map(|p| Affine::translate(v) * p.clone()) }
+    }
+}
+
+/// A paragraph's shading or border box in a frame, so the next paragraph can join it: its
+/// paragraph, which (0 shading, 1 border), its rectangle and its fills.
+#[derive(Clone, Debug)]
+pub struct DecoBox {
+    pub para: usize,
+    pub kind: u8,
+    pub rect: Rect,
+    pub fills: std::ops::Range<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -108,6 +147,8 @@ pub struct FrameLayout {
     pub decos: Vec<Deco>,
     /// Drawn behind the text.
     pub fills: Vec<Fill>,
+    /// The paragraphs' shading and border boxes (joining them while the frame is laid out).
+    pub boxes: Vec<DecoBox>,
     /// Size the text needs (artistic text sizes itself to it; frames that grow take its height).
     pub natural: (f64, f64),
     /// Text on a path: how its straight line maps onto the path (carets, selection, clicks).
@@ -1045,7 +1086,7 @@ impl NoteState {
                 cur.decos.push(Deco { x0: d.x0 + nx0, x1: d.x1 + nx0, y: d.y + ny, thick: d.thick, color: d.color });
             }
             for f in &b.fills {
-                cur.fills.push(Fill { rect: f.rect + kurbo::Vec2::new(nx0, ny), color: f.color });
+                cur.fills.push(f.moved(kurbo::Vec2::new(nx0, ny)));
             }
             ny += b.height;
             self.placed.push((*id, cur.node));
@@ -1130,7 +1171,7 @@ fn layout_note(fonts: &FontDb, note: &Note, label: &str, width: f64, marks: &Mar
                 let a = if c == '\t' { tab_advance(pf, pen, 0.0, 0.0).0 } else { sp.adv[k] };
                 let f = &p.runs[sp.fmt_idx[k].min(p.runs.len().saturating_sub(1))].fmt;
                 if let Some(hc) = f.highlight {
-                    out.fills.push(Fill { rect: Rect::new(pen, baseline - asc, pen + a, baseline + size * 0.22), color: hc });
+                    out.fills.push(Fill::plain(Rect::new(pen, baseline - asc, pen + a, baseline + size * 0.22), hc));
                 }
                 if !(is_space(c) || c == '\t' || forces_break(c) || c == '\u{00AD}' || c == '\u{200B}') {
                     for (g, _) in &sp.glyphs[k] {
@@ -2524,7 +2565,7 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
                         let (ht, hb) = (baseline - sp.ascent[k].max(f.size * 0.75), baseline + sp.descent[k].max(f.size * 0.2));
                         match cur.fills.last_mut() {
                             Some(last) if last.color == hc && (last.rect.y0 - ht).abs() < 0.01 && (last.rect.y1 - hb).abs() < 0.01 && (last.rect.x1 - pen).abs() < 0.6 => last.rect.x1 = pen + a,
-                            _ => cur.fills.push(Fill { rect: Rect::new(pen, ht, pen + a, hb), color: hc }),
+                            _ => cur.fills.push(Fill::plain(Rect::new(pen, ht, pen + a, hb), hc)),
                         }
                     }
                 }
@@ -2633,8 +2674,10 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
                 break;
             }
         }
-        // Rules and shading round the paragraph's lines in this frame.
-        decorate_para(&mut cur, para_top_line, pi, pf, &cols);
+        // Rules and shading round the paragraph's lines in this frame (joined with the previous
+        // paragraph's when both ask for it).
+        let prev_fmt = pi.checked_sub(1).and_then(|k| eff.get(k)).map(|p| &p.fmt);
+        decorate_para(&mut cur, para_top_line, pi, pf, prev_fmt, &cols);
         y += pf.space_after;
     }
     if !out.overset && fi < frames.len() {
@@ -2657,9 +2700,82 @@ fn compose_with(doc: &Document, fonts: &FontDb, story: &Story, marks: &Marks, li
     (out, notes.placed)
 }
 
-/// A paragraph's shading behind its lines and its rules above and below: the lines from `from`
-/// that belong to paragraph `pi`.
-fn decorate_para(cur: &mut FrameLayout, from: usize, pi: usize, pf: &ParaFmt, cols: &[(f64, f64, f64, f64)]) {
+/// The outline of a line `w` wide along `center`, in `style` (dashes, dots…), as shapes to fill.
+fn styled_line(center: &kurbo::BezPath, w: f64, style: LineKind, color: Rgba) -> Option<Fill> {
+    let dashes = style.dashes(w);
+    let mut st = kurbo::Stroke::new(w).with_caps(if style == LineKind::Dotted { kurbo::Cap::Round } else { kurbo::Cap::Butt }).with_join(kurbo::Join::Miter);
+    if !dashes.is_empty() {
+        st = st.with_dashes(0.0, dashes);
+    }
+    let path = kurbo::stroke(center.iter(), &st, &kurbo::StrokeOpts::default(), 0.05);
+    let rect = kurbo::Shape::bounding_box(&path);
+    (rect.area() > 0.0 || rect.width() > 0.0).then_some(Fill { rect, color, radius: 0.0, path: Some(path) })
+}
+
+/// A paragraph border's lines round `r`: one outline (round corners, any style; a double style
+/// as two outlines) when every side has the same weight, else each side apart (2026-12-27).
+fn border_fills(r: Rect, b: &ParaBorder) -> Vec<Fill> {
+    let [wt, wr, wb, wl] = b.weight;
+    let mut out = vec![];
+    let round = |r: Rect, rad: f64| -> kurbo::BezPath {
+        let rad = rad.clamp(0.0, r.width().min(r.height()) / 2.0);
+        if rad > 0.0 {
+            kurbo::Shape::to_path(&kurbo::RoundedRect::from_rect(r, rad), 0.05)
+        } else {
+            kurbo::Shape::to_path(&r, 0.05)
+        }
+    };
+    if wt > 0.0 && wt == wr && wr == wb && wb == wl {
+        let w = wt;
+        match b.style.double() {
+            Some((a, _, c)) => {
+                // Two outlines: the outer one at the border's outer edge, the inner at its inner.
+                let (da, dc) = (w / 2.0 - a * w / 2.0, w / 2.0 - c * w / 2.0);
+                out.extend(styled_line(&round(r.inflate(da, da), b.radius + da), a * w, LineKind::Solid, b.color));
+                out.extend(styled_line(&round(r.inflate(-dc, -dc), (b.radius - dc).max(0.0)), c * w, LineKind::Solid, b.color));
+            }
+            None => out.extend(styled_line(&round(r, b.radius), w, b.style, b.color)),
+        }
+        return out;
+    }
+    // Each side its own weight: straight sides reaching over the corners.
+    let sides = [
+        (wt, Point::new(r.x0 - wl / 2.0, r.y0), Point::new(r.x1 + wr / 2.0, r.y0)),
+        (wb, Point::new(r.x0 - wl / 2.0, r.y1), Point::new(r.x1 + wr / 2.0, r.y1)),
+        (wl, Point::new(r.x0, r.y0 - wt / 2.0), Point::new(r.x0, r.y1 + wb / 2.0)),
+        (wr, Point::new(r.x1, r.y0 - wt / 2.0), Point::new(r.x1, r.y1 + wb / 2.0)),
+    ];
+    for (w, a, z) in sides {
+        if w <= 0.0 {
+            continue;
+        }
+        let mut line = kurbo::BezPath::new();
+        match b.style.double() {
+            Some((f1, _, f2)) => {
+                // Two parallel lines, apart by the gap's share, across the side's weight.
+                let n = (z - a).normalize();
+                let side = kurbo::Vec2::new(-n.y, n.x);
+                for (share, off) in [(f1, -(w / 2.0 - f1 * w / 2.0)), (f2, w / 2.0 - f2 * w / 2.0)] {
+                    let mut l = kurbo::BezPath::new();
+                    l.move_to(a + side * off);
+                    l.line_to(z + side * off);
+                    out.extend(styled_line(&l, share * w, LineKind::Solid, b.color));
+                }
+            }
+            None => {
+                line.move_to(a);
+                line.line_to(z);
+                out.extend(styled_line(&line, w, b.style, b.color));
+            }
+        }
+    }
+    out
+}
+
+/// A paragraph's shading behind its lines, the border round them and its rules above and below:
+/// the lines from `from` that belong to paragraph `pi`. `prev`: the paragraph before it, whose
+/// shading or border joins this one's when both are the same and ask for it (2026-12-27).
+fn decorate_para(cur: &mut FrameLayout, from: usize, pi: usize, pf: &ParaFmt, prev: Option<&ParaFmt>, cols: &[(f64, f64, f64, f64)]) {
     if pf.shading.is_none() && pf.rule_above.is_none() && pf.rule_below.is_none() && pf.border.is_none() {
         return;
     }
@@ -2670,36 +2786,98 @@ fn decorate_para(cur: &mut FrameLayout, from: usize, pi: usize, pf: &ParaFmt, co
     let col = cols.iter().find(|c| x_mid >= c.0 - 1.0 && x_mid <= c.1 + 1.0).copied().unwrap_or(cols[0]);
     let (c0, c1) = (col.0 + pf.left_indent, col.1 - pf.right_indent);
     let text_w = |l: &LLine| (l.carets.first().copied().unwrap_or(c0), l.carets.last().copied().unwrap_or(c1));
+    let top = lines.iter().map(|l| l.top).fold(f64::MAX, f64::min);
+    let bottom = lines.iter().map(|l| l.bottom).fold(f64::MIN, f64::max);
+    // The text's own width: from its leftmost line start to its rightmost line end.
+    let text_span = lines.iter().map(|l| text_w(l)).fold((f64::MAX, f64::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+    // What the rules need of the first and last lines (the lines are let go before the frame's
+    // drawing grows).
+    let (first_top, first_span, last_base, last_span) = (first.top, text_w(first), last.baseline, text_w(last));
+    drop(lines);
+    // The box of the paragraph before, this frame's, when it's right above (a new column or
+    // frame starts a box of its own).
+    let joined = |cur: &FrameLayout, kind: u8, rect: Rect| -> Option<usize> {
+        let k = cur.boxes.iter().rposition(|b| b.kind == kind && b.para + 1 == pi)?;
+        let b = &cur.boxes[k];
+        ((b.rect.x0 - rect.x0).abs() < 0.5 && (b.rect.x1 - rect.x1).abs() < 0.5 && b.rect.y1 <= rect.y0 + 0.5).then_some(k)
+    };
     if let Some(s) = &pf.shading {
-        let top = lines.iter().map(|l| l.top).fold(f64::MAX, f64::min);
-        let bottom = lines.iter().map(|l| l.bottom).fold(f64::MIN, f64::max);
-        cur.fills.push(Fill { rect: Rect::new(c0 - s.pad[3], top - s.pad[0], c1 + s.pad[1], bottom + s.pad[2]), color: s.color });
-    }
-    // The border round it: each side its own weight, over the shading.
-    if let Some(b) = &pf.border {
-        let top = lines.iter().map(|l| l.top).fold(f64::MAX, f64::min);
-        let bottom = lines.iter().map(|l| l.bottom).fold(f64::MIN, f64::max);
-        let r = Rect::new(c0 - b.pad[3], top - b.pad[0], c1 + b.pad[1], bottom + b.pad[2]);
-        let [wt, wr, wb, wl] = b.weight;
-        let sides = [
-            (wt, Rect::new(r.x0 - wl / 2.0, r.y0 - wt / 2.0, r.x1 + wr / 2.0, r.y0 + wt / 2.0)),
-            (wb, Rect::new(r.x0 - wl / 2.0, r.y1 - wb / 2.0, r.x1 + wr / 2.0, r.y1 + wb / 2.0)),
-            (wl, Rect::new(r.x0 - wl / 2.0, r.y0 - wt / 2.0, r.x0 + wl / 2.0, r.y1 + wb / 2.0)),
-            (wr, Rect::new(r.x1 - wr / 2.0, r.y0 - wt / 2.0, r.x1 + wr / 2.0, r.y1 + wb / 2.0)),
-        ];
-        for (w, rect) in sides {
-            if w > 0.0 {
-                cur.fills.push(Fill { rect, color: b.color });
+        let (x0, x1) = if s.text_width { text_span } else { (c0, c1) };
+        let rect = Rect::new(x0 - s.pad[3], top - s.pad[0], x1 + s.pad[1], bottom + s.pad[2]);
+        let same = s.merge && prev.and_then(|p| p.shading.as_ref()) == Some(s);
+        match joined(cur, 0, rect).filter(|_| same) {
+            Some(k) => {
+                // One colour behind both, the room between them too.
+                let b = &mut cur.boxes[k];
+                b.rect = Rect::new(b.rect.x0, b.rect.y0, b.rect.x1, rect.y1);
+                b.para = pi;
+                let (fill, r) = (b.fills.start, b.rect);
+                if let Some(f) = cur.fills.get_mut(fill) {
+                    f.rect = r;
+                }
+            }
+            None => {
+                cur.boxes.push(DecoBox { para: pi, kind: 0, rect, fills: cur.fills.len()..cur.fills.len() + 1 });
+                cur.fills.push(Fill { rect, color: s.color, radius: s.radius, path: None });
             }
         }
     }
+    // The border round it, over the shading.
+    if let Some(b) = &pf.border {
+        let (x0, x1) = if b.text_width { text_span } else { (c0, c1) };
+        let rect = Rect::new(x0 - b.pad[3], top - b.pad[0], x1 + b.pad[1], bottom + b.pad[2]);
+        let same = b.merge && prev.and_then(|p| p.border.as_ref()) == Some(b);
+        match joined(cur, 1, rect).filter(|_| same) {
+            Some(k) => {
+                // One border round both: the earlier one's lines drawn again round the two.
+                let union = {
+                    let bx = &mut cur.boxes[k];
+                    bx.rect = Rect::new(bx.rect.x0, bx.rect.y0, bx.rect.x1, rect.y1);
+                    bx.para = pi;
+                    bx.rect
+                };
+                let range = cur.boxes[k].fills.clone();
+                let lines = border_fills(union, b);
+                if lines.len() == range.len() {
+                    for (i, f) in range.zip(lines) {
+                        cur.fills[i] = f;
+                    }
+                }
+            }
+            None => {
+                let lines = border_fills(rect, b);
+                cur.boxes.push(DecoBox { para: pi, kind: 1, rect, fills: cur.fills.len()..cur.fills.len() + lines.len() });
+                cur.fills.extend(lines);
+            }
+        }
+    }
+    // The rules: unbroken ones as the text's lines are drawn; dashed, dotted and double ones
+    // as their own shapes.
+    let mut rule = |cur: &mut FrameLayout, r: &ParaRule, (x0, x1): (f64, f64), y: f64| {
+        let (x0, x1, w) = (x0 + r.left, x1 - r.right, r.weight.max(0.1));
+        match (r.style, r.style.double()) {
+            (LineKind::Solid, _) => cur.decos.push(Deco { x0, x1, y, thick: w, color: r.color }),
+            (_, Some((a, g, _))) => {
+                cur.decos.push(Deco { x0, x1, y, thick: (a * w).max(0.1), color: r.color });
+                cur.decos.push(Deco { x0, x1, y: y + (a + g) * w, thick: ((1.0 - a - g) * w).max(0.1), color: r.color });
+            }
+            (style, None) => {
+                let mut l = kurbo::BezPath::new();
+                l.move_to(Point::new(x0, y + w / 2.0));
+                l.line_to(Point::new(x1, y + w / 2.0));
+                if let Some(f) = styled_line(&l, w, style, r.color) {
+                    cur.fills.push(f);
+                }
+            }
+        }
+    };
     if let Some(r) = &pf.rule_above {
-        let (x0, x1) = if r.column { (c0, c1) } else { text_w(first) };
-        cur.decos.push(Deco { x0: x0 + r.left, x1: x1 - r.right, y: first.top - r.offset, thick: r.weight.max(0.1), color: r.color });
+        let span = if r.column { (c0, c1) } else { first_span };
+        rule(cur, r, span, first_top - r.offset);
     }
     if let Some(r) = &pf.rule_below {
-        let (x0, x1) = if r.column { (c0, c1) } else { text_w(last) };
-        cur.decos.push(Deco { x0: x0 + r.left, x1: x1 - r.right, y: last.baseline + r.offset, thick: r.weight.max(0.1), color: r.color });
+        let span = if r.column { (c0, c1) } else { last_span };
+        rule(cur, r, span, last_base + r.offset);
     }
 }
 

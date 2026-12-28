@@ -13,13 +13,17 @@ use crate::theme::Tip;
 /// the canvas shows through it, so the cards seem to float on it, and the
 /// page is fitted to the room between them.
 pub const GAP: f32 = 10.0;
-/// The options card and the Layers card are the same width.
+/// The Layers card's width.
 pub const CARD_W: f32 = 272.0;
+/// The options card's width, and its palettes' when they spring open: wider than Layers since
+/// 2026-12-27, so a row holds its name and two boxes of the same width as every other (the person
+/// said the options panel could be widened for it).
+pub const OPTIONS_W: f32 = 300.0;
 
-/// The width of the sidebar holding a card: the card, the gap towards the canvas and, when
-/// nothing else sits between it and the window's edge, the gap at that edge too.
-pub fn side_w(edge_gap: bool) -> f32 {
-    CARD_W + GAP + if edge_gap { GAP } else { 0.0 }
+/// The width of the sidebar holding a card `card_w` wide: the card, the gap towards the canvas
+/// and, when nothing else sits between it and the window's edge, the gap at that edge too.
+pub fn side_w(card_w: f32, edge_gap: bool) -> f32 {
+    card_w + GAP + if edge_gap { GAP } else { 0.0 }
 }
 
 /// The palettes that open from the Tools sidebar's strip, per mode.
@@ -153,7 +157,7 @@ impl App {
         // The card keeps the gap to the canvas on its right (the tools bar's own gap, or the
         // window's, is on its left).
         let m = ui.max_rect();
-        let card = Rect::from_min_max(egui::pos2(m.right() - GAP - CARD_W, m.top() + GAP), egui::pos2(m.right() - GAP, m.bottom() - GAP));
+        let card = Rect::from_min_max(egui::pos2(m.right() - GAP - OPTIONS_W, m.top() + GAP), egui::pos2(m.right() - GAP, m.bottom() - GAP));
         crate::theme::paint_card(ui, card, &pal);
         let full = card.shrink2(Vec2::new(2.0, 2.0));
         let y = full.top() + 2.0;
@@ -281,7 +285,7 @@ impl App {
         // up to the window's height: the whole palette shows, without scrolling when it fits.
         let fit_key = egui::Id::unique(("spring-content", id));
         let content_h = ctx.data(|d| d.get_temp::<f32>(fit_key)).unwrap_or(420.0);
-        let size = Vec2::new(CARD_W, (content_h + 44.0).min(ctx.content_rect().height() - 80.0).max(160.0));
+        let size = Vec2::new(OPTIONS_W, (content_h + 44.0).min(ctx.content_rect().height() - 80.0).max(160.0));
         // The options card is on the left: its palettes spring open to its right, over the canvas.
         let right_side = self.rail_rect.center().x > ctx.content_rect().center().x;
         let x = if right_side { self.rail_rect.left() - size.x - 10.0 } else { self.rail_rect.right() + 10.0 };

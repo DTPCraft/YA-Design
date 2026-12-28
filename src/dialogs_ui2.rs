@@ -18,10 +18,16 @@ impl App {
                 close = escape;
                 ui.vertical_centered(|ui| {
                     if let Some(t) = crate::icons::app_icon(ui.ctx(), 256) {
-                        ui.add(egui::Image::new((t.id(), Vec2::splat(96.0))));
+                        ui.add(egui::Image::new((t.id(), Vec2::splat(112.0))));
                     }
-                    ui.label(RichText::new("YA! Design").font(crate::theme::semibold(22.0)));
-                    ui.label(RichText::new(format!("Versión {}", env!("CARGO_PKG_VERSION"))).color(pal.muted));
+                    // The logotype under the icon, in proportion to it (asked for on 2026-12-27).
+                    if let Some((t, aspect)) = crate::icons::logo(ui.ctx(), 640) {
+                        let w = 200.0;
+                        ui.add(egui::Image::new((t.id(), Vec2::new(w, w / aspect))));
+                    } else {
+                        ui.label(RichText::new("YA! Design").font(crate::theme::semibold(22.0)));
+                    }
+                    ui.label(RichText::new(format!("Versión {}", crate::brand::version_label())).color(pal.muted));
                     ui.add_space(6.0);
                     ui.label("Draw, Form y Pixel en una sola app modular.");
                     ui.label(RichText::new("Iconos de interfaz: Lucide (licencia ISC).").small().color(pal.muted));

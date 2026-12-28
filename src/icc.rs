@@ -176,7 +176,69 @@ pub(crate) fn scan_dir(dir: &Path, any_name: bool) -> Vec<Profile> {
     v
 }
 
-/// Every profile installed (read once), sorted by name, one per name.
+/// The folders the applications installed on a Mac are in: each application (`.app`) there, and
+/// in the folders one level down (an application kept in a folder of its own).
+fn app_folders() -> Vec<PathBuf> {
+    let mut roots = vec![PathBuf::from("/Applications")];
+    if let Some(h) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(h).join("Applications"));
+    }
+    roots
+}
+
+/// The profiles that applications bring inside themselves (their bundle's Resources folder and the
+/// folders right inside it), as design applications do with the usual printing conditions
+/// (asked for on 2026-12-27: another application listed printing conditions this one didn't —
+/// they were in its own bundle, not installed in ColorSync). Translations, frameworks, plug-ins and
+/// other bundles inside an application aren't looked into.
+fn app_bundle_profiles(root: &Path, v: &mut Vec<Profile>) {
+    let Ok(rd) = std::fs::read_dir(root) else { return };
+    let mut entries: Vec<(PathBuf, bool)> = rd.flatten().map(|e| (e.path(), e.file_type().is_ok_and(|t| t.is_dir()))).collect();
+    entries.sort();
+    for (p, is_dir) in entries {
+        if !is_dir {
+            continue;
+        }
+        if p.extension().is_some_and(|x| x == "app") {
+            bundle_folder(&p.join("Contents/Resources"), 1, v);
+        } else {
+            // An application in a folder of its own (one level down only).
+            if let Ok(inner) = std::fs::read_dir(&p) {
+                let mut apps: Vec<PathBuf> = inner.flatten().map(|e| e.path()).filter(|q| q.extension().is_some_and(|x| x == "app")).collect();
+                apps.sort();
+                for app in apps {
+                    bundle_folder(&app.join("Contents/Resources"), 1, v);
+                }
+            }
+        }
+    }
+}
+
+/// The profiles in an application's Resources folder, and `levels` folders further down.
+fn bundle_folder(dir: &Path, levels: u32, v: &mut Vec<Profile>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<(PathBuf, bool)> = rd.flatten().map(|e| (e.path(), e.file_type().is_ok_and(|t| t.is_dir()))).collect();
+    entries.sort();
+    for (p, is_dir) in entries {
+        let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if is_dir {
+            if levels > 0 && !matches!(ext.as_str(), "lproj" | "bundle" | "framework" | "app" | "plugin" | "appex" | "xpc" | "nib" | "storyboardc" | "car" | "dSYM") {
+                bundle_folder(&p, levels - 1, v);
+            }
+            continue;
+        }
+        if (ext == "icc" || ext == "icm") && !v.iter().any(|x| x.path == p) {
+            if let Some(pr) = read(&p) {
+                if !v.iter().any(|x| x.name == pr.name) {
+                    v.push(pr);
+                }
+            }
+        }
+    }
+}
+
+/// Every profile installed (read once), sorted by name, one per name: the system's folders
+/// first, then (on a Mac) the ones applications bring with them.
 pub fn installed() -> &'static [Profile] {
     static ALL: OnceLock<Vec<Profile>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -184,9 +246,21 @@ pub fn installed() -> &'static [Profile] {
         for f in folders() {
             scan(&f.path, 0, f.depth, f.any_name, &mut v);
         }
+        if cfg!(target_os = "macos") {
+            for root in app_folders() {
+                app_bundle_profiles(&root, &mut v);
+            }
+        }
         v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         v
     })
+}
+
+/// The profiles the applications in `root` bring with them (for the checks).
+pub(crate) fn scan_apps(root: &Path) -> Vec<Profile> {
+    let mut v = vec![];
+    app_bundle_profiles(root, &mut v);
+    v
 }
 
 /// The CMYK printing conditions installed, the usual ones first (FOGRA, SWOP, GRACoL, Japan...).

@@ -138,34 +138,24 @@ impl App {
         let k = self.tab().map(|t| t.doc.unit.pts(t.doc.dpi)).unwrap_or(1.0);
         let u = format!(" {}", unit.short());
         let (mut dx, mut dy) = (p.dx / k, p.dy / k);
-        egui::Grid::new("dup-grid").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-            ui.label(RichText::new("Copias").size(12.0));
-            crate::theme::num_field!(ui, &mut p.count, 1..=500, ui.add(crate::units::Num::new(&mut p.count).range(1..=500).speed(0.1)));
-            ui.end_row();
-            ui.label(RichText::new("Mover").size(12.0));
-            ui.horizontal(|ui| {
-                crate::theme::num_field!(ui, &mut dx, ui.add(crate::units::Num::new(&mut dx).speed(0.5).max_decimals(2).prefix("X ").suffix(u.clone())));
-                crate::theme::num_field!(ui, &mut dy, ui.add(crate::units::Num::new(&mut dy).speed(0.5).max_decimals(2).prefix("Y ").suffix(u.clone())));
-            });
-            ui.end_row();
-            ui.label(RichText::new("Girar").size(12.0));
-            crate::theme::num_field!(ui, &mut p.turn, -360.0..=360.0, ui.add(crate::units::Num::new(&mut p.turn).range(-360.0..=360.0).speed(0.5).max_decimals(1).suffix("°")));
-            ui.end_row();
-            ui.label(RichText::new("Escalar").size(12.0));
-            crate::theme::num_field!(ui, &mut p.scale, 1.0..=1000.0, ui.add(crate::units::Num::new(&mut p.scale).range(1.0..=1000.0).speed(0.5).max_decimals(1).suffix(" %")));
-            ui.end_row();
-            ui.label(RichText::new("Inclinar").size(12.0));
-            crate::theme::num_field!(ui, &mut p.skew, -80.0..=80.0, ui.add(crate::units::Num::new(&mut p.skew).range(-80.0..=80.0).speed(0.5).max_decimals(1).suffix("°")));
-            ui.end_row();
-            ui.label(RichText::new("Reflejar").size(12.0));
+        // Each name at the left and its boxes at the right, as wide as every other (asked for on
+        // 2026-12-27: «Mover» no longer wider than the card's other fields).
+        use crate::theme::{box_combo, box_num, field_row, field_row_n, Tip};
+        field_row(ui, "Copias", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut p.count).range(1..=500).speed(0.1))));
+        field_row_n(ui, "Mover", 2, |ui| {
+            box_num(ui, |ui| ui.add(crate::units::Num::new(&mut dx).speed(0.5).max_decimals(2).prefix("X ").suffix(u.clone()))).tip("Cuánto se mueve cada copia a lo ancho");
+            box_num(ui, |ui| ui.add(crate::units::Num::new(&mut dy).speed(0.5).max_decimals(2).prefix("Y ").suffix(u.clone()))).tip("Cuánto se mueve cada copia a lo alto");
+        });
+        field_row(ui, "Girar", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut p.turn).range(-360.0..=360.0).speed(0.5).max_decimals(1).suffix("°"))));
+        field_row(ui, "Escalar", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut p.scale).range(1.0..=1000.0).speed(0.5).max_decimals(1).suffix(" %"))));
+        field_row(ui, "Inclinar", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut p.skew).range(-80.0..=80.0).speed(0.5).max_decimals(1).suffix("°"))));
+        field_row(ui, "Reflejar", |ui| {
             let names = ["Ninguna", "Horizontal", "Vertical"];
-            let w = ui.available_width().max(110.0);
-            crate::theme::combo("dup-flip").width(w).selected_text(names[(p.flip as usize).min(2)]).show_ui(ui, |ui| {
+            box_combo("dup-flip").selected_text(names[(p.flip as usize).min(2)]).show_ui(ui, |ui| {
                 for (i, n) in names.iter().enumerate() {
                     ui.selectable_value(&mut p.flip, i as _, *n);
                 }
             });
-            ui.end_row();
         });
         p.dx = dx * k;
         p.dy = dy * k;

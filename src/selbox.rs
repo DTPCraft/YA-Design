@@ -688,17 +688,22 @@ thread_local! {
 /// padlock, closed and white on the accent colour when on, open and outlined when off.
 fn aspect_lock_button(ui: &mut egui::Ui, pal: &crate::theme::Pal, w: f32, locked: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::click());
-    let p = ui.painter();
+    // No box round it: the panel's own colour behind it, and the padlock itself in the accent
+    // (the blue of the modes' buttons) while it's closed (asked for on 2026-12-27).
     let pressed = resp.is_pointer_button_down_on();
-    if locked {
-        let fill = if pressed { pal.accent.gamma_multiply(0.8) } else { pal.accent };
-        p.rect_filled(r, 6.0, fill);
+    let colour = if locked {
+        if pressed {
+            pal.accent.gamma_multiply(0.75)
+        } else {
+            pal.accent
+        }
+    } else if pressed || resp.hovered() {
+        pal.ink
     } else {
-        p.rect_filled(r, 6.0, if pressed { pal.sel } else if resp.hovered() { pal.hover } else { pal.field });
-        p.rect_stroke(r, 6.0, egui::Stroke::new(1.0, if resp.hovered() { pal.muted } else { pal.faint }), egui::StrokeKind::Inside);
-    }
+        pal.muted
+    };
     let icon = egui::Rect::from_center_size(r.center(), egui::vec2(16.0, 16.0));
-    crate::icons::paint(ui, if locked { "lock" } else { "lock-open" }, icon, if locked { egui::Color32::WHITE } else { pal.ink });
+    crate::icons::paint(ui, if locked { "lock" } else { "lock-open" }, icon, colour);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, locked, "Bloquear aspecto"));
     resp
 }

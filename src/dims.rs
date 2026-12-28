@@ -660,37 +660,30 @@ impl App {
         d.built = None;
         let (before, ink_before) = (d.clone(), ink);
         let w = ui.available_width();
+        // Each name at the left and its box at the right, as wide as every other (2026-12-27).
+        use crate::theme::{box_combo, box_num, field_row, BOX_H, BOX_W};
+        let _ = w;
         section(ui, &pal, "Cota", None, |ui| {
-            egui::Grid::new("dim-grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                ui.label("Tipo");
-                crate::theme::combo("dim-kind").width((w - 110.0).max(100.0)).selected_text(d.kind.name()).show_ui(ui, |ui| {
+            field_row(ui, "Tipo", |ui| {
+                box_combo("dim-kind").selected_text(d.kind.name()).show_ui(ui, |ui| {
                     for k in DimKind::ALL {
                         ui.selectable_value(&mut d.kind, k, k.name());
                     }
                 });
-                ui.end_row();
-                if d.kind != DimKind::Angular {
-                    ui.label("Unidades");
-                    crate::theme::combo("dim-unit").width((w - 110.0).max(100.0)).selected_text(d.unit.name()).show_ui(ui, |ui| {
+            });
+            if d.kind != DimKind::Angular {
+                field_row(ui, "Unidades", |ui| {
+                    box_combo("dim-unit").selected_text(d.unit.name()).show_ui(ui, |ui| {
                         for u in Unit::ALL {
                             ui.selectable_value(&mut d.unit, u, u.name());
                         }
                     });
-                    ui.end_row();
-                    ui.label("Escala 1:");
-                    num_field!(ui, &mut d.scale, 0.0001..=1000000.0, ui.add(crate::units::Num::new(&mut d.scale).range(0.0001..=1000000.0).speed(0.1).max_decimals(4)));
-                    ui.end_row();
-                }
-                ui.label("Decimales");
-                num_field!(ui, &mut d.precision, 0..=4, ui.add(crate::units::Num::new(&mut d.precision).range(0..=4)));
-                ui.end_row();
-                ui.label("Prefijo");
-                ui.add(egui::TextEdit::singleline(&mut d.prefix).desired_width((w - 110.0).max(80.0)));
-                ui.end_row();
-                ui.label("Sufijo");
-                ui.add(egui::TextEdit::singleline(&mut d.suffix).desired_width((w - 110.0).max(80.0)));
-                ui.end_row();
-            });
+                });
+                field_row(ui, "Escala 1:", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut d.scale).range(0.0001..=1000000.0).speed(0.1).max_decimals(4))));
+            }
+            field_row(ui, "Decimales", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut d.precision).range(0..=4))));
+            field_row(ui, "Prefijo", |ui| ui.add_sized([BOX_W, BOX_H], egui::TextEdit::singleline(&mut d.prefix).align(egui::Align2::LEFT_CENTER)));
+            field_row(ui, "Sufijo", |ui| ui.add_sized([BOX_W, BOX_H], egui::TextEdit::singleline(&mut d.suffix).align(egui::Align2::LEFT_CENTER)));
             if d.kind != DimKind::Angular {
                 crate::theme::checkbox(ui, &mut d.show_units, RichText::new("Mostrar unidades").size(12.0));
             }
@@ -704,33 +697,21 @@ impl App {
             });
         });
         section(ui, &pal, "Texto y líneas", None, |ui| {
-            ui.label(RichText::new("Texto").size(11.5).color(pal.muted));
-            segmented(ui, &pal, &mut d.text_pos, &[(0, "Encima"), (1, "En la línea"), (2, "Debajo")], ui.available_width());
-            egui::Grid::new("dim-grid2").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                ui.label("Tamaño");
-                num_field!(ui, &mut d.text_size, 2.0..=200.0, ui.add(crate::units::Num::new(&mut d.text_size).range(2.0..=200.0).speed(0.2).max_decimals(1).suffix(" pt")));
-                ui.end_row();
-                ui.label("Puntas");
+            // Where the text goes, as icons (asked for on 2026-12-27), at the right as the boxes.
+            field_row(ui, "Texto", |ui| crate::theme::icon_segmented(ui, &pal, &mut d.text_pos, &[(0, "dim-above", "Encima"), (1, "dim-on", "En la línea"), (2, "dim-below", "Debajo")], BOX_W));
+            field_row(ui, "Tamaño", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut d.text_size).range(2.0..=200.0).speed(0.2).max_decimals(1).suffix(" pt"))));
+            field_row(ui, "Puntas", |ui| {
                 let names = ["Flecha", "Flecha abierta", "Punto", "Marca", "Ninguna"];
-                crate::theme::combo("dim-arrows").width((w - 110.0).max(100.0)).selected_text(names[(d.arrows as usize).min(4)]).show_ui(ui, |ui| {
+                box_combo("dim-arrows").selected_text(names[(d.arrows as usize).min(4)]).show_ui(ui, |ui| {
                     for (i, n) in names.iter().enumerate() {
                         ui.selectable_value(&mut d.arrows, i as u8, *n);
                     }
                 });
-                ui.end_row();
-                ui.label("Grosor");
-                num_field!(ui, &mut d.line_w, 0.05..=20.0, ui.add(crate::units::Num::new(&mut d.line_w).range(0.05..=20.0).speed(0.05).max_decimals(2).suffix(" pt")));
-                ui.end_row();
-                ui.label("Separación");
-                num_field!(ui, &mut d.gap, 0.0..=100.0, ui.add(crate::units::Num::new(&mut d.gap).range(0.0..=100.0).speed(0.1).max_decimals(1).suffix(" pt"))).tip("Entre el objeto y las líneas de extensión");
-                ui.end_row();
-                ui.label("Prolongación");
-                num_field!(ui, &mut d.over, 0.0..=100.0, ui.add(crate::units::Num::new(&mut d.over).range(0.0..=100.0).speed(0.1).max_decimals(1).suffix(" pt"))).tip("Cuánto pasan las líneas de extensión de la línea de cota");
-                ui.end_row();
-                ui.label("Color");
-                crate::colorui::edit(ui, &mut ink);
-                ui.end_row();
             });
+            field_row(ui, "Grosor", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut d.line_w).range(0.05..=20.0).speed(0.05).max_decimals(2).suffix(" pt"))));
+            field_row(ui, "Separación", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut d.gap).range(0.0..=100.0).speed(0.1).max_decimals(1).suffix(" pt"))).tip("Entre el objeto y las líneas de extensión"));
+            field_row(ui, "Prolongación", |ui| box_num(ui, |ui| ui.add(crate::units::Num::new(&mut d.over).range(0.0..=100.0).speed(0.1).max_decimals(1).suffix(" pt"))).tip("Cuánto pasan las líneas de extensión de la línea de cota"));
+            field_row(ui, "Color", |ui| crate::colorui::edit(ui, &mut ink));
             ui.add(egui::Label::new(RichText::new(match d.kind {
                 DimKind::Angular => "Clic en el vértice, en un punto de cada lado y donde va el arco.",
                 DimKind::Segment => "Clic en un segmento de un objeto y donde va la línea.",

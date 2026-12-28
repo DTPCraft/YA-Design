@@ -1073,6 +1073,62 @@ Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
   algunas impresoras) y los que instalan los controladores de impresora en /Library/Printers. La
   ventana se dibuja en sRGB, así los colores se ven iguales en todos los monitores y modos.
 
+## Pedidos del 27 de diciembre de 2026, tercera tanda (hechos el mismo día)
+
+- Todas las cajas de las filas de opciones (números, listas, un campo con el chevron de su lista,
+  pozos de color) tienen el mismo ancho y alto y el mismo borde que las listas de la fuente, y van
+  alineadas a la derecha; el número y su chevron forman una sola caja. El estilo de la fuente se
+  alinea con las demás cajas. El panel de opciones es algo más ancho para que quepan dos cajas por
+  fila; en una paleta fijada en ese panel las filas de dos cajas se estrechan lo justo.
+- Los números se muestran sin decimales de más en toda la aplicación (100 %, no 100.0 %); al
+  escribir se siguen aceptando decimales y se muestran los que tenga el valor.
+- Carácter: Normal, Todo en mayúsculas, Versalitas y Todo en versalitas se ven como «Aa», «AA», una
+  A con una versalita y dos versalitas, cada uno con su ayuda.
+- Párrafo: los mismos cambios y sin la casilla «auto» del interlineado («Auto» está en su lista).
+  Las viñetas van en una cápsula del ancho de la tarjeta (antes se salían); el separador de los
+  números tiene su propia fila.
+- Chart y Graph: la herramienta Gráfico o Diagrama sigue elegida mientras se trabaja dentro del
+  gráfico o diagrama (también recién creado); un clic fuera pasa a Selección.
+- Chart: la tarjeta «Estilos» se quitó; sus estilos (con vista previa) van al principio de «Estilo»,
+  con una sola fila de colores. El orden sigue al de Graph: Gráfico, Estilo, Carácter, Párrafo,
+  Vista 3D, la parte elegida, lo propio de cada gráfico y Organizar.
+- «Vista 3D» se activa con la casilla de su propio título, en Chart igual que en Graph (ya no está en
+  «Estilo»).
+- macOS, perfiles ICC: también se listan los perfiles que traen dentro las aplicaciones instaladas
+  (por ejemplo FOGRA39, SWOP o Japan Color), como los ve otra aplicación de diseño instalada.
+
+## Pedidos del 27 de diciembre de 2026, cuarta tanda (hechos el mismo día)
+
+- Chart: nueve estilos nuevos (Elegante, Nórdico, Editorial, Medianoche, Joyas, Mediterráneo,
+  Aurora, Rosa y Fresco; dieciocho en total). «Colores» se llama «Temas», como en Graph, y hay
+  veinte temas armónicos, los mismos en Chart y en Graph (src/themes.rs).
+- «Vista 3D» (Chart y Graph): sin casilla en el título; al desplegarla, la casilla «Habilitar» da
+  acceso a sus opciones (atenuadas mientras está desmarcada).
+- «Posición y tamaño»: el candado sin recuadro, azul (el de los botones de modo) al bloquear; el
+  punto de referencia es el mismo selector que el anclaje del contenido en la configuración del
+  documento, sin recuadro. En los modos de color, «GRIS» en mayúsculas.
+- Efectos: «Opacidad» a la derecha; Uniforme, Lineal y Radial ocupan el ancho de la tarjeta; en
+  Sombra, «Desenfocar» completo con su caja a la derecha, y X, Y y la opacidad debajo de esos tres
+  botones.
+- Párrafo: las nueve alineaciones con sus iconos (izquierda, centro, derecha, justificar con la
+  última línea a la izquierda, centrada o a la derecha, justificar todas, hacia el lomo y lejos del
+  lomo). Filetes, sombreado y borde: estilo de línea (continua, punteada, discontinua, doble…),
+  esquinas redondeadas, ancho del texto o de la columna y unir con los párrafos vecinos.
+- Trazado: iconos de guion y hueco en «Editar los guiones»; Esquinas, Extremos y Posición como
+  iconos del mismo tamaño, a la derecha. «Guardar línea como pincel». Vista previa de «Varias
+  líneas» más alta.
+- Duplicación avanzada y Cotas: todas las cajas a la derecha; Cotas con iconos para Encima, En la
+  línea y Debajo. Los pozos de color miden lo mismo que las muestras de la paleta Color.
+- Selección – nodos: «Crear contornos / Editar nodos». «Crear contornos» convierte el motivo a lo
+  largo del trazado en objetos editables.
+- Exportar a AI, CDR, CMX, SVG y los demás formatos vectoriales: todo salvo el texto de párrafo
+  sale en contornos, para que otras aplicaciones lo lean igual.
+- Stitch: el hilo con sus cabos y la torsión marcada en claro y oscuro, más realista.
+- Iconos nuevos (los dibujos de la persona): el de la app sobre la placa redondeada de macOS con su
+  sombra, como el de YA! Font, igual en todos los sistemas; el de los documentos; y el logotipo
+  debajo del icono en «Acerca de». Las versiones se numeran desde Alfa 1.0.0 (compilación 1), y
+  después Beta, Release Candidate y la versión final (brand.rs: STAGE y BUILD).
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en
