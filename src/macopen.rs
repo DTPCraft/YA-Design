@@ -176,8 +176,8 @@ pub fn selftest_checks() -> Vec<(String, bool)> {
     let icon = crate::icons::rasterize(&svg, 256);
     let drawn = icon.as_ref().is_some_and(|pm| {
         let at = |x: u32, y: u32| pm.pixel(x, y).map(|p| p.alpha()).unwrap_or(0);
-        // The person's drawing (2026-12-27): nothing in the corner, the page's white, its violet
-        // outline and nib, and the green flower.
+        // The person's drawing (the new set of 2026-12-28): nothing in the corner, the page's
+        // white, its violet outline, letters and nib (#5A5696), and the green flower (#38AF74).
         let (mut white, mut violet, mut green) = (0, 0, 0);
         for p in pm.pixels() {
             let c = p.demultiply();
@@ -187,9 +187,9 @@ pub fn selftest_checks() -> Vec<(String, bool)> {
             }
             if r > 240 && g > 240 && b > 240 {
                 white += 1;
-            } else if b - g > 60 && r - g > 20 {
+            } else if b - g > 40 && b - r > 40 {
                 violet += 1;
-            } else if g - r > 60 && g - b > 60 {
+            } else if g - r > 60 && g - b > 40 {
                 green += 1;
             }
         }

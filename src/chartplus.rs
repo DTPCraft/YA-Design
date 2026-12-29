@@ -404,7 +404,8 @@ impl App {
                 egui::Image::new((tex.id(), size)).corner_radius(4).paint_at(ui, r);
             }
             ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(0.5, pal.line), egui::StrokeKind::Inside);
-            if ui.button("Quitar").tip("Quita la imagen del área").clicked() {
+            // «Eliminar» as the bin's icon, blue under the pointer and while pressed (2026-12-28).
+            if crate::theme::bare_icon(ui, &pal, "trash-2", false, "Eliminar la imagen del área").clicked() {
                 *fill = None;
                 changed = true;
             }

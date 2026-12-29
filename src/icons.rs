@@ -10,10 +10,15 @@ use std::collections::HashMap;
 
 include!(concat!(env!("OUT_DIR"), "/icons_table.rs"));
 
+/// The app icon, light and dark: the person's drawing on the tile YA! Font's icon uses, to its
+/// specification (app/target/iconos-ya/make.py writes them from the drawings in «YA! Iconos»).
+/// The drawing itself is the group `<g id="dibujo"`.
 pub const APP_ICON_SVG: &str = include_str!("../assets/yadesign-icon.svg");
-/// The drawing of the document icon (a page with a folded corner); `@APP_ICON@` stands where the
-/// app's own icon goes (see `document_icon_svg`).
+pub const APP_ICON_DARK_SVG: &str = include_str!("../assets/yadesign-icon-dark.svg");
+/// The drawing of the document icon (a page with a folded corner), light and dark; `@APP_ICON@`
+/// would stand where the app's own icon goes (see `document_icon_svg`).
 const DOCUMENT_ICON_SVG: &str = include_str!("../assets/yadesign-document-icon.svg");
+const DOCUMENT_ICON_DARK_SVG: &str = include_str!("../assets/yadesign-document-icon-dark.svg");
 
 thread_local! {
     static CACHE: RefCell<HashMap<(String, u32), Option<TextureHandle>>> = RefCell::new(HashMap::new());
@@ -88,6 +93,10 @@ pub(crate) const UI_ICONS: &[(&str, &str)] = &[
     // Two facing pages: the lines towards the spine between them, or away from it.
     ("text-to-spine", pack_icon!("<path d=\"M12 3v18\" stroke-width=\"1.2\"/>", "<path d=\"M3 7h7M5 11h5M3 15h7M7 19h3M14 7h7M14 11h5M14 15h7M14 19h3\"/>")),
     ("text-from-spine", pack_icon!("<path d=\"M12 3v18\" stroke-width=\"1.2\"/>", "<path d=\"M3 7h7M3 11h5M3 15h7M3 19h3M14 7h7M16 11h5M14 15h7M18 19h3\"/>")),
+    // Solid padlocks (2026-12-28: easier to see), closed and open: the body filled, the shackle a
+    // thick line.
+    ("lock-solid", pack_icon!("<path d=\"M7.5 11V7.5a4.5 4.5 0 0 1 9 0V11\" stroke-width=\"2.6\"/>", "<rect x=\"4.5\" y=\"10.5\" width=\"15\" height=\"11\" rx=\"2.2\" fill=\"currentColor\" stroke=\"none\"/>")),
+    ("lock-open-solid", pack_icon!("<path d=\"M7.5 11V7.5a4.5 4.5 0 0 1 8.7-1.6\" stroke-width=\"2.6\"/>", "<rect x=\"4.5\" y=\"10.5\" width=\"15\" height=\"11\" rx=\"2.2\" fill=\"currentColor\" stroke=\"none\"/>")),
 ];
 
 fn svg_source(name: &str) -> Option<String> {
@@ -316,11 +325,13 @@ pub fn paint_with(p: &egui::Painter, ctx: &egui::Context, name: &str, rect: Rect
 /// YA! Design's logotype (the person's drawing).
 pub const LOGO_SVG: &str = include_str!("../assets/yadesign-logo.svg");
 
-/// The logotype as a texture `px` pixels wide, and its width over its height.
-pub fn logo(ctx: &egui::Context, px: u32) -> Option<(TextureHandle, f32)> {
-    let key = ("__logo".to_string(), px);
+/// The logotype as a texture `px` pixels wide, and its width over its height; in the dark look its
+/// violet lighter, as the dark icon's, so it reads on dark backgrounds.
+pub fn logo(ctx: &egui::Context, px: u32, dark: bool) -> Option<(TextureHandle, f32)> {
+    let key = (if dark { "__logo_dark" } else { "__logo" }.to_string(), px);
     let opt = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_str(LOGO_SVG, &opt).ok()?;
+    let svg = if dark { std::borrow::Cow::Owned(LOGO_SVG.replace("fill:#5a5696", "fill:#A6A1EC")) } else { std::borrow::Cow::Borrowed(LOGO_SVG) };
+    let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
     let size = tree.size();
     let aspect = size.width() / size.height().max(1.0);
     if let Some(t) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
@@ -331,21 +342,26 @@ pub fn logo(ctx: &egui::Context, px: u32) -> Option<(TextureHandle, f32)> {
         let k = px as f32 / size.width();
         resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
         let img = egui::ColorImage::from_rgba_premultiplied([px as usize, h as usize], pm.data());
-        ctx.load_texture("yadesign-logo", img, egui::TextureOptions::LINEAR)
+        ctx.load_texture(if dark { "yadesign-logo-dark" } else { "yadesign-logo" }, img, egui::TextureOptions::LINEAR)
     });
     CACHE.with(|c| c.borrow_mut().insert(key, made.clone()));
     made.map(|t| (t, aspect))
 }
 
-/// YA! Design's icon as a texture (About window, start screen).
-pub fn app_icon(ctx: &egui::Context, px: u32) -> Option<TextureHandle> {
-    let key = ("__app".to_string(), px);
+/// The app icon's drawing, light or dark (YA! Font's dark plate, the drawing's violet light).
+pub fn app_icon_svg(dark: bool) -> std::borrow::Cow<'static, str> {
+    std::borrow::Cow::Borrowed(if dark { APP_ICON_DARK_SVG } else { APP_ICON_SVG })
+}
+
+/// YA! Design's icon as a texture (About window, start screen), dark in the dark look.
+pub fn app_icon(ctx: &egui::Context, px: u32, dark: bool) -> Option<TextureHandle> {
+    let key = (if dark { "__app_dark" } else { "__app" }.to_string(), px);
     if let Some(t) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return t;
     }
-    let made = rasterize(APP_ICON_SVG, px).map(|pm| {
+    let made = rasterize(&app_icon_svg(dark), px).map(|pm| {
         let img = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pm.data());
-        ctx.load_texture("yadesign-icon", img, egui::TextureOptions::LINEAR)
+        ctx.load_texture(if dark { "yadesign-icon-dark" } else { "yadesign-icon" }, img, egui::TextureOptions::LINEAR)
     });
     CACHE.with(|c| c.borrow_mut().insert(key, made.clone()));
     made
@@ -361,23 +377,19 @@ fn icon_png(px: u32) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The document icon's drawing: a page with a folded corner carrying the app's own icon (the
-/// drawing of yadesign-icon.svg, put in place of `@APP_ICON@`).
+/// The document icon's drawing (light): a page with a folded corner, «PDF», the nib and the flower
+/// (an `@APP_ICON@` in it would take the app icon's drawing).
 pub fn document_icon_svg() -> String {
-    let inner = APP_ICON_SVG.split_once('>').map(|(_, rest)| rest).unwrap_or("");
-    let inner = inner.rsplit_once("</svg>").map(|(body, _)| body).unwrap_or(inner);
-    DOCUMENT_ICON_SVG.replace("@APP_ICON@", inner)
+    document_icon_svg_for(false)
 }
 
-/// The document icon as PNG bytes, `px` wide.
-fn document_icon_png(px: u32) -> Result<Vec<u8>, String> {
-    use image::ImageEncoder as _;
-    let pm = rasterize(&document_icon_svg(), px).ok_or("no se pudo dibujar el icono de los documentos")?;
-    let rgba = pm.take_demultiplied();
-    let mut out = vec![];
-    image::codecs::png::PngEncoder::new(&mut out).write_image(&rgba, px, px, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
-    Ok(out)
+/// The document icon's drawing, light or dark (the page dark, its violet light).
+pub fn document_icon_svg_for(dark: bool) -> String {
+    let inner = APP_ICON_SVG.split_once('>').map(|(_, rest)| rest).unwrap_or("");
+    let inner = inner.rsplit_once("</svg>").map(|(body, _)| body).unwrap_or(inner);
+    (if dark { DOCUMENT_ICON_DARK_SVG } else { DOCUMENT_ICON_SVG }).replace("@APP_ICON@", inner)
 }
+
 
 /// The Mac's .icns, written here because `iconutil` refuses every icon set on macOS 26: one PNG
 /// (made by `png` for a width in pixels) per size, each under the code the Mac reads it by (16 to
@@ -396,41 +408,243 @@ fn icns_of(png: impl Fn(u32) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, Stri
     Ok(icns)
 }
 
-/// The icon for iPhone and iPad: the same drawing filling the whole square, because iOS rounds
-/// the corners itself and shows transparent pixels as black.
-fn ios_icon_svg() -> String {
-    APP_ICON_SVG.replacen(r#"viewBox="0 0 1024 1024""#, r#"viewBox="100 100 824 824""#, 1).replacen(r#"rx="186""#, r#"rx="0""#, 1)
+/// The icon for iPhone and iPad (light or dark): the tile's colour filling the whole square with
+/// the drawing on it as on the tile, because iOS rounds the corners itself and shows transparent
+/// pixels as black (the tile's own rounded corners left black slivers at its corners).
+fn ios_icon_svg(dark: bool) -> String {
+    let svg = app_icon_svg(dark);
+    let defs = match (svg.find("<defs>"), svg.find("</defs>")) {
+        (Some(a), Some(b)) => &svg[a..b + "</defs>".len()],
+        _ => "",
+    };
+    format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"100 100 824 824\">{defs}<rect x=\"100\" y=\"100\" width=\"824\" height=\"824\" fill=\"url(#placa)\"/>{}</svg>\n", drawing_group(&svg))
+}
+
+/// The drawing's own group in an app icon's SVG (`<g id="dibujo"` to the end).
+fn drawing_group(svg: &str) -> &str {
+    let start = svg.find("<g id=\"dibujo\"").unwrap_or(0);
+    let end = svg.rfind("</svg>").unwrap_or(svg.len());
+    svg[start..end].trim_end()
 }
 
 /// The iPhone and iPad icon's pixels, `px` wide, without transparency (red, green, blue).
-fn ios_icon_rgb(px: u32) -> Result<Vec<u8>, String> {
-    let rgba = rasterize(&ios_icon_svg(), px).ok_or("no se pudo dibujar el icono")?.take_demultiplied();
+fn ios_icon_rgb(px: u32, dark: bool) -> Result<Vec<u8>, String> {
+    let rgba = rasterize(&ios_icon_svg(dark), px).ok_or("no se pudo dibujar el icono")?.take_demultiplied();
     Ok(rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect())
 }
 
-/// The app's icon at every size the installers use (`--write-icons <folder>`):
-/// `yadesign-<n>.png` from 16 to 1024 pixels (Linux's icon theme), `yadesign.icns` (the Mac),
-/// `yadesign.ico` from 16 to 256 (Windows: the small sizes as 32-bit bitmaps, which every
-/// Windows tool reads, and 256 as PNG), `yadesign-document.icns` (the Mac's icon for YA! Design's
-/// documents) and `yadesign-ios-1024.png` (iPhone and iPad: kept as
-/// packaging/ipados/AppIcon-1024.png, since GitHub's iOS build has no YA! Design to draw it).
+/// The Android launcher icon's sizes: its folder under res/ and its width in pixels.
+pub const ANDROID_ICONS: [(&str, u32); 5] = [("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)];
+
+/// The sizes of the icon theme on Linux (every view of the file managers and menus: lists, icons
+/// small to huge; the drawing itself, scalable, for the rest).
+pub const LINUX_SIZES: [u32; 11] = [16, 22, 24, 32, 48, 64, 96, 128, 256, 512, 1024];
+
+/// The sizes in the Windows .ico files: Explorer's views (details, lists, small to extra-large
+/// icons, tiles) at every screen scale from 100 to 400 %.
+pub const ICO_SIZES: [u32; 15] = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256];
+
+/// The colour behind the drawing where Android draws the tile itself (its adaptive icon), by day
+/// and by night, as YA! Font's.
+pub const ANDROID_BACKGROUND: &str = "#FFFFFF";
+pub const ANDROID_BACKGROUND_NIGHT: &str = "#1C1C1E";
+
+/// A drawing in one colour (Android's themed icons tint it): its white parts left open, every
+/// other fill and line white.
+fn one_colour(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(i) = rest.find('#') {
+        let (head, tail) = rest.split_at(i);
+        out.push_str(head);
+        let hex: String = tail[1..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+        let paint = ["fill:", "fill=\"", "stroke:", "stroke=\""].iter().any(|p| head.ends_with(p));
+        if paint && (hex.len() == 6 || hex.len() == 3) {
+            let white = hex.eq_ignore_ascii_case("FFFFFF") || hex.eq_ignore_ascii_case("FFF");
+            out.push_str(if white { "none" } else { "#FFFFFF" });
+        } else {
+            out.push('#');
+            out.push_str(&hex);
+        }
+        rest = &tail[1 + hex.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The app icon's drawing alone (light or dark), without its tile and shadow, on a 1024 canvas,
+/// the tile's 824 mapped to `tile` units round the centre.
+fn icon_drawing_svg(tile: f64, mono: bool, dark: bool) -> String {
+    let mut drawing = drawing_group(&app_icon_svg(dark)).to_string();
+    if mono {
+        drawing = one_colour(&drawing);
+    }
+    let k = tile / 824.0;
+    format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\"><g transform=\"translate(512 512) scale({k:.6}) translate(-512 -512)\">{drawing}</g></svg>\n")
+}
+
+/// The layered icon (Icon Composer's .icon, asked for on 2026-12-28): macOS and iOS 26 draw its
+/// tile and light, and make its dark, tinted and clear looks by themselves. Its drawing layer is
+/// the app icon's drawing filling the canvas as the tile did.
+pub fn layered_icon_drawing() -> String {
+    icon_drawing_svg(1024.0, false, false)
+}
+
+/// The layered icon's description (icon.json): the light plate of YA! Font's tile (#F6F6F8 to
+/// #E4E4E8), one layer (the drawing) with a soft shadow, for every square icon (Mac, iPhone, iPad).
+pub const LAYERED_ICON_JSON: &str = r#"{
+  "fill" : {
+    "linear-gradient" : [
+      "srgb:0.96471,0.96471,0.97255,1.00000",
+      "srgb:0.89412,0.89412,0.90980,1.00000"
+    ]
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "dibujo.svg",
+          "name" : "dibujo"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}
+"#;
+
+/// Android's adaptive icon (its launcher masks it to its own shape) with its monochrome layer for
+/// themed icons, which follow the light and dark themes (Android 13 and later).
+pub const ANDROID_ADAPTIVE_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
+</adaptive-icon>
+"#;
+
+/// The adaptive icon's background colour (by night: the dark one), as an Android resource.
+pub fn android_background_xml(night: bool) -> String {
+    let c = if night { ANDROID_BACKGROUND_NIGHT } else { ANDROID_BACKGROUND };
+    format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">{c}</color>\n</resources>\n")
+}
+
+/// How big the tile is on an adaptive icon's layer (dp of its 108): the launcher shows the middle
+/// 72 (as the tile is shown elsewhere) and keeps a circle of 66 whole, which the drawing stays in.
+const ANDROID_TILE_DP: f64 = 72.0;
+
+/// An adaptive icon's layer, `px` wide: the drawing as on the tile (by night, the dark drawing).
+fn android_layer_png(px: u32, mono: bool, night: bool) -> Result<Vec<u8>, String> {
+    png_of_svg(&icon_drawing_svg(1024.0 * ANDROID_TILE_DP / 108.0, mono, night), px)
+}
+
+/// Any drawing as PNG bytes, `px` wide.
+fn png_of_svg(svg: &str, px: u32) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder as _;
+    let rgba = rasterize(svg, px).ok_or("no se pudo dibujar el icono")?.take_demultiplied();
+    let mut out = vec![];
+    image::codecs::png::PngEncoder::new(&mut out).write_image(&rgba, px, px, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// The app's and its documents' icons at every size the installers use (`--write-icons
+/// <folder>`), for every system and every view of its files (the documents' ones, the sizes of
+/// every view and the dark looks asked for on 2026-12-28):
+/// - Linux: `yadesign-<n>.png` and `yadesign-document-<n>.png` at `LINUX_SIZES` (the icon theme's
+///   apps and mimetypes, for .presscraft files), and `yadesign.svg` and `yadesign-document.svg`
+///   (scalable, for any other size);
+/// - Windows: `yadesign.ico` and `yadesign-document.ico` at `ICO_SIZES` (up to 48 as 32-bit
+///   bitmaps, which every Windows tool reads, the larger ones as PNG); the first is also kept as
+///   assets/yadesign.ico, which build.rs puts inside YADesign.exe;
+/// - the Mac: `yadesign.icns` and `yadesign-document.icns` (16 to 512 points, 1× and 2×), and
+///   `YADesign.icon` (layered: macOS 26 makes its dark, tinted and clear looks from it; kept as
+///   assets/YADesign.icon);
+/// - iPhone and iPad: `yadesign-ios-1024.png`, `yadesign-ios-dark-1024.png` (the dark look of
+///   iOS 18 and later) and `yadesign-document-1024.png` (kept as packaging/ipados/AppIcon-1024.png,
+///   AppIcon-Dark-1024.png and DocumentIcon-1024.png, since GitHub's iOS build has no YA! Design
+///   to draw them), and the same layered icon for iOS 26's dark and tinted looks;
+/// - every system, as YA! Font's: the same files dark (`yadesign-dark…` and
+///   `yadesign-document-dark…`: PNG at every size, .ico, .icns and .svg); the window's and the
+///   Dock's icon while YA! Design runs follow the system's look with them;
+/// - Android: `android/<mipmap-…>/ic_launcher.png` (older launchers), the adaptive icon's
+///   foreground and monochrome layers (`ic_launcher_foreground.png`, `ic_launcher_monochrome.png`),
+///   their night versions (`android/mipmap-night-…`, the dark drawing and launcher icon, and the
+///   dark background in `android/values-night`), `android/mipmap-anydpi-v26/ic_launcher.xml` and
+///   `android/values/ic_launcher_background.xml` (all kept in mobile/res, for the same reason).
 pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     use image::ImageEncoder as _;
+    let write = |p: std::path::PathBuf, bytes: &[u8]| -> Result<(), String> {
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(p, bytes).map_err(|e| e.to_string())
+    };
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    for px in [16, 32, 48, 64, 128, 256, 512, 1024] {
-        std::fs::write(dir.join(format!("yadesign-{px}.png")), icon_png(px)?).map_err(|e| e.to_string())?;
+    // Light and dark: the app's and the documents' icons at every size, .ico, .icns and .svg.
+    for dark in [false, true] {
+        let suffix = if dark { "-dark" } else { "" };
+        let app = app_icon_svg(dark);
+        let doc = document_icon_svg_for(dark);
+        for px in LINUX_SIZES {
+            write(dir.join(format!("yadesign{suffix}-{px}.png")), &png_of_svg(&app, px)?)?;
+            write(dir.join(format!("yadesign-document{suffix}-{px}.png")), &png_of_svg(&doc, px)?)?;
+        }
+        write(dir.join(format!("yadesign{suffix}.svg")), app.as_bytes())?;
+        write(dir.join(format!("yadesign-document{suffix}.svg")), doc.as_bytes())?;
+        write(dir.join(format!("yadesign{suffix}.ico")), &ico_of(&app)?)?;
+        write(dir.join(format!("yadesign-document{suffix}.ico")), &ico_of(&doc)?)?;
+        // The Mac's .icns (the app's, and the one the Finder shows for its documents).
+        write(dir.join(format!("yadesign{suffix}.icns")), &icns_of(|px| png_of_svg(&app, px))?)?;
+        write(dir.join(format!("yadesign-document{suffix}.icns")), &icns_of(|px| png_of_svg(&doc, px))?)?;
     }
-    let mut ios = vec![];
-    image::codecs::png::PngEncoder::new(&mut ios).write_image(&ios_icon_rgb(1024)?, 1024, 1024, image::ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("yadesign-ios-1024.png"), ios).map_err(|e| e.to_string())?;
-    let sizes = [16u32, 24, 32, 48, 64, 128, 256];
+    // iPhone and iPad: the light icon, and the dark one (iOS 18 and later, in the dark look).
+    for (dark, name) in [(false, "yadesign-ios-1024.png"), (true, "yadesign-ios-dark-1024.png")] {
+        let mut ios = vec![];
+        image::codecs::png::PngEncoder::new(&mut ios).write_image(&ios_icon_rgb(1024, dark)?, 1024, 1024, image::ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
+        write(dir.join(name), &ios)?;
+    }
+    // The layered icon (light, dark, tinted and clear on macOS and iOS 26).
+    write(dir.join("YADesign.icon").join("icon.json"), LAYERED_ICON_JSON.as_bytes())?;
+    write(dir.join("YADesign.icon").join("Assets").join("dibujo.svg"), layered_icon_drawing().as_bytes())?;
+    // Android: the launcher icon at every density, and the adaptive one with its themed layer, by
+    // day and by night.
+    let android = dir.join("android");
+    for (folder, px) in ANDROID_ICONS {
+        // The layers are 108 dp to the icon's 48.
+        let layer = px * 108 / 48;
+        let night = folder.replacen("mipmap-", "mipmap-night-", 1);
+        write(android.join(folder).join("ic_launcher.png"), &icon_png(px)?)?;
+        write(android.join(folder).join("ic_launcher_foreground.png"), &android_layer_png(layer, false, false)?)?;
+        write(android.join(folder).join("ic_launcher_monochrome.png"), &android_layer_png(layer, true, false)?)?;
+        write(android.join(&night).join("ic_launcher.png"), &png_of_svg(&app_icon_svg(true), px)?)?;
+        write(android.join(&night).join("ic_launcher_foreground.png"), &android_layer_png(layer, false, true)?)?;
+    }
+    write(android.join("mipmap-anydpi-v26").join("ic_launcher.xml"), ANDROID_ADAPTIVE_XML.as_bytes())?;
+    write(android.join("values").join("ic_launcher_background.xml"), android_background_xml(false).as_bytes())?;
+    write(android.join("values-night").join("ic_launcher_background.xml"), android_background_xml(true).as_bytes())
+}
+
+/// A Windows .ico of `svg` at `ICO_SIZES`: up to 48 pixels as 32-bit bitmaps (which every
+/// Windows tool reads), the larger sizes as PNG.
+fn ico_of(svg: &str) -> Result<Vec<u8>, String> {
+    let sizes = ICO_SIZES;
     let mut images: Vec<Vec<u8>> = vec![];
     for &px in &sizes {
-        if px == 256 {
-            images.push(icon_png(px)?);
+        if px > 48 {
+            images.push(png_of_svg(svg, px)?);
             continue;
         }
-        let rgba = rasterize(APP_ICON_SVG, px).ok_or("no se pudo dibujar el icono")?.take_demultiplied();
+        let rgba = rasterize(svg, px).ok_or("no se pudo dibujar el icono")?.take_demultiplied();
         // BITMAPINFOHEADER (the height counts the colour rows and the mask's), the pixels in BGRA
         // from the bottom row up, then the 1-bit mask (empty: the alpha channel says it all).
         let mask_row = px.div_ceil(32) * 4;
@@ -469,33 +683,138 @@ pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     for data in &images {
         ico.extend(data);
     }
-    std::fs::write(dir.join("yadesign.ico"), ico).map_err(|e| e.to_string())?;
-    // The Mac's .icns (the app's, and the one the Finder shows for its documents).
-    std::fs::write(dir.join("yadesign.icns"), icns_of(icon_png)?).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("yadesign-document.icns"), icns_of(document_icon_png)?).map_err(|e| e.to_string())
+    Ok(ico)
 }
 
-/// The window icon (straight RGBA).
-pub fn window_icon() -> egui::IconData {
-    match rasterize(APP_ICON_SVG, 256) {
-        Some(pm) => egui::IconData { rgba: pm.take_demultiplied(), width: 256, height: 256 },
+/// The window icon (straight RGBA), light or dark (the taskbar's and the window's when the system
+/// is dark, 2026-12-28), at 512 pixels as YA! Font's.
+pub fn window_icon(dark: bool) -> egui::IconData {
+    match rasterize(&app_icon_svg(dark), 512) {
+        Some(pm) => egui::IconData { rgba: pm.take_demultiplied(), width: 512, height: 512 },
         None => egui::IconData::default(),
+    }
+}
+
+/// The Mac: the Dock's icon while YA! Design runs, light or dark as the system's look (as YA!
+/// Font's: NSApp's application icon image; eframe sets it once at start). The picture goes as TIFF
+/// (an image made from PNG data can load a stray libpng on some macOS versions). Main thread only.
+#[cfg(target_os = "macos")]
+pub fn set_dock_icon(dark: bool) {
+    use std::ffi::{c_char, c_void};
+    // (The same declarations as src/maccolor.rs's.)
+    type Id = *mut c_void;
+    type Sel = *const c_void;
+    #[link(name = "objc", kind = "dylib")]
+    extern "C" {
+        fn sel_registerName(name: *const c_char) -> Sel;
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn objc_msgSend();
+    }
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {}
+    let Some(pm) = rasterize(&app_icon_svg(dark), 512) else { return };
+    let rgba = pm.take_demultiplied();
+    let Some(img) = image::RgbaImage::from_raw(512, 512, rgba) else { return };
+    let mut tiff = std::io::Cursor::new(Vec::new());
+    if img.write_to(&mut tiff, image::ImageFormat::Tiff).is_err() {
+        return;
+    }
+    let tiff = tiff.into_inner();
+    unsafe {
+        let send_cls_data: unsafe extern "C" fn(Id, Sel, *const c_void, usize) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let send_id: unsafe extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let send_with: unsafe extern "C" fn(Id, Sel, Id) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let send_set: unsafe extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let (data_cls, image_cls, app_cls) = (objc_getClass(c"NSData".as_ptr()), objc_getClass(c"NSImage".as_ptr()), objc_getClass(c"NSApplication".as_ptr()));
+        if data_cls.is_null() || image_cls.is_null() || app_cls.is_null() {
+            return;
+        }
+        let data = send_cls_data(data_cls, sel_registerName(c"dataWithBytes:length:".as_ptr()), tiff.as_ptr() as *const c_void, tiff.len());
+        if data.is_null() {
+            return;
+        }
+        let alloc = send_id(image_cls, sel_registerName(c"alloc".as_ptr()));
+        let image = send_with(alloc, sel_registerName(c"initWithData:".as_ptr()), data);
+        let app = send_id(app_cls, sel_registerName(c"sharedApplication".as_ptr()));
+        if !image.is_null() && !app.is_null() {
+            send_set(app, sel_registerName(c"setApplicationIconImage:".as_ptr()), image);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    /// packaging/ipados/AppIcon-1024.png (the iPhone and iPad icon) is the app's current icon.
-    /// After changing assets/yadesign-icon.svg, write it again: `YADesign --write-icons
-    /// <carpeta>` and copy its yadesign-ios-1024.png there.
+    /// packaging/ipados/AppIcon-1024.png and AppIcon-Dark-1024.png (the iPhone and iPad icon,
+    /// light and dark) are the app's current icon. After changing assets/yadesign-icon.svg, write
+    /// them again: `YADesign --write-icons <carpeta>` and copy its yadesign-ios-1024.png and
+    /// yadesign-ios-dark-1024.png there.
     #[test]
     fn ios_icon_is_the_current_one() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/ipados/AppIcon-1024.png");
-        let kept = image::open(&path).expect("packaging/ipados/AppIcon-1024.png").to_rgb8();
-        assert_eq!(kept.dimensions(), (1024, 1024));
-        let now = super::ios_icon_rgb(1024).unwrap();
-        let diff: u64 = kept.as_raw().iter().zip(&now).map(|(a, b)| a.abs_diff(*b) as u64).sum();
-        let mean = diff as f64 / now.len() as f64;
-        assert!(mean < 0.5, "packaging/ipados/AppIcon-1024.png no es el icono actual (diferencia media {mean:.2}): escríbelo otra vez con --write-icons");
+        for (dark, file) in [(false, "packaging/ipados/AppIcon-1024.png"), (true, "packaging/ipados/AppIcon-Dark-1024.png")] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+            let kept = image::open(&path).expect(file).to_rgb8();
+            assert_eq!(kept.dimensions(), (1024, 1024));
+            let now = super::ios_icon_rgb(1024, dark).unwrap();
+            let diff: u64 = kept.as_raw().iter().zip(&now).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+            let mean = diff as f64 / now.len() as f64;
+            assert!(mean < 0.5, "{file} no es el icono actual (diferencia media {mean:.2}): escríbelo otra vez con --write-icons");
+            // Nothing black in its corners (iOS rounds them itself).
+            assert!(now[..3].iter().all(|v| *v > 20), "{file}: la esquina no debe quedar negra");
+        }
+    }
+
+    /// How far a kept picture is from what's drawn now (the mean difference of its RGBA values).
+    fn mean_diff(kept: &image::RgbaImage, now: &[u8]) -> f64 {
+        let diff: u64 = kept.as_raw().iter().zip(now).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+        diff as f64 / now.len().max(1) as f64
+    }
+
+    /// The other icons kept in the sources (2026-12-28) are the current ones: the iPhone and iPad
+    /// document icon, the Android launcher icons (and the adaptive icon's layers), the .ico
+    /// build.rs puts in YADesign.exe and the layered icon. After changing the drawings, write them
+    /// again with `--write-icons <carpeta>` and copy them there.
+    #[test]
+    fn kept_icons_are_the_current_ones() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let doc = image::open(root.join("packaging/ipados/DocumentIcon-1024.png")).expect("packaging/ipados/DocumentIcon-1024.png").to_rgba8();
+        let now = super::rasterize(&super::document_icon_svg(), 1024).unwrap().take_demultiplied();
+        let m = mean_diff(&doc, &now);
+        assert!(m < 0.5, "DocumentIcon-1024.png no es el icono actual de los documentos ({m:.2})");
+        for (folder, px) in super::ANDROID_ICONS {
+            let kept = image::open(root.join("mobile/res").join(folder).join("ic_launcher.png")).expect("mobile/res/…/ic_launcher.png").to_rgba8();
+            assert_eq!(kept.dimensions(), (px, px));
+            let now = super::rasterize(super::APP_ICON_SVG, px).unwrap().take_demultiplied();
+            let m = mean_diff(&kept, &now);
+            assert!(m < 0.5, "mobile/res/{folder}/ic_launcher.png no es el icono actual ({m:.2})");
+            // The adaptive icon's layers (108 dp to the icon's 48), by day and by night.
+            let night = folder.replacen("mipmap-", "mipmap-night-", 1);
+            for (dir, file, mono, dark) in [(folder.to_string(), "ic_launcher_foreground.png", false, false), (folder.to_string(), "ic_launcher_monochrome.png", true, false), (night.clone(), "ic_launcher_foreground.png", false, true)] {
+                let layer = px * 108 / 48;
+                let kept = image::open(root.join("mobile/res").join(&dir).join(file)).expect("mobile/res/…/ic_launcher_*.png").to_rgba8();
+                let now = super::rasterize(&super::icon_drawing_svg(1024.0 * super::ANDROID_TILE_DP / 108.0, mono, dark), layer).unwrap().take_demultiplied();
+                let m = mean_diff(&kept, &now);
+                assert!(m < 0.5, "mobile/res/{dir}/{file} no es la capa actual ({m:.2})");
+            }
+            let kept = image::open(root.join("mobile/res").join(&night).join("ic_launcher.png")).expect("mobile/res/mipmap-night-…/ic_launcher.png").to_rgba8();
+            let now = super::rasterize(super::APP_ICON_DARK_SVG, px).unwrap().take_demultiplied();
+            let m = mean_diff(&kept, &now);
+            assert!(m < 0.5, "mobile/res/{night}/ic_launcher.png no es el icono oscuro actual ({m:.2})");
+        }
+        let text = |p: &str| std::fs::read_to_string(root.join(p)).unwrap_or_default();
+        assert_eq!(text("mobile/res/mipmap-anydpi-v26/ic_launcher.xml"), super::ANDROID_ADAPTIVE_XML);
+        assert_eq!(text("mobile/res/values/ic_launcher_background.xml"), super::android_background_xml(false));
+        assert_eq!(text("mobile/res/values-night/ic_launcher_background.xml"), super::android_background_xml(true));
+        // The layered icon (macOS and iOS 26: light, dark, tinted and clear).
+        assert_eq!(text("assets/YADesign.icon/icon.json"), super::LAYERED_ICON_JSON);
+        assert_eq!(text("assets/YADesign.icon/Assets/dibujo.svg"), super::layered_icon_drawing());
+        // The .ico's 256-pixel picture (a PNG inside it).
+        let ico = std::fs::read(root.join("assets/yadesign.ico")).expect("assets/yadesign.ico");
+        let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+        let big = (0..count).map(|i| &ico[6 + 16 * i..6 + 16 * (i + 1)]).find(|e| e[0] == 0).expect("una imagen de 256");
+        let (len, at) = (u32::from_le_bytes([big[8], big[9], big[10], big[11]]) as usize, u32::from_le_bytes([big[12], big[13], big[14], big[15]]) as usize);
+        let kept = image::load_from_memory(&ico[at..at + len]).expect("el PNG del .ico").to_rgba8();
+        let now = super::rasterize(super::APP_ICON_SVG, 256).unwrap().take_demultiplied();
+        let m = mean_diff(&kept, &now);
+        assert!(m < 0.5, "assets/yadesign.ico no es el icono actual ({m:.2})");
     }
 }

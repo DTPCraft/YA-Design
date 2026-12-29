@@ -517,17 +517,31 @@ pub fn sew_order(blocks: Vec<Block>) -> Vec<Block> {
 }
 
 /// The same, as the numbers of the blocks in the order they are sewn (so the simulation and
-/// the thread's travel can follow the design without making copies of the stitches).
+/// the thread's travel can follow the design without making copies of the stitches). A block
+/// that is one closed loop counts from its point nearest the needle (it is entered there, see
+/// `with_entries`, and ends there); changing thread, the thread with the most blocks ready goes
+/// next, so fewer changes and jumps are left for later (2026-12-28).
 pub fn sew_order_idx(blocks: &[&Block]) -> Vec<usize> {
     let n = blocks.len();
     if n < 3 {
         return (0..n).collect();
     }
     let boxes: Vec<Rect> = blocks.iter().map(|b| bbox(b)).collect();
+    let loops: Vec<Option<(usize, usize, Option<f64>)>> = blocks.iter().map(|b| loop_core(b)).collect();
     let pad = 0.3 * MM;
     let overlaps = |i: usize, j: usize| {
         let (a, b) = (boxes[i], boxes[j]);
         a.x0 - pad < b.x1 && b.x0 - pad < a.x1 && a.y0 - pad < b.y1 && b.y0 - pad < a.y1
+    };
+    // Where the needle goes in (and, for a loop, comes out) and how far that is from `at`.
+    let entry = |j: usize, at: Option<Point>| -> (Point, f64) {
+        let b = blocks[j];
+        let first = b.pts.first().map(|p| p.0).unwrap_or_default();
+        let Some(p) = at else { return (first, 0.0) };
+        match loops[j] {
+            Some((a, z, _)) => b.pts[a..z].iter().map(|q| (q.0, q.0.distance(p))).fold((first, f64::MAX), |m, x| if x.1 < m.1 { x } else { m }),
+            None => (first, first.distance(p)),
+        }
     };
     let mut done = vec![false; n];
     let mut order: Vec<usize> = vec![];
@@ -535,20 +549,35 @@ pub fn sew_order_idx(blocks: &[&Block]) -> Vec<usize> {
     let mut at: Option<Point> = None;
     for _ in 0..n {
         let ready: Vec<usize> = (0..n).filter(|&j| !done[j] && (0..j).all(|k| done[k] || !overlaps(k, j))).collect();
-        let pick = ready
-            .iter()
-            .copied()
-            .filter(|&j| Some(blocks[j].color) == thread && !blocks[j].stop)
-            .min_by(|&a, &b| {
-                let d = |j: usize| at.map(|p| blocks[j].pts.first().map(|q| q.0.distance(p)).unwrap_or(0.0)).unwrap_or(0.0);
-                d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .or_else(|| ready.first().copied());
+        let nearest = |c: crate::model::Rgba| ready.iter().copied().filter(|&j| blocks[j].color == c && !blocks[j].stop).min_by(|&a, &b| entry(a, at).1.total_cmp(&entry(b, at).1));
+        let pick = thread.and_then(nearest).or_else(|| {
+            // Changing thread: the one with the most blocks ready (the first in the layers on a
+            // tie), its block nearest the needle; a stop keeps its place.
+            let first = *ready.first()?;
+            if blocks[first].stop {
+                return Some(first);
+            }
+            let mut best: Option<(usize, usize)> = None;
+            for &j in &ready {
+                let c = blocks[j].color;
+                if blocks[j].stop || ready.iter().any(|&k| k < j && blocks[k].color == c && !blocks[k].stop) {
+                    continue;
+                }
+                let count = ready.iter().filter(|&&k| blocks[k].color == c && !blocks[k].stop).count();
+                if best.is_none_or(|(_, m)| count > m) {
+                    best = Some((j, count));
+                }
+            }
+            best.and_then(|(j, _)| nearest(blocks[j].color)).or(Some(first))
+        });
         let Some(j) = pick else { break };
         done[j] = true;
         order.push(j);
         thread = Some(blocks[j].color);
-        at = blocks[j].pts.last().map(|p| p.0);
+        at = match loops[j] {
+            Some(_) => Some(entry(j, at).0),
+            None => blocks[j].pts.last().map(|p| p.0),
+        };
     }
     // Anything left (none should be) in the layers' order.
     for (j, d) in done.iter().enumerate() {
@@ -557,4 +586,137 @@ pub fn sew_order_idx(blocks: &[&Block]) -> Vec<usize> {
         }
     }
     order
+}
+
+/// A block that is one closed loop of stitches (it ends where it starts, with no jump in it): it
+/// can start anywhere along itself and still sews the same stitches. Where its loop starts and
+/// ends among its points (past the lock stitches at its ends) and the locks' length, when it has
+/// them.
+pub(crate) fn loop_core(b: &Block) -> Option<(usize, usize, Option<f64>)> {
+    let n = b.pts.len();
+    if n < 6 || b.pts.iter().skip(1).any(|p| p.1) {
+        return None;
+    }
+    let pt = |i: usize| b.pts[i].0;
+    let same = |a: Point, c: Point| a.distance(c) < 0.02 * MM;
+    // Lock stitches (src/stitch.rs `lock_at`): there and back twice, at most 3 mm.
+    let short = |a: Point, c: Point| a.distance(c) > 0.0 && a.distance(c) <= 3.05 * MM;
+    let lock_start = n >= 14 && same(pt(0), pt(2)) && same(pt(1), pt(3)) && short(pt(0), pt(1));
+    let last = n - 1;
+    let lock_end = n >= 14 && same(pt(last), pt(last - 2)) && same(pt(last), pt(last - 4)) && same(pt(last - 1), pt(last - 3)) && short(pt(last), pt(last - 1));
+    if lock_start != lock_end {
+        return None;
+    }
+    let (a, z) = if lock_start { (3, last - 4) } else { (0, last) };
+    (z > a + 4 && same(pt(a), pt(z))).then(|| (a, z, lock_start.then(|| pt(0).distance(pt(1)))))
+}
+
+/// Lock stitches at `p`, there and back twice toward `toward` (as src/stitch.rs makes them).
+fn lock_points(out: &mut Vec<(Point, bool)>, p: Point, toward: Point, len: f64) {
+    let u = (toward - p).normalize();
+    if !u.x.is_finite() {
+        return;
+    }
+    let q = p + u * len;
+    out.extend([(q, false), (p, false), (q, false), (p, false)]);
+}
+
+/// A loop block entered at its point nearest `at` (None: it is a loop already entered there, or
+/// no loop): the same stitches, from there round to there, its locks moved with it.
+pub(crate) fn enter_loop(b: &Block, at: Point) -> Option<Block> {
+    let (a, z, lock) = loop_core(b)?;
+    let core: Vec<Point> = b.pts[a..=z].iter().map(|p| p.0).collect();
+    let k = (0..core.len() - 1).min_by(|&i, &j| core[i].distance(at).total_cmp(&core[j].distance(at)))?;
+    if k == 0 {
+        return None;
+    }
+    let mut ring: Vec<Point> = core[k..].to_vec();
+    ring.extend_from_slice(&core[1..=k]);
+    let m = ring.len();
+    let mut pts: Vec<(Point, bool)> = vec![];
+    match lock {
+        Some(len) if m > 2 => {
+            lock_points(&mut pts, ring[0], ring[1], len);
+            // The lock ends on the first point: no second needle hole there.
+            let skip = usize::from(!pts.is_empty());
+            pts.extend(ring.iter().skip(skip).map(|p| (*p, false)));
+            lock_points(&mut pts, ring[m - 1], ring[m - 2], len);
+        }
+        _ => pts.extend(ring.iter().map(|p| (*p, false))),
+    }
+    Some(Block { color: b.color, pts, stop: b.stop })
+}
+
+/// The page's blocks with each loop entered where the needle is when its turn comes in `order`
+/// (asked for on 2026-12-28: the thread travels from where one object ends to the nearest point
+/// of the next, so more of those hops are short enough to be sewn, not jumped). The same objects
+/// and blocks, in the same places of the list.
+pub fn with_entries(page: &[(u64, std::sync::Arc<Vec<Block>>)], order: &[(usize, usize)]) -> Vec<(u64, std::sync::Arc<Vec<Block>>)> {
+    let mut out: Vec<(u64, std::sync::Arc<Vec<Block>>)> = page.to_vec();
+    let mut at: Option<Point> = None;
+    for &(i, bi) in order {
+        let Some(b) = page.get(i).and_then(|(_, bs)| bs.get(bi)) else { continue };
+        let entered = at.and_then(|p| enter_loop(b, p));
+        if let Some(e) = entered {
+            at = e.pts.last().map(|p| p.0);
+            std::sync::Arc::make_mut(&mut out[i].1)[bi] = e;
+        } else {
+            at = b.pts.last().map(|p| p.0).or(at);
+        }
+    }
+    out
+}
+
+/// An object's lines in the order that travels least between them (asked for on 2026-12-28): the
+/// first one as it is, then each time the nearest — a closed one entered at its nearest point, an
+/// open one from its nearer end when `reverse` lets it be sewn the other way.
+pub fn near_order(subs: &[(Vec<Point>, bool)], reverse: bool) -> Vec<(Vec<Point>, bool)> {
+    if subs.len() < 2 {
+        return subs.to_vec();
+    }
+    let mut left: Vec<&(Vec<Point>, bool)> = subs.iter().skip(1).collect();
+    let mut out = vec![subs[0].clone()];
+    let mut at = subs[0].0.last().copied().unwrap_or_default();
+    while !left.is_empty() {
+        // Which one, how (0 as it is, 1 backwards, 2 + k entered at its point k) and how far.
+        let mut best = (0usize, 0usize, f64::MAX);
+        for (i, (s, closed)) in left.iter().enumerate() {
+            let Some(first) = s.first() else { continue };
+            let ring = *closed && s.len() > 3 && s.last().is_some_and(|l| l.distance(*first) < 1e-6);
+            if ring {
+                for (k, p) in s.iter().enumerate().take(s.len() - 1) {
+                    let d = p.distance(at);
+                    if d < best.2 {
+                        best = (i, 2 + k, d);
+                    }
+                }
+            } else {
+                let d = first.distance(at);
+                if d < best.2 {
+                    best = (i, 0, d);
+                }
+                if let Some(l) = s.last().filter(|_| reverse) {
+                    let d = l.distance(at);
+                    if d < best.2 {
+                        best = (i, 1, d);
+                    }
+                }
+            }
+        }
+        let (i, how, _) = best;
+        let (s, closed) = left.remove(i);
+        let s2: Vec<Point> = match how {
+            0 => s.clone(),
+            1 => s.iter().rev().copied().collect(),
+            k => {
+                let k = k - 2;
+                let mut v = s[k..].to_vec();
+                v.extend_from_slice(&s[1..=k]);
+                v
+            }
+        };
+        at = s2.last().copied().unwrap_or(at);
+        out.push((s2, *closed));
+    }
+    out
 }

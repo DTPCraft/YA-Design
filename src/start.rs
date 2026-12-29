@@ -177,7 +177,7 @@ impl App {
             let p = ui.painter().clone();
             // Header: the app and the mode switcher.
             let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 68.0));
-            if let Some(t) = crate::icons::app_icon(ui.ctx(), 96) {
+            if let Some(t) = crate::icons::app_icon(ui.ctx(), 96, pal.dark) {
                 p.image(t.id(), Rect::from_min_size(header.min + Vec2::new(20.0, 14.0), Vec2::splat(40.0)), Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
             }
             p.text(header.min + Vec2::new(70.0, 22.0), Align2::LEFT_CENTER, "YA! Design", crate::theme::semibold(17.0), pal.ink);

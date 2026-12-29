@@ -8,6 +8,29 @@ use crate::ops::{remove_nodes, tidy_stories};
 use eframe::egui;
 use kurbo::{Affine, Point};
 
+/// What «Colocar» brings from a document `doc` into `tab`: the objects of its first Lienzo with
+/// something to show (what its visible layers hold), their texts with their stories, as one group
+/// named `name` centred on `at` (None: the middle of Lienzo `page`), chosen; one undo step.
+/// Which of its Lienzos it was (None: nothing to place).
+pub(crate) fn place_document_into(tab: &mut crate::app::DocTab, doc: &Document, page: usize, at: Option<Point>, name: &str) -> Option<usize> {
+    let objects = |p: &Page| -> Vec<Node> {
+        let mut v = vec![];
+        for l in p.layers.iter().filter(|l| l.visible) {
+            if l.is_group() {
+                v.extend(l.children.iter().filter(|n| n.visible).cloned());
+            } else {
+                v.push(l.clone());
+            }
+        }
+        v
+    };
+    let (pi, nodes) = doc.pages.iter().enumerate().map(|(i, p)| (i, objects(p))).find(|(_, v)| !v.is_empty())?;
+    let center = at.or_else(|| tab.pages().get(page).map(|p| Point::new(p.w / 2.0, p.h / 2.0)))?;
+    tab.text = None;
+    crate::pasteext::nodes_in_as(tab, page, nodes, &doc.stories, center, Some(name), "Colocar");
+    Some(pi)
+}
+
 impl App {
     pub fn flatten(&mut self) {
         let Some(tab) = self.tab() else { return };
@@ -366,6 +389,15 @@ impl App {
             self.start_text_import(&path, crate::textimport::ImportMode::Place { page }, now);
             return;
         }
+        // Every other kind of file YA! Design opens (asked for on 2026-12-28): its own documents
+        // (its PDFs and .presscraft files), other PDFs and other programs' drawings (AI, CDR,
+        // EPS, EMF, WMF, DXF, ODG, SVGZ…): the objects of their first Lienzo, editable, as one
+        // group in the middle of the Lienzo.
+        let picture = crate::imgformats::READ_EXTS.contains(&ext.as_str());
+        if ext != "svg" && !picture {
+            self.place_document(&path, page, None, now);
+            return;
+        }
         if ext == "svg" {
             match crate::fileio::read_svg(&path) {
                 Ok(mut s) => {
@@ -400,6 +432,38 @@ impl App {
             }
             Err(e) => self.notify(format!("No se pudo colocar: {e}"), now),
         }
+    }
+
+    /// «Colocar» a document (YA! Design's own, a PDF, another program's drawing): the objects of
+    /// its first Lienzo with something on it, their texts with their stories, as one group named
+    /// after the file, centred on `at` (None: the middle of Lienzo `page`), chosen. A font is
+    /// opened in the Font mode instead (it has nothing to place). True when something was placed.
+    pub(crate) fn place_document(&mut self, path: &std::path::Path, page: usize, at: Option<Point>, now: f64) -> bool {
+        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Documento".into());
+        let doc = match crate::fileio::open_any_with(path, Some(&self.fonts)) {
+            Ok(d) => d,
+            Err(e) => {
+                self.notify(format!("No se pudo colocar {name}: {e}"), now);
+                return false;
+            }
+        };
+        if doc.font.is_some() {
+            self.notify("Una fuente no se coloca: se abre en el modo Font (Archivo › Abrir).", now);
+            return false;
+        }
+        let Some(tab) = self.tab_mut() else { return false };
+        let Some(pi) = place_document_into(tab, &doc, page, at, &name) else {
+            self.notify(format!("{name} no tiene nada que colocar."), now);
+            return false;
+        };
+        let fonts = &self.fonts;
+        if let Some(t) = self.docs.get_mut(self.active) {
+            t.relayout(fonts);
+        }
+        if doc.pages.len() > 1 {
+            self.notify(format!("Se colocó el Lienzo {} de {} de {name}.", pi + 1, doc.pages.len()), now);
+        }
+        true
     }
 
     pub fn package(&mut self, now: f64) {

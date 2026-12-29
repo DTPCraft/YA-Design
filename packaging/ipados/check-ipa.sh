@@ -42,9 +42,22 @@ MINOS="$(build_field minos)"
 check "abre desde iOS $MIN (el programa pide iOS ${MINOS:-?})" at_most "${MINOS:-99}" "$MIN"
 check "pantalla de inicio: usa la pantalla entera" /usr/libexec/PlistBuddy -c "Print :UILaunchScreen" "$PLIST"
 check "iPhone y iPad" [ "$(get UIDeviceFamily | tr -d ' \n')" = "Array{12}" ]
-for spec in "120 AppIcon60x60@2x.png" "180 AppIcon60x60@3x.png" "152 AppIcon76x76@2x~ipad.png" "167 AppIcon83.5x83.5@2x~ipad.png"; do
+for spec in "40 AppIcon20x20@2x.png" "60 AppIcon20x20@3x.png" "58 AppIcon29x29@2x.png" "87 AppIcon29x29@3x.png" \
+  "80 AppIcon40x40@2x.png" "120 AppIcon40x40@3x.png" "120 AppIcon60x60@2x.png" "180 AppIcon60x60@3x.png" \
+  "20 AppIcon20x20~ipad.png" "40 AppIcon20x20@2x~ipad.png" "29 AppIcon29x29~ipad.png" "58 AppIcon29x29@2x~ipad.png" \
+  "40 AppIcon40x40~ipad.png" "80 AppIcon40x40@2x~ipad.png" "76 AppIcon76x76~ipad.png" "152 AppIcon76x76@2x~ipad.png" \
+  "167 AppIcon83.5x83.5@2x~ipad.png"; do
   set -- $spec
   check "icono $2 de $1 px" [ "$(pixels "$BUNDLE/$2")" = "$1" ]
 done
+# The layered icon (iOS 26: light, dark and tinted), when the Mac that built it could compile it.
+if [ -f "$BUNDLE/Assets.car" ]; then
+  check "icono por capas con su versión oscura" sh -c "assetutil --info '$BUNDLE/Assets.car' | grep -qi dark"
+fi
+for spec in "64 DocumentIcon64.png" "128 DocumentIcon64@2x.png" "320 DocumentIcon320.png" "640 DocumentIcon320@2x.png"; do
+  set -- $spec
+  check "icono de documentos $2 de $1 px" [ "$(pixels "$BUNDLE/$2")" = "$1" ]
+done
+check "sus documentos (.presscraft) son tipo propio" [ "$(get UTExportedTypeDeclarations:0:UTTypeIdentifier)" = app.yadesign.document ]
 check "la firma es válida" codesign --verify --strict "$BUNDLE"
 if [ "$ok" = 1 ]; then echo "Todo bien."; else echo "Hay problemas."; exit 1; fi

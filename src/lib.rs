@@ -296,8 +296,10 @@ pub fn run() -> eframe::Result<()> {
         .with_title(brand::NAME)
         // On Linux, the name of the menu entry (yadesign.desktop) that the dock shows for it.
         .with_app_id("yadesign")
-        .with_icon(std::sync::Arc::new(icons::window_icon()))
         .with_drag_and_drop(true);
+    // The window's (and the Dock's) icon; once running it follows the system's light or dark look
+    // (app.rs).
+    viewport = viewport.with_icon(std::sync::Arc::new(icons::window_icon(false)));
     // macOS: the top bar lives in the title bar (a unified title bar and toolbar).
     #[cfg(target_os = "macos")]
     {

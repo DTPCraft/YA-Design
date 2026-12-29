@@ -761,7 +761,9 @@ impl App {
                     v.plot_bg = (bgc.a > 0.0).then_some(bgc);
                     changed = true;
                 }
-                if ui.button("Imagen").tip("Una imagen detrás de los datos, en el área del gráfico").clicked() {
+                // Its picture as an icon, blue while the area has one (2026-12-28).
+                let has = v.more.plot_pic.as_ref().is_some_and(|p| p.pic.is_some());
+                if crate::theme::bare_icon(ui, &pal, "image", has, "Imagen: una imagen detrás de los datos, en el área del gráfico").clicked() {
                     crate::chartplus::ask_picture(crate::chartplus::PicTarget::PlotArea(id));
                 }
             });

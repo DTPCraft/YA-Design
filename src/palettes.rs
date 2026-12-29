@@ -1766,7 +1766,7 @@ impl App {
                 }
             });
         }
-        if ui.add_sized(Vec2::new(ui.available_width(), 24.0), egui::Button::new("Crear contornos para editar sus nodos")).clicked() {
+        if ui.add_sized(Vec2::new(ui.available_width(), 24.0), egui::Button::new("Crear contornos y Editar nodos")).clicked() {
             let ctx = ui.ctx().clone();
             self.action(crate::menus::Action::CreateOutlines, &ctx);
         }
@@ -1790,7 +1790,7 @@ impl App {
         let path_id = self.node_sel.map(|k| k.0).filter(|k| paths.contains(k)).or(paths.first().copied());
         let Some(id) = path_id else {
             crate::theme::note(ui, "Elige una curva para editar sus nodos. Las formas y el texto pasan a curvas con «Crear contornos».");
-            if ui.button("Crear contornos / Editar nodos").tip("Pasa la forma o el texto a curvas para editar sus nodos").clicked() {
+            if ui.button("Crear contornos y Editar nodos").tip("Pasa la forma o el texto a curvas para editar sus nodos").clicked() {
                 let ctx = ui.ctx().clone();
                 self.action(crate::menus::Action::CreateOutlines, &ctx);
             }

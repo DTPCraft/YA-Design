@@ -703,7 +703,7 @@ fn aspect_lock_button(ui: &mut egui::Ui, pal: &crate::theme::Pal, w: f32, locked
         pal.muted
     };
     let icon = egui::Rect::from_center_size(r.center(), egui::vec2(16.0, 16.0));
-    crate::icons::paint(ui, if locked { "lock" } else { "lock-open" }, icon, colour);
+    crate::icons::paint(ui, if locked { "lock-solid" } else { "lock-open-solid" }, icon, colour);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, locked, "Bloquear aspecto"));
     resp
 }

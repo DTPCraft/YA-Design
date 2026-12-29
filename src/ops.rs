@@ -155,8 +155,14 @@ pub(crate) fn outlined_tab(tab: &DocTab, fonts: &crate::text::FontDb) -> DocTab 
         if matches!(&n.kind, Kind::Text(x) if x.kind == TextKind::Frame) {
             return n.clone();
         }
+        // A figure becomes a path; a path keeps a plain line (other applications draw it), and
+        // the lines they can't draw become outlines.
+        let is_path = matches!(&n.kind, Kind::Shape(s) if matches!(s.geom, Geom::Path(_))) && n.vfx.contour.is_none() && !n.vfx.warps() && n.vfx.extrude.is_none();
+        if is_path {
+            return special_lines_outlined(n.clone());
+        }
         if let Some(m) = outlined(t, n, false) {
-            return m;
+            return special_lines_outlined(m);
         }
         let mut c = n.clone();
         if matches!(n.kind, Kind::Group) {
@@ -190,33 +196,138 @@ pub(crate) fn outlined_tab(tab: &DocTab, fonts: &crate::text::FontDb) -> DocTab 
     out
 }
 
-/// What «Crear contornos» makes of an object (its new parts with id 0), or None when it has
-/// nothing to turn into outlines: a text its letters' outlines, a figure a path; with a contour
-/// (Silueta) a group of the paths of its steps round its own (outside ones behind it); a blend
-/// (Mezcla, or anything inside one: `in_blend`) a group of the paths of its objects and steps.
-pub(crate) fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
-    // A line with a motif along it: the motif's copies and pieces as objects of their own, each
-    // with its fill and line, in a group with the line itself when it still shows (asked for on
-    // 2026-12-27).
+/// «Crear contornos» of what is an outline already (a path) with a line: every part of the line
+/// as an outline of its own, filled as the line was painted (asked for on 2026-12-28) — a motif's
+/// copies and pieces (and the line under them when it shows), each of several lines, a brush's or
+/// a plain line's area, the arrowheads and markers — over the object's fill, kept without the line
+/// as an object of its own. Several parts come in a group that takes the object's opacity, blend
+/// mode and effects. None without a line to turn.
+fn line_parts_outlined(n: &Node) -> Option<Node> {
+    let Kind::Shape(s) = &n.kind else { return None };
+    let st = &s.stroke;
+    if !st.visible() || matches!(s.geom, Geom::Table(_) | Geom::Chart(_) | Geom::Diagram(_) | Geom::Pack(_)) {
+        return None;
+    }
+    let local = s.geom.to_bez();
+    let closed_of = |b: &kurbo::BezPath| b.elements().iter().any(|e| matches!(e, kurbo::PathEl::ClosePath));
+    let closed = closed_of(&local);
+    // A part in the object's own units (placed as the object is), filled as its line was painted.
+    let part = |name: &str, bez: &kurbo::BezPath, paint: Paint| -> Node {
+        let mut m = Node::new(0, name, Kind::Shape(ShapeData { geom: Geom::Path(VPath::from_bez(bez)), fill: paint, stroke: StrokeStyle::default(), xf: s.xf.clone(), frame: false }));
+        m.fill_opacity = n.stroke_opacity;
+        m.fill_blend = n.stroke_blend;
+        m
+    };
+    // The arrowheads and markers, in the line's paint.
+    let marks = |parts: &mut Vec<Node>| {
+        let mut b = kurbo::BezPath::new();
+        for (m, _) in crate::strokes::marker_shapes(&local, st, closed) {
+            b.extend(m);
+        }
+        if !b.elements().is_empty() {
+            parts.push(part("Puntas", &b, st.paint.clone()));
+        }
+    };
+    let mut parts: Vec<Node> = vec![];
+    if let Some(m) = &st.motif {
+        let mut plain = st.clone();
+        plain.motif = None;
+        // The line under the copies (its arrowheads with it), then the copies and pieces.
+        let line = if m.keep_line { line_outline(&local, &plain, closed) } else { None };
+        let with_line = line.is_some();
+        if let Some(o) = line {
+            parts.push(part("Línea", &o, plain.paint.clone()));
+        }
+        for mut p in motif_nodes(s, m) {
+            p.fill_opacity = n.stroke_opacity;
+            p.stroke_opacity = n.stroke_opacity;
+            parts.push(p);
+        }
+        if !with_line {
+            marks(&mut parts);
+        }
+    } else if !st.lines.is_empty() {
+        for (i, (path, sub)) in crate::strokes::multi_lines(&local, st, closed).iter().enumerate() {
+            if let Some(o) = line_outline(path, sub, closed_of(path)) {
+                parts.push(part(&format!("Línea {}", i + 1), &o, sub.paint.clone()));
+            }
+        }
+        marks(&mut parts);
+    } else if let Some(o) = line_outline(&local, st, closed) {
+        parts.push(part("Línea", &o, st.paint.clone()));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    // The fill (with the fills and lines added over it, and what the shape holds) stays as an
+    // object of its own, without the line.
+    let keeps_fill = !matches!(s.fill, Paint::None) || !n.appearance.is_empty() || !n.children.is_empty();
+    if !keeps_fill && parts.len() == 1 {
+        // One part: the object itself becomes it.
+        let mut one = parts.remove(0);
+        let mut m = n.clone();
+        m.kind = std::mem::replace(&mut one.kind, Kind::Group);
+        m.fill_opacity = one.fill_opacity;
+        m.fill_blend = one.fill_blend;
+        m.stroke_opacity = 1.0;
+        m.stroke_blend = Blend::Normal;
+        m.stroke_blur = 0.0;
+        return Some(m);
+    }
+    let mut g = Node::new(0, &n.name, Kind::Group);
+    g.expanded = false;
+    g.visible = n.visible;
+    g.locked = n.locked;
+    g.opacity = n.opacity;
+    g.blend = n.blend;
+    g.effects = n.effects.clone();
+    g.mask = n.mask.clone();
+    g.vfx.fade = n.vfx.fade.clone();
+    if keeps_fill {
+        let mut f = n.clone();
+        f.name = format!("{} (relleno)", n.name);
+        f.opacity = 1.0;
+        f.blend = Blend::Normal;
+        f.effects = Effects::default();
+        f.mask = None;
+        f.vfx.fade = None;
+        f.stroke_blur = 0.0;
+        if let Kind::Shape(fs) = &mut f.kind {
+            fs.stroke.paint = Paint::None;
+            fs.stroke.motif = None;
+            fs.stroke.lines.clear();
+        }
+        g.children.push(f);
+    }
+    g.children.extend(parts);
+    Some(g)
+}
+
+/// For files of other applications (`outlined_tab`): the lines they can't draw by themselves —
+/// motifs, several lines, brushes, arrowheads and markers — as outlines, in `n` and what it holds.
+fn special_lines_outlined(n: Node) -> Node {
     if let Kind::Shape(s) = &n.kind {
-        if let Some(m) = s.stroke.motif.as_ref().filter(|_| s.stroke.visible()) {
-            let parts = motif_nodes(s, m);
-            if !parts.is_empty() {
-                let mut g = Node::new(0, &n.name, Kind::Group);
-                g.expanded = false;
-                if m.keep_line {
-                    let mut line = n.clone();
-                    if let Kind::Shape(ls) = &mut line.kind {
-                        ls.stroke.motif = None;
-                    }
-                    line.id = 0;
-                    g.children.push(outlined(tab, &line, in_blend).unwrap_or(line));
-                }
-                g.children.extend(parts);
-                return Some(g);
+        let special = matches!(s.geom, Geom::Path(_)) && (s.stroke.motif.is_some() && s.stroke.visible() || crate::exportcompat::needs_outline(&s.stroke));
+        if special {
+            if let Some(m) = line_parts_outlined(&n) {
+                return m;
             }
         }
     }
+    let mut n = n;
+    if matches!(n.kind, Kind::Group) {
+        n.children = std::mem::take(&mut n.children).into_iter().map(special_lines_outlined).collect();
+    }
+    n
+}
+
+/// What «Crear contornos» makes of an object (its new parts with id 0), or None when it has
+/// nothing to turn into outlines: a text its letters' outlines, a figure a path keeping its line as
+/// it is (a motif, several lines, a brush…), and a path its line's parts as outlines
+/// (`line_parts_outlined`: the second time, asked for on 2026-12-28); with a contour (Silueta) a
+/// group of the paths of its steps round its own (outside ones behind it); a blend (Mezcla, or
+/// anything inside one: `in_blend`) a group of the paths of its objects and steps.
+pub(crate) fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
     // An extrusion (a shape's or a text's): a group of its faces' paths round the object's own
     // outlines (src/textfx.rs).
     let extruded = n.vfx.extrude.is_some()
@@ -247,7 +358,8 @@ pub(crate) fn outlined(tab: &DocTab, n: &Node, in_blend: bool) -> Option<Node> {
         }
         Kind::Shape(s) if !matches!(s.geom, Geom::Table(_)) => {
             if matches!(s.geom, Geom::Path(_)) && n.vfx.contour.is_none() && !n.vfx.warps() {
-                return None;
+                // An outline already: its line's parts as outlines (inside a blend, as it is).
+                return if in_blend { None } else { line_parts_outlined(n) };
             }
             let mut m = n.clone();
             if let Kind::Shape(ms) = &mut m.kind {

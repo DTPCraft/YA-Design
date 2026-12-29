@@ -527,6 +527,17 @@ pub fn icon_segmented<T: PartialEq + Copy>(ui: &mut Ui, pal: &Pal, value: &mut T
     changed
 }
 
+/// An icon alone as a button (no box round it), BOX_H square: blue (the accent) while `on` (the
+/// option it stands for is in use) or under the pointer, else the muted ink (asked for on
+/// 2026-12-28 for the plot area's picture and its removal).
+pub fn bare_icon(ui: &mut Ui, pal: &Pal, icon: &str, on: bool, tip: &str) -> Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(BOX_H), Sense::click());
+    let lit = on || resp.hovered() || resp.is_pointer_button_down_on();
+    crate::icons::paint(ui, icon, Rect::from_center_size(r.center(), Vec2::splat(17.0)), if lit { pal.accent } else { pal.muted });
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, tip));
+    resp.tip(tip)
+}
+
 /// What the overflow check (YADESIGN_TEST=overflow) is looking at: the mode and what's open.
 pub static OVERFLOW_AT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// Cards, palettes and windows whose content ran past their right edge: where, which, and by

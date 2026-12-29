@@ -369,7 +369,8 @@ impl App {
         }
         let draft = !matches!(self.drag, Drag::None);
         let mode = self.view_mode;
-        let grid = self.settings.grid;
+        // (No grid on the paper in the preview the Tab key shows.)
+        let grid = self.settings.grid && !self.hide_ui;
         let now = ui.ctx().input(|i| i.time);
         let flags = tab.masters_view as u64 | (mode as u64) << 1 | (grid as u64) << 8 | (tab.exposure.to_bits() as u64) << 16;
         let key = (tab.rev, [tab.zoom.to_bits(), (tab.pan.x as f64).to_bits(), (tab.pan.y as f64).to_bits(), (view.width() as u64) << 32 | view.height() as u64, (ppp as f64).to_bits(), flags]);
@@ -713,6 +714,29 @@ impl App {
         });
     }
 
+    /// The preview the Tab key shows (2026-12-28): everything round the active Lienzo — the board,
+    /// the other Lienzos, what lies off the page — covered in the board's colour, so only the
+    /// Lienzo shows, as it prints (its trim).
+    fn paint_preview_surround(&self, painter: &egui::Painter, view: Rect) {
+        let Some(tab) = self.docs.get(self.active) else { return };
+        let Some(p) = tab.pages().get(tab.page) else { return };
+        let r = page_rect_to_screen(tab, view, tab.page, p.rect());
+        let col = self.pal.pasteboard;
+        let (top, bottom) = (r.top().clamp(view.top(), view.bottom()), r.bottom().clamp(view.top(), view.bottom()));
+        for part in [
+            Rect::from_min_max(view.min, Pos2::new(view.right(), top)),
+            Rect::from_min_max(Pos2::new(view.left(), bottom), view.max),
+            Rect::from_min_max(Pos2::new(view.left(), top), Pos2::new(r.left().clamp(view.left(), view.right()), bottom)),
+            Rect::from_min_max(Pos2::new(r.right().clamp(view.left(), view.right()), top), Pos2::new(view.right(), bottom)),
+        ] {
+            if part.is_positive() {
+                painter.rect_filled(part, 0.0, col);
+            }
+        }
+        // A thin edge so the white page stands apart from a light board.
+        painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_black_alpha(if self.pal.dark { 90 } else { 40 })), egui::StrokeKind::Outside);
+    }
+
     /// The hidden characters of the text in view (Mostrar caracteres ocultos): · spaces,
     /// ° fixed spaces, » tabs, ¬ line breaks, ↓ column and ⇣ frame breaks, ¶ paragraph ends, # the
     /// story's end.
@@ -763,16 +787,27 @@ impl App {
     }
 
     fn overlays(&mut self, ui: &egui::Ui, painter: &egui::Painter, view: Rect) {
+        // The interface hidden (Tab): a preview of the active Lienzo as it prints (asked for on
+        // 2026-12-28) — nothing around it, and no guides, grids, margins, frame edges, hidden
+        // characters or spelling marks.
+        let preview = self.hide_ui;
+        if preview {
+            self.paint_preview_surround(painter, view);
+        }
         // Pixel's Canales: the channel shown, in greys over its picture (src/channels.rs).
         if self.persona == Persona::Pixel {
             self.paint_channel_view(painter, view);
         }
         self.overlays_extra(painter, view);
         // Pixel: the opened picture's canvas edge (src/picture.rs).
-        self.paint_open_picture(painter, view);
+        if !preview {
+            self.paint_open_picture(painter, view);
+        }
         // Revisión automática: the words not in the dictionary, underlined (only here).
-        self.paint_spelling(painter, view);
-        if self.settings.hidden_chars {
+        if !preview {
+            self.paint_spelling(painter, view);
+        }
+        if self.settings.hidden_chars && !preview {
             self.hidden_chars(painter, view);
         }
         let pal = self.pal;
@@ -796,6 +831,9 @@ impl App {
             }
             // The baseline grid: thin lines the text can sit on, shown
             // while there's room between them on screen.
+            if preview {
+                continue;
+            }
             let bg = &tab.doc.baseline_grid;
             if bg.show && bg.every >= 1.0 && !tab.masters_view {
                 let k = (a.as_coeffs()[3].abs() + a.as_coeffs()[2].abs()).max(1e-6);
@@ -870,7 +908,7 @@ impl App {
         }
         // Guides in dashes, as thin as before, across the part of the board
         // nearest their Lienzo; the master's guides show on its pages too (src/guides.rs).
-        if self.settings.guides {
+        if self.settings.guides && !preview {
             self.paint_guides(painter, view, guide_c);
         }
         // Tabla: the chosen table's tabs and handles, over the margins and guides (under the
@@ -1538,10 +1576,25 @@ impl App {
                             let snapping = self.settings.snap && !ui.input(|i| i.modifiers.command);
                             let raw_v = if vertical { raw.x } else { raw.y };
                             let targets = crate::snapping::snap_targets(tab, page, &[], &opts, self.settings.grid);
-                            let found = snapping.then(|| targets.snap_axis(vertical, raw_v, opts.radius as f64 / tab.zoom, f64::INFINITY, if vertical { raw.y } else { raw.x })).flatten();
-                            let pos = found.map(|(v, ..)| v).unwrap_or(raw_v);
+                            let along = if vertical { raw.y } else { raw.x };
+                            let reach = opts.radius as f64 / tab.zoom;
+                            let found = snapping.then(|| targets.snap_axis(vertical, raw_v, reach, f64::INFINITY, along)).flatten();
+                            // Where two guides cross, as near as what else it found or nearer
+                            // (2026-12-28).
+                            let crossings = if snapping && opts.guides { crate::guides::guide_crossings(tab, page, None) } else { vec![] };
+                            let cross = crate::guides::crossing_for_straight(&crossings, vertical, raw_v, along, reach).filter(|x| {
+                                let v = if vertical { x.x } else { x.y };
+                                found.is_none_or(|(f, ..)| (v - raw_v).abs() <= (f - raw_v).abs() + 1e-9)
+                            });
+                            let pos = match cross {
+                                Some(x) => if vertical { x.x } else { x.y },
+                                None => found.map(|(v, ..)| v).unwrap_or(raw_v),
+                            };
                             // The point it lines up with marked, and what it is (2026-12-27).
-                            let hit = found.map(|(v, k, at)| crate::snapping::SnapHit { at: at.unwrap_or(if vertical { Point::new(v, raw.y) } else { Point::new(raw.x, v) }), lines: vec![(vertical, v)], node: at, kind: Some(k), kind2: None });
+                            let hit = match cross {
+                                Some(x) => Some(crate::guides::crossing_hit(x, Some((vertical, pos)))),
+                                None => found.map(|(v, k, at)| crate::snapping::SnapHit { at: at.unwrap_or(if vertical { Point::new(v, raw.y) } else { Point::new(raw.x, v) }), lines: vec![(vertical, v)], node: at, kind: Some(k), kind2: None }),
+                            };
                             (raw, pos, hit)
                         };
                         self.show_snap(page, hit.as_ref());

@@ -42,5 +42,10 @@ check "sabe abrir sus documentos .presscraft (tipo propio, editor y propietario)
 check "el tipo «Documento de YA! Design» (.presscraft) está declarado para el sistema" "[ \"\$(plist UTExportedTypeDeclarations.0.UTTypeIdentifier)\" = app.yadesign.document ] && [ \"\$(plist 'UTExportedTypeDeclarations.0.UTTypeTagSpecification.public\\.filename-extension.0')\" = presscraft ] && [ \"\$(plist UTExportedTypeDeclarations.0.UTTypeDescription)\" = 'Documento de YA! Design' ]"
 check "ofrece PDF, SVG, EPS, AI e imágenes como alternativas de «Abrir con»" "[ \"\$(plist CFBundleDocumentTypes.1.LSHandlerRank)\" = Alternate ] && grep -q com.adobe.pdf '$PLIST' && grep -q public.svg-image '$PLIST' && grep -q com.adobe.illustrator.ai-image '$PLIST' && grep -q public.png '$PLIST'"
 check "el icono de los documentos está" "[ -s '$BUNDLE/Contents/Resources/YADesignDocument.icns' ]"
+# The layered icon (light, dark, tinted and clear on macOS 26), when the Mac that built it had
+# Xcode's actool: named in the Info.plist, with its dark look inside.
+if [ -f "$BUNDLE/Contents/Resources/Assets.car" ]; then
+  check "icono por capas con su versión oscura" "/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' '$BUNDLE/Contents/Info.plist' | grep -q YADesign && assetutil --info '$BUNDLE/Contents/Resources/Assets.car' | grep -q NSAppearanceNameDarkAqua"
+fi
 check "el acceso a Aplicaciones apunta a /Applications" "[ \"\$(readlink '$ROOT/Aplicaciones')\" = /Applications ]"
 if [ "$ok" = 1 ]; then echo "Todo bien."; else echo "Hay problemas."; exit 1; fi

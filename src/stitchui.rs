@@ -216,8 +216,25 @@ impl App {
         });
         let now = self.stitch.now;
         if count > 0 {
-            self.notify(format!("{count} objeto{} ahora se borda{}.", if count == 1 { "" } else { "s" }, if count == 1 { "" } else { "n" }), now);
+            // The stitches in the optimised order (asked for on 2026-12-28): the same thread's
+            // objects one after another, each entered nearest where the last one ended.
+            self.stitch.optimize = true;
+            let saved = self.stitch_jumps_saved();
+            let mut msg = format!("{count} objeto{} ahora se borda{}.", if count == 1 { "" } else { "s" }, if count == 1 { "" } else { "n" });
+            if saved > 0 {
+                msg.push_str(&format!(" Orden de puntadas optimizado: {saved} salto{} menos.", if saved == 1 { "" } else { "s" }));
+            }
+            self.notify(msg, now);
         }
+    }
+
+    /// How many jumps the optimised order saves over sewing the page as the layers give it.
+    pub(crate) fn stitch_jumps_saved(&self) -> usize {
+        let Some(tab) = self.tab() else { return 0 };
+        let Some(pg) = tab.pages().get(tab.page) else { return 0 };
+        let plain: Vec<Block> = stitch::page_blocks(pg, &tab.doc, &tab.layouts).iter().flat_map(|(_, bs)| bs.iter().cloned()).collect();
+        let before = Design::from_blocks_with("", &plain, &self.stitch.design_opts()).stats().jumps;
+        before.saturating_sub(self.stitch_design().stats().jumps)
     }
 
     fn stitch_remove(&mut self, ids: &[u64]) {
@@ -298,11 +315,12 @@ impl App {
         }
     }
 
-    /// The page's design for machines (and its blocks in order).
+    /// The page's design for machines (and its blocks in order), each closed loop entered where
+    /// the needle is when its turn comes (src/stitchmore.rs `with_entries`).
     pub(crate) fn stitch_blocks(&self) -> Vec<(u64, Arc<Vec<Block>>)> {
         let Some(tab) = self.tab() else { return vec![] };
         let Some(pg) = tab.pages().get(tab.page) else { return vec![] };
-        stitch::page_blocks(pg, &tab.doc, &tab.layouts)
+        crate::stitchcards::entered(stitch::page_blocks(pg, &tab.doc, &tab.layouts), self.stitch.optimize)
     }
 
     pub(crate) fn stitch_design(&self) -> Design {

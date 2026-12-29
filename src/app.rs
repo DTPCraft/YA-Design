@@ -13,6 +13,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use crate::theme::Tip;
 
+/// The tool each mode starts with (by `Persona::idx`): Trace's Vectorizar imagen, Graph's
+/// Diagrama, Chart's Gráfico, Pack's Envase and Math's Fórmula among them (2026-12-28).
+pub const DEFAULT_TOOLS: [Tool; 14] = [Tool::Move, Tool::Move, Tool::Brush, Tool::Trace, Tool::Diagram, Tool::Chart, Tool::Cell, Tool::Pack, Tool::Move, Tool::Code, Tool::Formula, Tool::Move, Tool::Pen, Tool::Move];
+
+/// The tool mode `p` starts with.
+pub fn default_tool(p: Persona) -> Tool {
+    DEFAULT_TOOLS[p.idx()]
+}
+
 /// The studios (modes). They always appear in this order; modes added later go after them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize, Hash)]
 pub enum Persona {
@@ -1013,6 +1022,9 @@ pub struct App {
     pub modes_open: bool,
     /// The whole interface is hidden: only the document, centred (Tab hides it, Esc shows it).
     pub hide_ui: bool,
+    /// Whether the window's (and the Dock's) icon is the dark one now (None: not set yet), as the
+    /// system's look asks.
+    pub icon_dark: Option<bool>,
     /// The mesh node being edited: object, column, row.
     pub mesh_sel: Option<(u64, usize, usize)>,
     /// The mesh node just chosen on the Lienzo goes to the Color palette on the next pass.
@@ -1163,7 +1175,7 @@ impl App {
             } else {
                 settings.visible_modes()[0]
             },
-            tools: [Tool::Move, Tool::Move, Tool::Brush, Tool::Trace, Tool::Diagram, Tool::Chart, Tool::Cell, Tool::Pack, Tool::Move, Tool::Code, Tool::Formula, Tool::Move, Tool::Pen, Tool::Move],
+            tools: DEFAULT_TOOLS,
             trace: crate::traceui::TraceState::default(),
             graph: crate::graphui::GraphState::default(),
             chart: crate::chartui::ChartState::default(),
@@ -1246,6 +1258,7 @@ impl App {
             flyout: None,
             modes_open: false,
             hide_ui: false,
+            icon_dark: None,
             mesh_sel: None,
             mesh_bind: false,
             code_draft: crate::codes::Code::default(),
@@ -1778,6 +1791,18 @@ impl eframe::App for App {
         self.inks_test_step();
         // Documents the system asks to open (macOS: Finder, Dock icon, `open`), each in a new tab.
         self.open_requested_files(&ctx);
+        // The Dock's (Mac), the window's and the taskbar's icon (Windows, Linux) follow the system's
+        // light or dark look, as YA! Font's do (2026-12-28).
+        if !cfg!(any(target_os = "android", target_os = "ios")) {
+            let dark = ctx.system_theme() == Some(egui::Theme::Dark);
+            if self.icon_dark != Some(dark) {
+                self.icon_dark = Some(dark);
+                #[cfg(target_os = "macos")]
+                crate::icons::set_dock_icon(dark);
+                #[cfg(not(target_os = "macos"))]
+                ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(crate::icons::window_icon(dark)))));
+            }
+        }
         // Files dropped on the window: a picture or an SVG goes on the Lienzo in front, as with
         // «Colocar»; anything else (or any file, with no document open) opens.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.is_file()).collect());
@@ -2390,7 +2415,7 @@ impl App {
             egui::ScrollArea::vertical().id_salt("start-screen").max_height(inner.height()).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(inner.width() - 12.0);
                 ui.horizontal(|ui| {
-                    if let Some(t) = crate::icons::app_icon(ui.ctx(), 128) {
+                    if let Some(t) = crate::icons::app_icon(ui.ctx(), 128, pal.dark) {
                         ui.add(egui::Image::new((t.id(), Vec2::splat(64.0))));
                     }
                     ui.vertical(|ui| {

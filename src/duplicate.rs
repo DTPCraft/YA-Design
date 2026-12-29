@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::model::*;
 use crate::ops::sel_in_order;
 use crate::tools::duplicate_stories;
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use kurbo::{Affine, Point, Vec2};
 
 /// Transformar's «Duplicación avanzada»: how many copies and the change each one adds.

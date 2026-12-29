@@ -701,26 +701,39 @@ pub fn run() -> bool {
         let kept = crate::app::take_tab_keys(&mut switcher).is_empty() && switcher.len() == 1;
         check("Tab oculta la interfaz y ⇧Tab los paneles sin que egui se quede el teclado", keyboard_held_after(vec![tab(false, true)]) && taken == vec![false, true] && !keyboard_held_after(events) && kept, &mut r);
     }
-    // The installers' icons: PNGs, the Windows .ico (7 sizes, each where its header says) and the
-    // Mac's .icns (its length matches the file).
+    // The installers' icons: PNGs at every size of the file views, the Windows .ico files (every
+    // size of Explorer's views, each where its header says), the Mac's .icns (its length matches
+    // the file), and the dark looks: the dark icon, the layered icon macOS and iOS 26 make theirs
+    // from, the iPhone and iPad dark icon and Android's monochrome layer (2026-12-28).
     {
         let icons = dir.join("iconos");
         let written = crate::icons::write_app_icons(&icons).is_ok();
         let png = std::fs::read(icons.join("yadesign-1024.png")).unwrap_or_default();
         let ico = std::fs::read(icons.join("yadesign.ico")).unwrap_or_default();
+        let doc_ico = std::fs::read(icons.join("yadesign-document.ico")).unwrap_or_default();
         let icns = std::fs::read(icons.join("yadesign.icns")).unwrap_or_default();
         let u32le = |b: &[u8], i: usize| b.get(i..i + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize).unwrap_or(usize::MAX);
-        let ico_ok = ico.len() > 6
-            && ico[..6] == [0, 0, 1, 0, 7, 0]
-            && (0..7).all(|i| {
-                let (size, off) = (u32le(&ico, 6 + 16 * i + 8), u32le(&ico, 6 + 16 * i + 12));
-                off.checked_add(size).map(|end| end <= ico.len()).unwrap_or(false)
-            });
+        let n = crate::icons::ICO_SIZES.len();
+        let ico_ok = |ico: &[u8]| {
+            ico.len() > 6
+                && ico[..4] == [0, 0, 1, 0]
+                && u16::from_le_bytes([ico[4], ico[5]]) as usize == n
+                && (0..n).all(|i| {
+                    let (size, off) = (u32le(ico, 6 + 16 * i + 8), u32le(ico, 6 + 16 * i + 12));
+                    off.checked_add(size).map(|end| end <= ico.len()).unwrap_or(false)
+                })
+        };
         let icns_ok = icns.starts_with(b"icns") && icns.get(4..8).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize == icns.len()).unwrap_or(false);
         // The Mac's icon for YA! Design's documents: the same kind of file, a different drawing.
         let doc_icns = std::fs::read(icons.join("yadesign-document.icns")).unwrap_or_default();
         let doc_icns_ok = doc_icns.starts_with(b"icns") && doc_icns.get(4..8).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize == doc_icns.len()).unwrap_or(false) && doc_icns != icns;
-        check("los iconos de los instaladores (PNG, .ico y .icns, y el .icns de los documentos)", written && png.starts_with(b"\x89PNG") && ico_ok && icns_ok && doc_icns_ok, &mut r);
+        let sizes = crate::icons::LINUX_SIZES.iter().all(|px| ["yadesign", "yadesign-document", "yadesign-dark"].iter().all(|k| icons.join(format!("{k}-{px}.png")).is_file()));
+        let dark = ["yadesign-ios-dark-1024.png", "YADesign.icon/icon.json", "YADesign.icon/Assets/dibujo.svg", "android/mipmap-anydpi-v26/ic_launcher.xml", "android/mipmap-xxxhdpi/ic_launcher_monochrome.png", "yadesign.svg", "yadesign-document.svg"].iter().all(|f| icons.join(f).is_file());
+        check(
+            &format!("los iconos de los instaladores: PNG en {} tamaños, .ico de {n} tamaños (app y documentos), .icns, y los oscuros (por capas, iPhone y iPad, Android) {sizes} {dark}", crate::icons::LINUX_SIZES.len()),
+            written && png.starts_with(b"\x89PNG") && ico_ok(&ico) && ico_ok(&doc_ico) && ico != doc_ico && icns_ok && doc_icns_ok && sizes && dark,
+            &mut r,
+        );
     }
     // The Mac knows YA! Design's own documents (.presscraft) and the files it opens: Info.plist,
     // document icon, files named in the arguments (src/macopen.rs).

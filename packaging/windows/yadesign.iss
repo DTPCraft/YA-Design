@@ -3,7 +3,8 @@
 ; and installs only the one made for it. Compiled with Inno Setup 6.3 or later by
 ; build-installer.ps1 (or the GitHub build), which passes the version:
 ;   ISCC.exe /DAppVersion=1.0.0 packaging\windows\yadesign.iss
-; Paths are relative to this file; the programs and the icon must be built first.
+; Paths are relative to this file; the programs and the icons must be built first (the
+; program's own icon is inside YADesign.exe: build.rs puts assets/yadesign.ico there).
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -32,12 +33,14 @@ MinVersion=10.0
 OutputDir={#Root}\target\dist
 OutputBaseFilename=YA-Design-{#AppVersion}-Windows-Setup
 SetupIconFile={#Root}\target\dist\windows\icons\yadesign.ico
-UninstallDisplayIcon={app}\YADesign.exe
+UninstallDisplayIcon={app}\yadesign.ico
 UninstallDisplayName=YA! Design
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=yes
+; It registers its documents' kind and icon (below): Explorer is told to show them.
+ChangesAssociations=yes
 
 [Languages]
 Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
@@ -51,6 +54,35 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#Root}\target\x86_64-pc-windows-msvc\release\YADesign.exe"; DestDir: "{app}"; Check: InstallX64; Flags: ignoreversion
 Source: "{#Root}\target\aarch64-pc-windows-msvc\release\YADesign.exe"; DestDir: "{app}"; Check: InstallArm64; Flags: ignoreversion
 Source: "{#Root}\target\dist\windows\icons\yadesign.ico"; DestDir: "{app}"; Flags: ignoreversion
+; The icon Explorer shows for YA! Design's documents (.presscraft).
+Source: "{#Root}\target\dist\windows\icons\yadesign-document.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+[Registry]
+; YA! Design's own documents (.presscraft): «Documento de YA! Design», with their icon, opened
+; with YA! Design by a double click. Removed with the app.
+Root: HKA; Subkey: "Software\Classes\.presscraft"; ValueType: string; ValueName: ""; ValueData: "YADesign.Documento"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.presscraft\OpenWithProgids"; ValueType: string; ValueName: "YADesign.Documento"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\YADesign.Documento"; ValueType: string; ValueName: ""; ValueData: "Documento de YA! Design"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\YADesign.Documento\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\yadesign-document.ico,0"
+Root: HKA; Subkey: "Software\Classes\YADesign.Documento\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\YADesign.exe"" ""%1"""
+; The app in «Abrir con» for the PDF, SVG, EPS, AI and pictures it opens (their own app stays
+; the one that opens them), with its name and icon.
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "YA! Design"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\yadesign.ico,0"
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\YADesign.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".presscraft"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".svg"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".eps"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".ai"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".png"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".jpg"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".jpeg"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".tif"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".tiff"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\YADesign.exe\SupportedTypes"; ValueType: string; ValueName: ".webp"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithList\YADesign.exe"; ValueType: none; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\.svg\OpenWithList\YADesign.exe"; ValueType: none; Flags: uninsdeletekey
 
 [InstallDelete]
 ; What an installation made when the app was called PressCraft (the same AppId): its program, icon

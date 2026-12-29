@@ -635,11 +635,32 @@ pub fn ask_text_styles() -> FileAnswer {
     }
 }
 
-/// «Colocar»: a picture, an SVG or a text (a sheet on macOS, as «Abrir»).
+/// What «Colocar» takes (asked for on 2026-12-28): every kind of file YA! Design opens but fonts —
+/// its own documents, PDFs, other programs' drawings, SVG, texts and pictures.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const PLACE_EXTS: &[&str] = &["pdf", "presscraft", "ai", "vectorcraft", "tdraw", "cdr", "cdt", "cmx", "svg", "svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md", "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp"];
+
+/// The «Colocar» window's lists: everything, then each kind.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn place_filters() -> Vec<(&'static str, Vec<&'static str>)> {
+    vec![
+        ("Todo lo que se puede colocar", with_pictures(PLACE_EXTS)),
+        ("Documentos de YA! Design (PDF)", vec!["pdf", "presscraft"]),
+        ("Dibujos vectoriales (AI, CDR, EPS, EMF, WMF, DXF, ODG, SVGZ…)", vec!["ai", "vectorcraft", "tdraw", "cdr", "cdt", "cmx", "svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg"]),
+        ("SVG", vec!["svg"]),
+        ("Textos (DOCX, ODT, RTF, TXT)", vec!["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"]),
+        ("Imágenes", crate::imgformats::READ_EXTS.to_vec()),
+    ]
+}
+
+/// «Colocar»: anything YA! Design opens but fonts (a sheet on macOS, as «Abrir»).
 pub fn ask_place() -> FileAnswer {
     #[cfg(target_os = "macos")]
     {
-        let d = rfd::AsyncFileDialog::new().set_title("Colocar").add_filter("Imágenes, SVG y textos", &with_pictures(&["png", "jpg", "jpeg", "svg", "gif", "bmp", "tif", "tiff", "webp", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"]));
+        let mut d = rfd::AsyncFileDialog::new().set_title("Colocar");
+        for (label, exts) in place_filters() {
+            d = d.add_filter(label, &exts);
+        }
         Box::pin(async move { d.pick_file().await.map(|h| vec![h.path().to_path_buf()]) })
     }
     #[cfg(not(target_os = "macos"))]
@@ -673,7 +694,11 @@ pub fn pick_fonts() -> Option<Vec<PathBuf>> {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn pick_place() -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title("Colocar").add_filter("Imágenes, SVG y textos", &with_pictures(&["png", "jpg", "jpeg", "svg", "gif", "bmp", "tif", "tiff", "webp", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"])).pick_file()
+    let mut d = rfd::FileDialog::new().set_title("Colocar");
+    for (label, exts) in place_filters() {
+        d = d.add_filter(label, &exts);
+    }
+    d.pick_file()
 }
 
 /// Where to save a document (YA! Design's PDF).

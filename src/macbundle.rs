@@ -14,6 +14,15 @@ pub(crate) fn info_plist() -> String {
     crate::macopen::info_plist(env!("CARGO_PKG_VERSION"))
 }
 
+/// What the bundle's icons are drawn from (the app's and the documents' drawings), as text.
+fn icons_stamp() -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    crate::icons::APP_ICON_SVG.hash(&mut h);
+    crate::icons::document_icon_svg().hash(&mut h);
+    format!("{:016x}\n", h.finish())
+}
+
 /// Whether two paths are the same file (a hard link of it).
 fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -59,14 +68,21 @@ pub fn relaunch_in_bundle(args: &[String]) -> Option<i32> {
             std::fs::copy(&exe, &inner).ok()?;
         }
     }
-    // Its icon in the Dock and the Finder, and the one the Finder shows for its documents.
+    // Its icon in the Dock and the Finder, and the one the Finder shows for its documents: written
+    // again when the drawings change (a stamp of them beside the icons).
     let icns = contents.join("Resources/YADesign.icns");
     let document_icns = contents.join("Resources/YADesignDocument.icns");
-    if !icns.is_file() || !document_icns.is_file() {
+    let stamp_path = contents.join("Resources/icons.stamp");
+    let stamp = icons_stamp();
+    if !icns.is_file() || !document_icns.is_file() || std::fs::read_to_string(&stamp_path).ok().as_deref() != Some(stamp.as_str()) {
         let tmp = std::env::temp_dir().join(format!("yadesign-icons-{}", std::process::id()));
         if crate::icons::write_app_icons(&tmp).is_ok() {
-            let _ = std::fs::copy(tmp.join("yadesign.icns"), &icns);
-            let _ = std::fs::copy(tmp.join("yadesign-document.icns"), &document_icns);
+            let ok = std::fs::copy(tmp.join("yadesign.icns"), &icns).is_ok() && std::fs::copy(tmp.join("yadesign-document.icns"), &document_icns).is_ok();
+            if ok {
+                let _ = std::fs::write(&stamp_path, &stamp);
+                // The Finder and the Dock read the bundle's icon again.
+                let _ = std::process::Command::new("touch").arg(&bundle).status();
+            }
         }
         let _ = std::fs::remove_dir_all(&tmp);
     }

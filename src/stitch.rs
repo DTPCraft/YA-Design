@@ -609,7 +609,8 @@ pub(crate) fn node_blocks_cut(n: &Node, doc: &Document, layouts: &HashMap<u64, c
             }
         }
         StitchKind::Run => {
-            for (sub, _) in &subs {
+            // Its lines in the order that travels least between them (2026-12-28).
+            for (sub, _) in &crate::stitchmore::near_order(&subs, true) {
                 let line = tripled(run_line(sub, spec.run_len.max(0.5) * MM), spec.repeats);
                 for (j, p) in line.iter().enumerate() {
                     pts.push((*p, j == 0 && !pts.is_empty()));
@@ -624,7 +625,10 @@ pub(crate) fn node_blocks_cut(n: &Node, doc: &Document, layouts: &HashMap<u64, c
             };
             let top = crate::stitchpro::SatinOpts { spacing: spec.density.max(0.15) * MM, pull: spec.pull * MM, split: spec.split_len.max(0.0) * MM, short_curves: spec.short_curves };
             let under = crate::stitchpro::UnderOpts { on: spec.underlay, kind: spec.underlay_kind, gap: spec.underlay_gap * MM };
-            for (sub, _) in &subs {
+            // In the order that travels least (a width that changes along the line keeps its
+            // way and its start).
+            let ordered = if profile.is_none() { crate::stitchmore::near_order(&subs, true) } else { subs.clone() };
+            for (sub, _) in &ordered {
                 let width = |t: f64| match &profile {
                     Some(wp) => w * crate::model::width_at(wp, t),
                     None => w,
@@ -651,7 +655,7 @@ pub(crate) fn node_blocks_cut(n: &Node, doc: &Document, layouts: &HashMap<u64, c
             if has_fill && !polys.is_empty() {
                 pts = crate::stitchpro::cross_fill(&polys, cell, spec.angle.to_radians() + turn);
             } else {
-                for (sub, _) in &subs {
+                for (sub, _) in &crate::stitchmore::near_order(&subs, true) {
                     for (j, p) in crate::stitchpro::cross_line(sub, cell).into_iter().enumerate() {
                         pts.push((p, j == 0 && !pts.is_empty()));
                     }
@@ -660,7 +664,8 @@ pub(crate) fn node_blocks_cut(n: &Node, doc: &Document, layouts: &HashMap<u64, c
         }
         StitchKind::Blanket => {
             let polys = closed_polys();
-            for (sub, closed) in &subs {
+            // (An open line isn't turned round: its spikes would change side.)
+            for (sub, closed) in &crate::stitchmore::near_order(&subs, false) {
                 let side = if *closed && !polys.is_empty() { crate::stitchpro::blanket_side(sub, &polys, !spec.outward) } else if spec.outward { -1.0 } else { 1.0 };
                 for (j, p) in crate::stitchpro::blanket_line(sub, spec.cell.max(0.5) * MM, spec.gap.max(0.8) * MM, side).into_iter().enumerate() {
                     pts.push((p, j == 0 && !pts.is_empty()));
@@ -749,7 +754,7 @@ pub(crate) fn node_blocks_cut(n: &Node, doc: &Document, layouts: &HashMap<u64, c
     if spec.outline && spec.kind == StitchKind::Fill {
         if let Some(lc) = line {
             let mut op = vec![];
-            for (sub, _) in &subs {
+            for (sub, _) in &crate::stitchmore::near_order(&subs, true) {
                 let line_pts: Vec<Point> = if line_w >= 1.2 * MM { crate::stitchpro::simple_satin(sub, line_w, spec.density.max(0.15) * MM, spec.pull * MM) } else { run_line(sub, spec.run_len.max(0.5) * MM) };
                 for (j, p) in line_pts.iter().enumerate() {
                     op.push((*p, j == 0 && !op.is_empty()));

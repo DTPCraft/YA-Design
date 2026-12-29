@@ -6,7 +6,7 @@
 use crate::app::App;
 use crate::model::*;
 use crate::text::FontDb;
-use crate::theme::{num_field, section, segmented};
+use crate::theme::{num_field, section};
 use eframe::egui::{self, Color32, RichText};
 use kurbo::{Affine, BezPath, ParamCurve, ParamCurveNearest, Point, Rect, Shape as _, Vec2};
 use serde::{Deserialize, Serialize};

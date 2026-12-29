@@ -39,6 +39,22 @@ pub fn selftest_checks(_fonts: &crate::text::FontDb) -> Vec<(String, bool)> {
             out.push((format!("Code: solo Selección, Código, Mano y Zoom ({:?})", tools.iter().map(|t| info(*t).name).collect::<Vec<_>>()), ok));
             continue;
         }
+        // Graph, Chart, Math, Pack and Trace too (asked for on 2026-12-28): Selección, their own
+        // tools, and Mano with Zoom; their own tool chosen to begin with.
+        let only: Option<&[Tool]> = match p {
+            Persona::Graph => Some(&[Tool::Move, Tool::Diagram, Tool::GraphLink, Tool::Hand, Tool::Zoom]),
+            Persona::Chart => Some(&[Tool::Move, Tool::Chart, Tool::Hand, Tool::Zoom]),
+            Persona::Math => Some(&[Tool::Move, Tool::Formula, Tool::Hand, Tool::Zoom]),
+            Persona::Pack => Some(&[Tool::Move, Tool::Pack, Tool::Hand, Tool::Zoom]),
+            Persona::Trace => Some(&[Tool::Move, Tool::Trace, Tool::Hand, Tool::Zoom]),
+            _ => None,
+        };
+        if let Some(want) = only {
+            let first = crate::app::default_tool(p);
+            let ok = tools == want && first == want[1];
+            out.push((format!("{}: solo {:?}, con {} elegida al empezar", p.name(), tools.iter().map(|t| info(*t).name).collect::<Vec<_>>(), info(first).name), ok));
+            continue;
+        }
         let missing: Vec<&str> = needed.iter().chain(FORMS.tools.iter()).filter(|t| !tools.contains(t)).map(|t| info(*t).name).collect();
         let names: Vec<&str> = groups_for(p).into_iter().flatten().map(|g| g.name).collect();
         let mine: Vec<&str> = names.iter().copied().filter(|n| shared.contains(n)).collect();

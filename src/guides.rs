@@ -144,6 +144,52 @@ pub(crate) fn crosses(g: &Guide, zone: kurbo::Rect) -> bool {
     clip(g.center(), g.dir(), zone, f64::NEG_INFINITY, f64::INFINITY).is_some()
 }
 
+/// Where two guides cross (None when they run side by side).
+fn meet(a: &Guide, b: &Guide) -> Option<Point> {
+    let (c1, d1, c2, d2) = (a.center(), a.dir(), b.center(), b.dir());
+    let cr = d1.cross(d2);
+    (cr.abs() > 1e-9).then(|| c1 + d1 * ((c2 - c1).cross(d2) / cr))
+}
+
+/// The guides of Lienzo `page` (its own, but for `skip`, the one being moved, and its master's).
+fn other_guides(tab: &DocTab, page: usize, skip: Option<usize>) -> Vec<Guide> {
+    let Some(p) = tab.pages().get(page) else { return vec![] };
+    let master = if tab.masters_view { None } else { p.master.and_then(|m| tab.doc.masters.get(m)) };
+    p.guides.iter().enumerate().filter(|(i, _)| Some(*i) != skip).map(|(_, g)| *g).chain(master.into_iter().flat_map(|m| m.guides.iter().copied())).collect()
+}
+
+/// Where the guides of Lienzo `page` cross one another on it (`skip`: its guide being moved,
+/// left out): the points a guide snaps to (asked for on 2026-12-28).
+pub(crate) fn guide_crossings(tab: &DocTab, page: usize, skip: Option<usize>) -> Vec<Point> {
+    let lines = other_guides(tab, page, skip);
+    let zone = guide_zone(tab, page).inflate(0.5, 0.5);
+    let mut out: Vec<Point> = vec![];
+    for i in 0..lines.len() {
+        for j in i + 1..lines.len() {
+            if let Some(x) = meet(&lines[i], &lines[j]).filter(|x| zone.contains(*x)) {
+                if !out.iter().any(|q| q.distance(x) < 1e-6) {
+                    out.push(x);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A straight guide (vertical: at x = `raw`) near a crossing of guides: the crossing it snaps to,
+/// within `tol` across, the one nearest the pointer (`along` the guide) when several line up.
+pub(crate) fn crossing_for_straight(crossings: &[Point], vertical: bool, raw: f64, along: f64, tol: f64) -> Option<Point> {
+    let across = |x: &Point| if vertical { x.x } else { x.y };
+    let on = |x: &Point| if vertical { x.y } else { x.x };
+    crossings.iter().copied().filter(|x| (across(x) - raw).abs() <= tol).min_by(|a, b| ((across(a) - raw).abs(), (on(a) - along).abs()).partial_cmp(&((across(b) - raw).abs(), (on(b) - along).abs())).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// What a guide snapped to a crossing of guides shows on the Lienzo: the point, named
+/// «Intersección · Guía».
+pub(crate) fn crossing_hit(x: Point, line: Option<(bool, f64)>) -> crate::snapping::SnapHit {
+    crate::snapping::SnapHit { at: x, lines: line.into_iter().collect(), node: Some(x), kind: Some(crate::snapping::SnapKind::Crossing), kind2: Some(crate::snapping::SnapKind::Guide) }
+}
+
 /// Where guide `g` shows on screen: its stretch inside `zone` (page units, see `guide_zone`)
 /// through `a` (page to screen), inside `view`.
 pub(crate) fn guide_on_screen(a: Affine, g: &Guide, zone: kurbo::Rect, view: Rect) -> Option<(Pos2, Pos2)> {
@@ -551,26 +597,52 @@ impl App {
                 let tab = &self.docs[ai];
                 let tol = 6.0 / tab.zoom;
                 let mut shown = None;
+                // Where the other guides cross, which it snaps to too (2026-12-28).
+                let o = self.settings.snap_to;
+                let to_crossings = self.settings.snap && !mods.command && o.guides;
+                let crossings = if to_crossings { guide_crossings(tab, page, Some(index)) } else { vec![] };
                 let new = if cur.inclined() {
                     // Parallel to itself, through the point it was taken by (snapped as the rulers'
-                    // zero is).
+                    // zero is), or through a crossing of guides near it.
                     let (q, _) = crate::tools::snap_point(tab, page, p, tol, &[]);
-                    cur.moved_to(cur.center() + (q - grab))
+                    let cand = cur.moved_to(cur.center() + (q - grab));
+                    let reach = o.radius as f64 / tab.zoom;
+                    match crossings.iter().copied().filter(|x| cand.dist(*x) <= reach).min_by(|a, b| cand.dist(*a).total_cmp(&cand.dist(*b))) {
+                        Some(x) => {
+                            // Moved across itself only, onto the crossing.
+                            let d = cand.dir();
+                            let n = kurbo::Vec2::new(-d.y, d.x);
+                            shown = Some(crossing_hit(x, None));
+                            cand.moved_to(cand.center() + n * (x - cand.center()).dot(n))
+                        }
+                        None => cand,
+                    }
                 } else {
                     // It snaps as everything else does (2026-12-26): to what the magnet's list has
                     // on — edges, margins, other guides, the grid, and the nodes of every kind,
                     // corners and centres — not to itself, nor with ⌘ or «Ajustar» off; and it
                     // shows where, and to what.
                     let raw = if cur.vertical { p.x } else { p.y };
-                    let o = self.settings.snap_to;
+                    let along = if cur.vertical { p.y } else { p.x };
                     let tolv = o.radius as f64 / tab.zoom;
                     let snapping = self.settings.snap && !mods.command;
                     let targets = crate::snapping::snap_targets(tab, page, &[], &o, self.settings.grid);
-                    let found = snapping.then(|| targets.snap_axis(cur.vertical, raw, tolv, cur.pos, if cur.vertical { p.y } else { p.x })).flatten();
-                    let pos = found.map(|(v, ..)| v).unwrap_or(raw);
+                    let found = snapping.then(|| targets.snap_axis(cur.vertical, raw, tolv, cur.pos, along)).flatten();
+                    // A crossing of guides as near as what else it found (or nearer) wins.
+                    let cross = crossing_for_straight(&crossings, cur.vertical, raw, along, tolv).filter(|x| {
+                        let v = if cur.vertical { x.x } else { x.y };
+                        found.is_none_or(|(f, ..)| (v - raw).abs() <= (f - raw).abs() + 1e-9)
+                    });
+                    let pos = match cross {
+                        Some(x) => if cur.vertical { x.x } else { x.y },
+                        None => found.map(|(v, ..)| v).unwrap_or(raw),
+                    };
                     // Shown on the Lienzo: the line, the point it lines up with (a node, a corner,
-                    // where it touches a path or two cross) and what that is (2026-12-27).
-                    let mut hit = found.map(|(v, k, at)| crate::snapping::SnapHit { at: at.unwrap_or(if cur.vertical { kurbo::Point::new(v, p.y) } else { kurbo::Point::new(p.x, v) }), lines: vec![(cur.vertical, v)], node: at, kind: Some(k), kind2: None });
+                    // where it touches a path or two guides cross) and what that is (2026-12-27).
+                    let mut hit = match cross {
+                        Some(x) => Some(crossing_hit(x, Some((cur.vertical, pos)))),
+                        None => found.map(|(v, k, at)| crate::snapping::SnapHit { at: at.unwrap_or(if cur.vertical { kurbo::Point::new(v, p.y) } else { kurbo::Point::new(p.x, v) }), lines: vec![(cur.vertical, v)], node: at, kind: Some(k), kind2: None }),
+                    };
                     // Artistic text's box edges and baselines too, shown (src/selbox.rs).
                     let (pos, text_hit) = crate::selbox::guide_onto_text(tab, page, cur.vertical, raw, pos, tol);
                     if text_hit.is_some() {
@@ -607,9 +679,21 @@ impl App {
                 let p = self.to_page(page, pos);
                 let ang = (-(p.y - pivot.y)).atan2(p.x - pivot.x).to_degrees();
                 let mut deg = from + (ang - start);
+                let mut hit = None;
                 if mods.shift {
                     deg = (deg / 15.0).round() * 15.0;
+                } else if self.settings.snap && !mods.command && self.settings.snap_to.guides {
+                    // Turned through a crossing of the other guides near the line (2026-12-28).
+                    let tab = &self.docs[ai];
+                    let reach = self.settings.snap_to.radius as f64 / tab.zoom;
+                    let line = Guide::through(pivot, deg);
+                    let near = guide_crossings(tab, page, Some(index)).into_iter().filter(|x| x.distance(pivot) > reach * 2.0 && line.dist(*x) <= reach).min_by(|a, b| line.dist(*a).total_cmp(&line.dist(*b)));
+                    if let Some(x) = near {
+                        deg = (-(x.y - pivot.y)).atan2(x.x - pivot.x).to_degrees();
+                        hit = Some(crossing_hit(x, None));
+                    }
                 }
+                self.show_snap(page, hit.as_ref());
                 let new = Guide::through(pivot, deg);
                 let mut moved = moved;
                 let mut cur = cur;
@@ -648,6 +732,18 @@ impl App {
                         break;
                     }
                 }
+                // Onto where another guide crosses it, near the pointer (2026-12-28).
+                let mut hit = None;
+                if self.settings.snap && !mods.command && self.settings.snap_to.guides {
+                    let reach = self.settings.snap_to.radius as f64 / tab.zoom;
+                    let on = g.nearest(p);
+                    let near = other_guides(tab, page, Some(index)).iter().filter_map(|o| meet(&g, o)).filter(|x| x.distance(on) <= reach).min_by(|a, b| a.distance(on).total_cmp(&b.distance(on)));
+                    if let Some(x) = near {
+                        at = x;
+                        hit = Some(crossing_hit(x, None));
+                    }
+                }
+                self.show_snap(page, hit.as_ref());
                 if let Some(t) = self.guide_ui.turn.as_mut() {
                     t.pivot = at;
                 }
@@ -676,11 +772,15 @@ impl App {
                 }
                 true
             }
-            Drag::GuideTurn { .. } => {
+            Drag::GuideTurn { page, .. } => {
                 self.hint.clear();
+                self.show_snap(page, None);
                 true
             }
-            Drag::GuidePivot { .. } => true,
+            Drag::GuidePivot { page, .. } => {
+                self.show_snap(page, None);
+                true
+            }
             other => {
                 self.drag = other;
                 false

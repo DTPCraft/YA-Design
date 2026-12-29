@@ -23,6 +23,8 @@ check "equipo $ARCH: se conserva su programa ($KEPT)" "[ -x '$KEPT' ] && [ '$MAC
 check "el programa de $OTHER se quitó" "[ ! -e /usr/lib/yadesign/$OTHER/YADesign ]"
 check "«yadesign» abre ese programa" "[ \"\$(readlink -f /usr/bin/yadesign)\" = '$KEPT' ]"
 check "está en el menú de aplicaciones, con su icono" "[ -f /usr/share/applications/yadesign.desktop ] && [ -f /usr/share/icons/hicolor/256x256/apps/yadesign.png ]"
+check "sus documentos (.presscraft) tienen tipo e icono propios" "[ -f /usr/share/mime/packages/yadesign.xml ] && [ -f /usr/share/icons/hicolor/256x256/mimetypes/application-x-presscraft.png ] && grep -q 'application/x-presscraft' /usr/share/applications/yadesign.desktop"
+check "iconos en todos los tamaños de las vistas (16 a 512) y escalables" "(for n in 16 22 24 32 48 64 96 128 256 512; do [ -f /usr/share/icons/hicolor/\${n}x\${n}/apps/yadesign.png ] && [ -f /usr/share/icons/hicolor/\${n}x\${n}/mimetypes/application-x-presscraft.png ] || exit 1; done) && [ -f /usr/share/icons/hicolor/scalable/apps/yadesign.svg ] && [ -f /usr/share/icons/hicolor/scalable/mimetypes/application-x-presscraft.svg ]"
 VERSION_TEXT="$(yadesign --version 2>/dev/null || true)"
 check "arranca: ${VERSION_TEXT:-no}" "[ -n \"\$VERSION_TEXT\" ]"
 

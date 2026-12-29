@@ -55,7 +55,10 @@ impl App {
                     }
                     if tool == Tool::Node {
                         sep(ui, &pal);
-                        if ui.button("Crear contornos / Editar nodos").clicked() {
+                        // Only what isn't a curve yet (a second time would turn a path's line
+                        // into outlines).
+                        let live = self.tab().is_some_and(|t| t.selected().iter().any(|n| !matches!(&n.kind, Kind::Shape(s) if matches!(s.geom, crate::model::Geom::Path(_)))));
+                        if ui.add_enabled(live, egui::Button::new("Crear contornos y Editar nodos")).clicked() {
                             act = Some(Action::CreateOutlines);
                         }
                         if ui.button("Cerrar curva").clicked() {

@@ -1064,6 +1064,14 @@ struct BarLabel {
 impl B<'_> {
     /// The chart in 3D, in `area` (below its titles and legend).
     pub(super) fn build3d(&mut self, area: Rect) {
+        // The plot area's picture (2026-12-28: it didn't show in 3D): on the back wall of the
+        // charts that have one shown (below), else behind the whole scene, in its area.
+        let c = self.c;
+        if !has_room(c.kind) {
+            if let Some(p) = c.more.plot_pic.as_ref().filter(|p| p.pic.is_some()) {
+                self.pic_fill(&kurbo::Shape::to_path(&area, 0.1), p);
+            }
+        }
         match self.c.kind {
             ChartKind::Pie => self.pie3d(area, false),
             ChartKind::Donut => self.pie3d(area, true),
@@ -1649,8 +1657,16 @@ impl B<'_> {
         let back = [V3::new(0.0, 0.0, dd), V3::new(w, 0.0, dd), V3::new(w, h, dd), V3::new(0.0, h, dd)];
         let side = [V3::new(side_x, 0.0, 0.0), V3::new(side_x, 0.0, dd), V3::new(side_x, h, dd), V3::new(side_x, h, 0.0)];
         let floor = [V3::new(0.0, 0.0, 0.0), V3::new(w, 0.0, 0.0), V3::new(w, 0.0, dd), V3::new(0.0, 0.0, dd)];
+        // The plot area's picture: on the back wall when it shows, else behind the room.
+        let pic = c.more.plot_pic.as_ref().filter(|p| p.pic.is_some());
+        if let Some(p) = pic.filter(|_| !back_on) {
+            self.pic_fill(&kurbo::Shape::to_path(&plot, 0.1), p);
+        }
         if back_on {
             self.fill(quad(back), wall_col);
+            if let Some(p) = pic {
+                self.pic_fill(&quad(back), p);
+            }
         }
         if side_on {
             self.fill(quad(side), side_col);

@@ -504,6 +504,10 @@ fn place_file(app: &mut App, p: &Path, page: usize, at: Point, now: f64) -> bool
     };
     match ext.as_str() {
         "svg" => place_svg(app, &bytes, &stem, page, at, now),
+        // YA! Design's own documents (its PDFs: the document they carry, not their drawing), and
+        // other programs' drawings, as «Colocar» brings them (2026-12-28).
+        "pdf" | "ai" if crate::fileio::pdf_document_bytes(&bytes).is_some() => app.place_document(p, page, Some(at), now),
+        "presscraft" | "vectorcraft" | "tdraw" | "cdr" | "cdt" | "cmx" => app.place_document(p, page, Some(at), now),
         "pdf" | "ai" => bytes.windows(5).take(1024).any(|w| w == b"%PDF-") && place_pdf(app, &bytes, &stem, page, at, now),
         e if crate::vectorimport::formats().iter().any(|(x, _)| *x == e) || matches!(e, "emz" | "wmz") => match crate::vectorimport::to_svg(&bytes, e) {
             Ok(svg) => place_svg(app, svg.as_bytes(), &stem, page, at, now),
@@ -593,11 +597,16 @@ pub fn pdf_in(tab: &mut DocTab, bytes: &[u8], name: &str, page: usize, at: Point
 
 /// Objects from another document on `page`: new ids, their texts' stories copied, centred on
 /// `at`, as one group named `group` or each by itself (all chosen). One undo step.
-pub fn nodes_in(tab: &mut DocTab, page: usize, mut nodes: Vec<Node>, stories: &[Story], at: Point, group: Option<&str>) {
+pub fn nodes_in(tab: &mut DocTab, page: usize, nodes: Vec<Node>, stories: &[Story], at: Point, group: Option<&str>) {
+    nodes_in_as(tab, page, nodes, stories, at, group, "Pegar");
+}
+
+/// The same, its undo step named `label` («Colocar»).
+pub fn nodes_in_as(tab: &mut DocTab, page: usize, mut nodes: Vec<Node>, stories: &[Story], at: Point, group: Option<&str>, label: &str) {
     if tab.pages().get(page).is_none() {
         return;
     }
-    tab.snapshot("Pegar");
+    tab.snapshot(label);
     let mut next = tab.doc.next_id + 1;
     for n in &mut nodes {
         n.reassign_ids(&mut next);

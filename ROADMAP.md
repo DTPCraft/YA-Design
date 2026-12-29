@@ -1137,6 +1137,53 @@ Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
   (comas, punto y coma o tabuladores; UTF-8 o Latin-1); «Orden ascendente» y «Orden descendente»
   ordenan los datos según la serie elegida (o la primera), cada categoría con todo lo suyo.
 
+## Pedidos del 28 de diciembre de 2026, segunda tanda (hechos el mismo día)
+
+- «Crear contornos» en dos pasos: una forma o figura dinámica pasa a trazado conservando su línea
+  tal cual (motivo a lo largo del trazado, varias líneas, pinceles…); aplicado otra vez a un
+  trazado, cada parte de su línea pasa a contorno relleno (las piezas del motivo, cada una de las
+  varias líneas en su color, el área del pincel, las puntas), con su relleno aparte (ops.rs:
+  `line_parts_outlined`). En los archivos para otros programas, solo las líneas que no saben
+  dibujar.
+- Selección - nodos: el botón dice «Crear contornos y Editar nodos».
+- Chart: la imagen de «Fondo del área» se ve también en 3D (en la pared del fondo, o detrás de la
+  escena); «Imagen» es un icono (azul con imagen puesta) y «Quitar», el bote de basura.
+- El candado de la relación de aspecto (Selección) es sólido.
+- Barras de herramientas: Graph (Selección, Diagrama, Enlace, Mano/Zoom), Chart (Selección,
+  Gráfico, Mano/Zoom), Math (Selección, Fórmula, Mano/Zoom), Pack (Selección, Envase, Mano/Zoom) y
+  Trace (Selección, Vectorizar imagen, Mano/Zoom); cada modo empieza con su herramienta propia.
+- Stitch: al convertir en bordado, el orden de puntadas se optimiza: los objetos del mismo hilo
+  seguidos, cada contorno cerrado empezado donde está la aguja, las piezas de un objeto de la más
+  cercana a la más lejana; el aviso dice cuántos saltos se ahorran.
+- Iconos de la aplicación y de los documentos (.presscraft) en todos los sistemas: Windows (icono
+  dentro de YADesign.exe desde assets/yadesign.ico, asociación del tipo con su icono y «Abrir
+  con»), Linux (tipo MIME e iconos de documento), iPhone/iPad (tipo de documento con su icono) y
+  Android (icono del lanzador en mobile/res); macOS ya los tenía.
+- Juego de iconos nuevo (carpeta «YA! Iconos» del escritorio): la plumilla con la flor sobre la
+  baldosa de YA! Font, el documento con «PDF» y el logotipo nuevo en «Acerca de» (montados por
+  app/target/iconos-ya/make.py, sin los tiradores de edición). Tamaños de todas las vistas de
+  archivo: Windows 16 a 256 (15 tamaños, también para pantallas al 125–400 %), Linux 16 a 512 y
+  escalables, macOS 16 a 1024, iPhone/iPad todos los del sistema (inicio, Spotlight, Ajustes).
+  Tema oscuro: icono por capas (assets/YADesign.icon) del que macOS 26 y iOS 26 sacan sus versiones
+  oscura, tintada y transparente; icono oscuro propio para iOS 18 y la ventana de Windows y Linux
+  cuando el sistema está oscuro; icono adaptable de Android con capa monocroma (iconos temáticos);
+  «Acerca de» y la ventana de inicio usan el oscuro en el tema oscuro. El iPad ya no tiene esquinas
+  negras en su icono. Windows y Linux no cambian los iconos de los archivos según el tema.
+- 29 de diciembre: los iconos siguen la especificación del icono de YA! Font (su appicon.rs): placa
+  clara #F6F6F8→#E4E4E8 con borde fino, brillo de cristal en el borde, sombra de diez capas 12
+  puntos abajo y el dibujo a dos tercios de la placa; placa oscura #2C2C2E→#1C1C1E con el violeta
+  del dibujo aclarado; app y documentos en claro y en oscuro (PNG, .ico, .icns, .svg), Android con
+  sus iconos de noche, y el icono del Dock y de la ventana sigue al tema del sistema mientras la app
+  corre. La copia instalada en /Applications era la 0.2.0 del 27 de diciembre, con el icono morado
+  original: por eso no se veían los iconos nuevos; se reemplaza por la nueva
+  (packaging/macos/build-dmg.sh --this-mac compila solo la de este Mac).
+- Guías: se ajustan a los cruces de otras guías al moverlas, girarlas, mover su punto central o
+  sacarlas de la regla, y lo señalan en el Lienzo («Intersección · Guía»).
+- Colocar acepta todo lo que YA! Design abre (menos fuentes): sus propios documentos (PDF y
+  .presscraft), otros PDF y dibujos de otros programas, como un grupo editable de su primer Lienzo.
+- Tab: además de ocultar la interfaz, muestra el Lienzo activo como se imprime, sin guías,
+  cuadrícula, márgenes, bordes de marcos ni lo que queda fuera de él.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

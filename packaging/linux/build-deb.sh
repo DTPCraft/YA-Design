@@ -41,7 +41,7 @@ WORK="$APP/target/dist/linux"
 ROOT="$WORK/yadesign"
 rm -rf "$WORK"
 mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/lib/yadesign/amd64" "$ROOT/usr/lib/yadesign/arm64" \
-  "$ROOT/usr/share/applications" "$ROOT/usr/share/doc/yadesign"
+  "$ROOT/usr/share/applications" "$ROOT/usr/share/doc/yadesign" "$ROOT/usr/share/mime/packages"
 install -m 755 "$X64" "$ROOT/usr/lib/yadesign/amd64/YADesign"
 install -m 755 "$ARM" "$ROOT/usr/lib/yadesign/arm64/YADesign"
 
@@ -49,10 +49,32 @@ install -m 755 "$ARM" "$ROOT/usr/lib/yadesign/arm64/YADesign"
 # computer can run).
 case "$(uname -m)" in aarch64 | arm64) HOST="$ARM" ;; *) HOST="$X64" ;; esac
 "$HOST" --write-icons "$WORK/icons"
-for n in 16 32 48 64 128 256 512; do
-  mkdir -p "$ROOT/usr/share/icons/hicolor/${n}x${n}/apps"
+# Every size the menus and the file managers' views use (lists, small to huge icons), and the
+# drawing itself (scalable) for any other.
+for n in 16 22 24 32 48 64 96 128 256 512; do
+  mkdir -p "$ROOT/usr/share/icons/hicolor/${n}x${n}/apps" "$ROOT/usr/share/icons/hicolor/${n}x${n}/mimetypes"
   install -m 644 "$WORK/icons/yadesign-$n.png" "$ROOT/usr/share/icons/hicolor/${n}x${n}/apps/yadesign.png"
+  # The icon file managers show for YA! Design's documents (.presscraft).
+  install -m 644 "$WORK/icons/yadesign-document-$n.png" "$ROOT/usr/share/icons/hicolor/${n}x${n}/mimetypes/application-x-presscraft.png"
 done
+mkdir -p "$ROOT/usr/share/icons/hicolor/scalable/apps" "$ROOT/usr/share/icons/hicolor/scalable/mimetypes"
+install -m 644 "$WORK/icons/yadesign.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/yadesign.svg"
+install -m 644 "$WORK/icons/yadesign-document.svg" "$ROOT/usr/share/icons/hicolor/scalable/mimetypes/application-x-presscraft.svg"
+
+# YA! Design's documents as a kind of file of their own: «Documento de YA! Design», with their
+# icon, opened with YA! Design.
+cat > "$ROOT/usr/share/mime/packages/yadesign.xml" <<'MIME'
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-presscraft">
+    <comment>YA! Design document</comment>
+    <comment xml:lang="es">Documento de YA! Design</comment>
+    <icon name="application-x-presscraft"/>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.presscraft"/>
+  </mime-type>
+</mime-info>
+MIME
 
 cat > "$ROOT/usr/share/applications/yadesign.desktop" <<'DESKTOP'
 [Desktop Entry]
@@ -67,7 +89,7 @@ Icon=yadesign
 Terminal=false
 StartupWMClass=yadesign
 Categories=Graphics;2DGraphics;VectorGraphics;RasterGraphics;Publishing;
-MimeType=application/pdf;
+MimeType=application/x-presscraft;application/pdf;image/svg+xml;application/postscript;application/illustrator;image/png;image/jpeg;image/tiff;image/webp;
 Keywords=ilustración;maquetación;fotografía;vector;píxeles;pdf;imprimir;
 DESKTOP
 
@@ -123,6 +145,7 @@ if [ "$1" = configure ]; then
     [ "$other" = "$ARCH" ] || rm -f "/usr/lib/yadesign/$other/YADesign"
   done
   if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi
+  if command -v update-mime-database >/dev/null 2>&1; then update-mime-database /usr/share/mime || true; fi
   if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi
 fi
 exit 0
@@ -137,6 +160,7 @@ case "$1" in
     rm -f /usr/bin/yadesign
     rmdir /usr/lib/yadesign/amd64 /usr/lib/yadesign/arm64 /usr/lib/yadesign 2>/dev/null || true
     if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi
+    if command -v update-mime-database >/dev/null 2>&1; then update-mime-database /usr/share/mime || true; fi
     ;;
 esac
 exit 0

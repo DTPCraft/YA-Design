@@ -17,11 +17,11 @@ impl App {
             Dialog::About => {
                 close = escape;
                 ui.vertical_centered(|ui| {
-                    if let Some(t) = crate::icons::app_icon(ui.ctx(), 256) {
+                    if let Some(t) = crate::icons::app_icon(ui.ctx(), 256, pal.dark) {
                         ui.add(egui::Image::new((t.id(), Vec2::splat(112.0))));
                     }
                     // The logotype under the icon, in proportion to it (asked for on 2026-12-27).
-                    if let Some((t, aspect)) = crate::icons::logo(ui.ctx(), 640) {
+                    if let Some((t, aspect)) = crate::icons::logo(ui.ctx(), 640, pal.dark) {
                         let w = 200.0;
                         ui.add(egui::Image::new((t.id(), Vec2::new(w, w / aspect))));
                     } else {

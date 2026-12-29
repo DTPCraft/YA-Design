@@ -42,7 +42,7 @@ foreach ($t in $Targets) {
 $Icons = Join-Path $App 'target\dist\windows\icons'
 New-Item -ItemType Directory -Force $Icons | Out-Null
 $p = Start-Process -FilePath (Join-Path $App 'target\x86_64-pc-windows-msvc\release\YADesign.exe') -ArgumentList '--write-icons', "`"$Icons`"" -Wait -PassThru -NoNewWindow
-if ($p.ExitCode -ne 0 -or -not (Test-Path "$Icons\yadesign.ico")) { throw 'No se pudieron escribir los iconos.' }
+if ($p.ExitCode -ne 0 -or -not (Test-Path "$Icons\yadesign.ico") -or -not (Test-Path "$Icons\yadesign-document.ico")) { throw 'No se pudieron escribir los iconos.' }
 
 # Inno Setup's compiler (ISCC.exe), whatever version installed it and wherever: «Inno Setup 6»,
 # «Inno Setup 7» or any later folder, found on the PATH, where its installer recorded it in

@@ -110,6 +110,40 @@ pub fn sewn_order(page: &[(u64, Arc<Vec<Block>>)], key: u64, optimize: bool) -> 
     s
 }
 
+/// The page's blocks entered as they're sewn: kept while they and the order don't change.
+type PageBlocks = Vec<(u64, Arc<Vec<Block>>)>;
+static ENTERED: Mutex<Option<(u64, bool, Arc<PageBlocks>)>> = Mutex::new(None);
+
+/// The page's blocks (as the layers give them) with each closed loop entered at its point nearest
+/// where the needle is when its turn comes, in the order they're sewn (`optimize`: the optimised
+/// one): the thread travels less from object to object, so fewer hops are jumps (2026-12-28).
+pub fn entered(page: PageBlocks, optimize: bool) -> PageBlocks {
+    if page.len() < 2 && page.iter().all(|(_, bs)| bs.len() < 2) {
+        return page;
+    }
+    let key = blocks_key(&page);
+    if let Some(s) = ENTERED.lock().ok().and_then(|g| g.as_ref().filter(|(k, o, _)| *k == key && *o == optimize).map(|(_, _, s)| s.clone())) {
+        return (*s).clone();
+    }
+    // The order (worked out here, so the order of what comes out stays the one kept).
+    let mut flat: Vec<(usize, usize)> = vec![];
+    for (i, (_, bs)) in page.iter().enumerate() {
+        for bi in 0..bs.len() {
+            flat.push((i, bi));
+        }
+    }
+    if optimize {
+        let refs: Vec<&Block> = flat.iter().map(|(i, b)| &page[*i].1[*b]).collect();
+        let order = crate::stitchmore::sew_order_idx(&refs);
+        flat = order.into_iter().map(|j| flat[j]).collect();
+    }
+    let out = crate::stitchmore::with_entries(&page, &flat);
+    if let Ok(mut g) = ENTERED.lock() {
+        *g = Some((key, optimize, Arc::new(out.clone())));
+    }
+    out
+}
+
 pub fn kept_design(key: u64) -> Option<Arc<Design>> {
     DESIGN.lock().ok().and_then(|g| g.as_ref().filter(|(k, _)| *k == key).map(|(_, d)| d.clone()))
 }

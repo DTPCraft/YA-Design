@@ -807,7 +807,7 @@ impl App {
                 if let Some(t) = self.tab_mut() {
                     t.need_fit = true;
                 }
-                const HIDDEN: &str = "Interfaz oculta: pulsa Esc para mostrarla";
+                const HIDDEN: &str = "Vista previa del Lienzo, sin guías: pulsa Esc para volver";
                 if self.hide_ui {
                     self.flyout = None;
                     self.spring = None;

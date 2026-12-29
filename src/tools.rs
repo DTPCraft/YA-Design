@@ -368,24 +368,36 @@ pub fn groups_for(p: Persona) -> Vec<Option<&'static Group>> {
         v.extend([None, Some(&VIEW)]);
         v
     };
+    // Only the mode's own tools, between the selection and the view (asked for on 2026-12-28 for
+    // Graph, Chart, Math, Pack and Trace).
+    let only = |mine: &[&'static Group]| -> Vec<Option<&'static Group>> {
+        let mut v = vec![Some(&MOVE), None];
+        v.extend(mine.iter().map(|g| Some(*g)));
+        v.extend([None, Some(&VIEW)]);
+        v
+    };
     match p {
         Persona::Vector => common(false).into_iter().chain(view).collect(),
         Persona::Layout => common(true).into_iter().chain(view).collect(),
         Persona::Pixel => common(false).into_iter().chain([None, Some(&MARQUEE), Some(&BRUSH), Some(&CLONE)]).chain(view).collect(),
-        Persona::Trace => own(&[&TRACE]),
-        // Graph: the diagram and link tools (whole diagrams chosen with the selection, as in Draw).
-        Persona::Graph => own(&[&DIAGRAM, &LINK]),
-        Persona::Chart => own(&[&CHART]),
+        // Trace: Selección, Vectorizar imagen, and Mano with Zoom.
+        Persona::Trace => only(&[&TRACE]),
+        // Graph: Selección, Diagrama, Enlace, and Mano with Zoom (whole diagrams chosen with the
+        // selection).
+        Persona::Graph => only(&[&DIAGRAM, &LINK]),
+        // Chart: Selección, Gráfico, and Mano with Zoom.
+        Persona::Chart => only(&[&CHART]),
         // Tabla: the cells (whole tables chosen with the selection).
         Persona::Table => own(&[&CELLS]),
-        // Pack: the package tool; the shared tools design its faces.
-        Persona::Pack => own(&[&PACK]),
+        // Pack: Selección, Envase, and Mano with Zoom.
+        Persona::Pack => only(&[&PACK]),
         // Stitch: the stitch tool; the shared tools draw what's embroidered.
         Persona::Stitch => own(&[&STITCH]),
         // Code: three buttons only (asked for on 2026-12-26): Selección, Código, and Mano with
         // Zoom.
         Persona::Code => vec![Some(&MOVE), None, Some(&CODE), None, Some(&VIEW)],
-        Persona::Math => own(&[&FORMULA]),
+        // Math: Selección, Fórmula, and Mano with Zoom.
+        Persona::Math => only(&[&FORMULA]),
         Persona::Ai => own(&[]),
         // Font: Draw's own tools, cutting and dimensions included, and the Lienzo (a glyph's
         // advance).
