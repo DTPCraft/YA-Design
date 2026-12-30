@@ -383,30 +383,50 @@ impl App {
             }
         });
         ui.add_space(4.0);
-        // The chosen symbol: changed in a window of its own, or copied to change a copy.
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(chosen.is_some(), egui::Button::new("Editar…")).tip("Abre el símbolo para editarlo: al guardar, todas sus copias en el documento cambian").clicked() {
+        // The chosen symbol changed in a window of its own or copied, a new one from the
+        // selection, a copy on the Lienzo let go of its symbol, and the symbols' libraries: icons
+        // with their names on hover (asked for on 2026-12-29).
+        let (mut make, mut separate, mut lib_act) = (false, false, None);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let icon = |ui: &mut egui::Ui, on: bool, name: &str, tip: &str, off_tip: &str| ui.add_enabled_ui(on, |ui| crate::theme::icon_button(ui, &pal, name, 22.0, false, tip)).inner.on_disabled_hover_text(off_tip).clicked();
+            if icon(ui, chosen.is_some(), "square-pen", "Editar: abre el símbolo para editarlo; al guardar, todas sus copias en el documento cambian", "Editar: elige un símbolo aquí o una copia suya en el Lienzo") {
                 edit = chosen;
             }
-            if ui.add_enabled(chosen.is_some(), egui::Button::new("Crear copia")).tip("Un símbolo nuevo igual a este, para cambiarlo sin tocar el original").clicked() {
+            if icon(ui, chosen.is_some(), "copy", "Crear copia: un símbolo nuevo igual a este, para cambiarlo sin tocar el original", "Crear copia: elige un símbolo aquí o una copia suya en el Lienzo") {
                 copy = chosen;
             }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(!sel_ids.is_empty(), egui::Button::new("+ Símbolo con la selección")).clicked() {
-                self.symbol_from_selection(now);
+            if icon(ui, !sel_ids.is_empty(), "square-plus", "Símbolo con la selección: los objetos elegidos se guardan como un símbolo nuevo", "Símbolo con la selección: elige objetos en el Lienzo") {
+                make = true;
             }
-            if ui.add_enabled(instance.is_some(), egui::Button::new("Separar del símbolo")).tip("La copia elegida deja de seguir al símbolo (queda como un grupo)").clicked() {
-                let ids = sel_ids.clone();
-                self.edit("Separar del símbolo", |t| {
-                    for id in &ids {
-                        if let Some(n) = t.doc.get_mut(*id) {
-                            n.symbol = None;
-                        }
+            if icon(ui, instance.is_some(), "unlink", "Separar del símbolo: la copia elegida deja de seguir al símbolo (queda como un grupo)", "Separar del símbolo: elige en el Lienzo una copia de un símbolo") {
+                separate = true;
+            }
+            if crate::theme::icon_button(ui, &pal, "book-plus", 22.0, false, &crate::libraries::LibKind::Symbols.save_tip()).clicked() {
+                lib_act = Some(true);
+            }
+            if crate::theme::icon_button(ui, &pal, "book-open", 22.0, false, &crate::libraries::LibKind::Symbols.open_tip()).clicked() {
+                lib_act = Some(false);
+            }
+        });
+        if make {
+            self.symbol_from_selection(now);
+        }
+        if separate {
+            let ids = sel_ids.clone();
+            self.edit("Separar del símbolo", |t| {
+                for id in &ids {
+                    if let Some(n) = t.doc.get_mut(*id) {
+                        n.symbol = None;
                     }
-                });
-            }
-        });
+                }
+            });
+        }
+        match lib_act {
+            Some(true) => self.create_library(crate::libraries::LibKind::Symbols, now),
+            Some(false) => self.open_library(crate::libraries::LibKind::Symbols),
+            None => {}
+        }
         if let Some(sid) = instance {
             if let Some(s) = syms.iter().find(|s| s.id == sid) {
                 let mut name = s.name.clone();

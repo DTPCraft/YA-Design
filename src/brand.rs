@@ -10,15 +10,33 @@ use std::path::{Path, PathBuf};
 /// The name people see (windows, menus, notices, installers).
 pub const NAME: &str = "YA! Design";
 
-/// The stage of this version (asked for on 2026-12-27: the versions are counted from Alfa 1.0.0,
-/// then Beta, Release Candidate and the release; the number itself is the package's).
-pub const STAGE: &str = "Alfa";
-/// This version's build, counted from 1.
-pub const BUILD: u32 = 1;
+/// This build (asked for on 2026-12-29, as YA! Font's and YA! Box's): the stage (A Alfa, B Beta,
+/// R release candidate, F the final version), the day it was made (year, month, day) and, after the
+/// dash, which build of that day it is: `A20261229-1`. It is kept in BUILD.txt, which every build
+/// reads (this program, the installers' scripts through packaging/version.sh, GitHub's builds), so
+/// a version shows the same everywhere; packaging/next-build.sh moves it on for each new build.
+pub const BUILD: &str = include_str!("../BUILD.txt");
 
-/// The version as the person reads it: «Alfa 1.0.0 · compilación 1».
+/// The build without the line's end.
+pub fn build() -> &'static str {
+    BUILD.trim()
+}
+
+/// The version as people read it: the package's without a last `.0` ("1.0" for 1.0.0).
+pub fn version() -> &'static str {
+    let v = env!("CARGO_PKG_VERSION");
+    v.strip_suffix(".0").filter(|s| s.contains('.')).unwrap_or(v)
+}
+
+/// The build as the number macOS and iPadOS compare ("20261229.1" for A20261229-1).
+pub fn build_number() -> String {
+    build().get(1..).unwrap_or("").replace('-', ".")
+}
+
+/// The version with its build, as the About window and `--version` show it: "1.0 (Build
+/// A20261229-1)".
 pub fn version_label() -> String {
-    format!("{STAGE} {} · compilación {BUILD}", env!("CARGO_PKG_VERSION"))
+    format!("{} (Build {})", version(), build())
 }
 // The id systems know it by, `app.yadesign`, is written where each system reads it: macbundle.rs,
 // the Info.plist files in packaging/ and mobile/Cargo.toml (Android).
@@ -60,6 +78,18 @@ pub fn settings_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    /// The build is a stage letter, the day and the day's count: A20261229-1.
+    #[test]
+    fn the_build_reads_as_asked() {
+        let b = super::build();
+        let (day, count) = b[1..].split_once('-').expect("A<día>-<n>");
+        assert!(matches!(&b[..1], "A" | "B" | "R" | "F"), "{b}");
+        assert!(day.len() == 8 && day.chars().all(|c| c.is_ascii_digit()), "{b}");
+        assert!(count.parse::<u32>().is_ok_and(|n| n >= 1), "{b}");
+        assert_eq!(super::version(), "1.0");
+        assert!(super::version_label().starts_with("1.0 (Build ") && super::version_label().ends_with(')'));
+    }
+
     #[test]
     fn keeps_an_existing_folder_under_the_earlier_name() {
         let base = std::env::temp_dir().join(format!("yadesign-brand-test-{}", std::process::id()));

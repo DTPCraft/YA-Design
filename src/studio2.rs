@@ -2,7 +2,7 @@
 //! paragraph, styles, glyphs, text wrap, preflight; and the text tools' context bar.
 
 use crate::app::App;
-use crate::menus::{Action, AlignTo};
+use crate::menus::Action;
 use crate::model::*;
 use crate::studio::small_label;
 use crate::theme::icon_button;
@@ -231,19 +231,32 @@ impl App {
                 let mut s = ui.data(|d| d.get_temp::<String>(rename_key.with("text"))).unwrap_or(name.clone());
                 let tr = Rect::from_min_max(egui::pos2(name_x, r.top() + 2.0), egui::pos2(r.right() - 48.0, r.bottom() - 2.0));
                 let te = ui.put(tr, egui::TextEdit::singleline(&mut s).font(egui::FontId::proportional(12.5)));
-                te.request_focus();
+                // The field takes the keyboard once, when the renaming starts (asked again every
+                // frame it never let go of it, and the row stayed in edit mode): Intro (or a click
+                // elsewhere) keeps the name, Esc leaves it as it was (2026-12-29).
+                let started = rename_key.with("started");
+                if ui.data(|d| d.get_temp::<bool>(started)).is_none() {
+                    te.request_focus();
+                    ui.data_mut(|d| d.insert_temp(started, true));
+                }
                 ui.data_mut(|d| d.insert_temp(rename_key.with("text"), s.clone()));
-                if te.lost_focus() {
+                let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                let done = esc || te.lost_focus() || (enter && te.has_focus());
+                if done {
                     ui.data_mut(|d| {
                         d.remove::<u64>(rename_key);
                         d.remove::<String>(rename_key.with("text"));
+                        d.remove::<bool>(started);
                     });
-                    let nm = s.clone();
-                    self.edit("Cambiar nombre", |t| {
-                        if let Some(n) = t.doc.get_mut(id) {
-                            n.name = nm;
-                        }
-                    });
+                    if !esc && !s.trim().is_empty() && s != name {
+                        let nm = s.trim().to_string();
+                        self.edit("Cambiar nombre", |t| {
+                            if let Some(n) = t.doc.get_mut(id) {
+                                n.name = nm;
+                            }
+                        });
+                    }
+                    te.surrender_focus();
                 }
             } else {
                 // Long names end in "…" before the eye and lock buttons.
@@ -274,7 +287,11 @@ impl App {
             } else if ui.interact(lr.expand(3.0), ui.scope_id().with(("lock", id)), Sense::click()).clicked() {
                 toggle = Some((id, 2));
             } else if resp.double_clicked() {
-                ui.data_mut(|d| d.insert_temp(rename_key, id));
+                ui.data_mut(|d| {
+                    d.insert_temp(rename_key, id);
+                    d.remove::<String>(rename_key.with("text"));
+                    d.remove::<bool>(rename_key.with("started"));
+                });
             } else if resp.clicked() {
                 select = Some((id, ui.input(|i| i.modifiers.shift || i.modifiers.command)));
                 // ↑ and ↓ now move what's chosen in the stack.
@@ -717,35 +734,17 @@ impl App {
         });
     }
 
+    /// The «Alinear y distribuir» panel (asked for on 2026-12-29): every alignment and
+    /// distribution YA! Design has, the objects' (as in Selección's options) and the nodes' (as in
+    /// Selección - nodos').
     pub(crate) fn panel_align(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
-        let ctx = ui.ctx().clone();
-        crate::theme::note(ui, "Un objeto se alinea al Lienzo; varios, entre sí.");
-        let mut act = None;
-        ui.horizontal(|ui| {
-            for (icon, tip, a) in [("align-start-vertical", "Izquierda", AlignTo::Left), ("align-center-vertical", "Centro horizontal", AlignTo::HCenter), ("align-end-vertical", "Derecha", AlignTo::Right)] {
-                if icon_button(ui, &pal, icon, 30.0, false, tip).clicked() {
-                    act = Some(a);
-                }
-            }
-            ui.add_space(8.0);
-            for (icon, tip, a) in [("align-start-horizontal", "Arriba", AlignTo::Top), ("align-center-horizontal", "Centro vertical", AlignTo::VCenter), ("align-end-horizontal", "Abajo", AlignTo::Bottom)] {
-                if icon_button(ui, &pal, icon, 30.0, false, tip).clicked() {
-                    act = Some(a);
-                }
-            }
-        });
-        ui.horizontal(|ui| {
-            if icon_button(ui, &pal, "align-horizontal-distribute-center", 30.0, false, "Distribuir horizontalmente").clicked() {
-                act = Some(AlignTo::DistH);
-            }
-            if icon_button(ui, &pal, "align-vertical-distribute-center", 30.0, false, "Distribuir verticalmente").clicked() {
-                act = Some(AlignTo::DistV);
-            }
-        });
-        if let Some(a) = act {
-            self.action(Action::AlignObjects(a), &ctx);
-        }
+        let count = self.tab().map(|t| t.sel.len()).unwrap_or(0);
+        crate::theme::section_title(ui, &pal, "Objetos");
+        self.align_objects_section(ui, count);
+        ui.add_space(6.0);
+        crate::theme::section_title(ui, &pal, "Nodos");
+        self.align_nodes_section(ui);
     }
 
     /// Family and style pickers (system fonts, searchable).

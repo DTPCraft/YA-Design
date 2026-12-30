@@ -41,6 +41,11 @@ mod fontfile;
 mod fontmode;
 mod keys;
 mod keyclip;
+mod libraries;
+mod copyprops;
+mod placepages;
+mod darkroom;
+mod darkroomui;
 mod pasteext;
 #[cfg(target_os = "macos")]
 mod macbundle;
@@ -219,6 +224,7 @@ mod pedidos1226b;
 mod pedidos1227;
 mod pedidos1227b;
 mod pedidos1228;
+mod pedidos1229;
 mod presetfield;
 mod richedit;
 mod richruns;
@@ -263,7 +269,7 @@ pub fn run() -> eframe::Result<()> {
         std::process::exit(if selftest::font_test() { 0 } else { 1 });
     }
     if args.iter().any(|a| a == "--version") {
-        println!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
+        println!("{} {}", brand::NAME, brand::version_label());
         std::process::exit(0);
     }
     // The installers' icons, drawn from the app's own icon (packaging/ calls it).

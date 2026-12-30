@@ -3840,23 +3840,19 @@ impl Node {
         if let Some(r) = crate::selbox::text_outline(self) {
             return Some(r);
         }
+        // A shape: as if «Crear contornos» had made outlines of it, bent by its warp (src/selbox.rs:
+        // its outline where it really goes, its lines and motifs, the lines added in Appearance).
+        if let Kind::Shape(s) = &self.kind {
+            return Some(crate::selbox::shape_outline(self, s));
+        }
         let own = match &self.kind {
-            Kind::Shape(s) if s.stroke.visible() && !matches!(s.geom, Geom::Table(_)) => Some(crate::selbox::outline_box(&s.geom.to_bez(), &s.stroke)),
             Kind::Text(t) if t.stroke.visible() => Some(crate::strokes::stroke_bounds(&kurbo::Shape::to_path(&Rect::new(0.0, 0.0, t.w, t.h), 0.1), &t.stroke)),
             _ => self.local_bounds(),
         }?;
-        // The strokes added in Appearance reach out too (a shape's; a text's go on its letters,
-        // inside its frame, and its width is room enough).
+        // The strokes added in Appearance reach out too (a text's go on its letters, inside its
+        // frame, and its width is room enough).
         let mut b = own;
-        if let Kind::Shape(s) = &self.kind {
-            for a in &self.appearance {
-                if let Appearance::Stroke(st) = a {
-                    if st.visible() && !matches!(s.geom, Geom::Table(_)) {
-                        b = b.union(crate::selbox::outline_box(&s.geom.to_bez(), st));
-                    }
-                }
-            }
-        } else if let Kind::Text(_) = &self.kind {
+        if let Kind::Text(_) = &self.kind {
             let w = self.appearance.iter().filter_map(|a| if let Appearance::Stroke(st) = a { st.visible().then_some(st.width) } else { None }).fold(0.0, f64::max);
             b = b.inflate(w, w);
         }
@@ -3880,7 +3876,8 @@ impl Node {
             return None;
         }
         let lb = self.outline_bounds()?;
-        let b = self.vfx.warped_box(lb);
+        // (A shape's outline box is bent with it already.)
+        let b = if matches!(self.kind, Kind::Shape(_)) { lb } else { self.vfx.warped_box(lb) };
         // An outside contour (Silueta «Fuera») is part of the object: its box holds it.
         let b = match self.vfx.contour.as_ref().filter(|c| c.dir == 0) {
             Some(c) => crate::contour::outer_box(self, c).map_or(b, |r| b.union(r)),
@@ -3917,8 +3914,10 @@ impl Node {
                 // The outline counts: the box reaches its outer edge.
                 let lb = self.outline_bounds()?;
                 let xf = self.xf()?;
-                // Envelopes and perspective move the outline; an extrusion adds its sides.
-                let mut b = crate::selbox::page_box(self, xf, self.vfx.warped_box(lb));
+                // Envelopes and perspective move the outline (a shape's box is bent with it
+                // already); an extrusion adds its sides.
+                let bent = if matches!(self.kind, Kind::Shape(_)) { lb } else { self.vfx.warped_box(lb) };
+                let mut b = crate::selbox::page_box(self, xf, bent);
                 if let Some(e) = &self.vfx.extrude {
                     let (s, c) = e.angle.to_radians().sin_cos();
                     b = b.union(b + kurbo::Vec2::new(c * e.depth, s * e.depth));
@@ -4337,6 +4336,10 @@ pub struct Document {
     /// What each index mark in the text says (Texto ▸ Índices ▸ Entrada de índice).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub index_marks: Vec<IndexMark>,
+    /// A library's (.ydl) «Formas personalizadas»: the person's own shapes it keeps (in a
+    /// document they're YA! Design's, in its settings; see libraries.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<crate::shapelib::UserShape>,
 }
 
 /// Index marks: characters of Unicode's private use plane 16 (U+100000 plus the mark's id),

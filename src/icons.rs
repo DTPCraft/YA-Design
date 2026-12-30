@@ -19,6 +19,18 @@ pub const APP_ICON_DARK_SVG: &str = include_str!("../assets/yadesign-icon-dark.s
 /// would stand where the app's own icon goes (see `document_icon_svg`).
 const DOCUMENT_ICON_SVG: &str = include_str!("../assets/yadesign-document-icon.svg");
 const DOCUMENT_ICON_DARK_SVG: &str = include_str!("../assets/yadesign-document-icon-dark.svg");
+/// The icon of YA! Design's libraries (.ydl files, 2026-12-29): a page with «YDL», light and dark.
+const LIBRARY_ICON_SVG: &str = include_str!("../assets/yadesign-library-icon.svg");
+const LIBRARY_ICON_DARK_SVG: &str = include_str!("../assets/yadesign-library-icon-dark.svg");
+
+/// The library icon's drawing, light or dark.
+pub fn library_icon_svg_for(dark: bool) -> &'static str {
+    if dark {
+        LIBRARY_ICON_DARK_SVG
+    } else {
+        LIBRARY_ICON_SVG
+    }
+}
 
 thread_local! {
     static CACHE: RefCell<HashMap<(String, u32), Option<TextureHandle>>> = RefCell::new(HashMap::new());
@@ -330,7 +342,8 @@ pub const LOGO_SVG: &str = include_str!("../assets/yadesign-logo.svg");
 pub fn logo(ctx: &egui::Context, px: u32, dark: bool) -> Option<(TextureHandle, f32)> {
     let key = (if dark { "__logo_dark" } else { "__logo" }.to_string(), px);
     let opt = resvg::usvg::Options::default();
-    let svg = if dark { std::borrow::Cow::Owned(LOGO_SVG.replace("fill:#5a5696", "fill:#A6A1EC")) } else { std::borrow::Cow::Borrowed(LOGO_SVG) };
+    // (YA! Box's dark violet.)
+    let svg = if dark { std::borrow::Cow::Owned(LOGO_SVG.replace("fill:#6432c8", "fill:#9C7DFF")) } else { std::borrow::Cow::Borrowed(LOGO_SVG) };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
     let size = tree.size();
     let aspect = size.width() / size.height().max(1.0);
@@ -445,9 +458,9 @@ pub const LINUX_SIZES: [u32; 11] = [16, 22, 24, 32, 48, 64, 96, 128, 256, 512, 1
 pub const ICO_SIZES: [u32; 15] = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256];
 
 /// The colour behind the drawing where Android draws the tile itself (its adaptive icon), by day
-/// and by night, as YA! Font's.
+/// and by night: YA! Box's plates.
 pub const ANDROID_BACKGROUND: &str = "#FFFFFF";
-pub const ANDROID_BACKGROUND_NIGHT: &str = "#1C1C1E";
+pub const ANDROID_BACKGROUND_NIGHT: &str = "#23212A";
 
 /// A drawing in one colour (Android's themed icons tint it): its white parts left open, every
 /// other fill and line white.
@@ -490,13 +503,13 @@ pub fn layered_icon_drawing() -> String {
     icon_drawing_svg(1024.0, false, false)
 }
 
-/// The layered icon's description (icon.json): the light plate of YA! Font's tile (#F6F6F8 to
-/// #E4E4E8), one layer (the drawing) with a soft shadow, for every square icon (Mac, iPhone, iPad).
+/// The layered icon's description (icon.json): YA! Box's light plate (#FFFFFF to #F1EEF8), one
+/// layer (the drawing) with a soft shadow, for every square icon (Mac, iPhone, iPad).
 pub const LAYERED_ICON_JSON: &str = r#"{
   "fill" : {
     "linear-gradient" : [
-      "srgb:0.96471,0.96471,0.97255,1.00000",
-      "srgb:0.89412,0.89412,0.90980,1.00000"
+      "srgb:1.00000,1.00000,1.00000,1.00000",
+      "srgb:0.94510,0.93333,0.97255,1.00000"
     ]
   },
   "groups" : [
@@ -590,22 +603,22 @@ pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
         std::fs::write(p, bytes).map_err(|e| e.to_string())
     };
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    // Light and dark: the app's and the documents' icons at every size, .ico, .icns and .svg.
+    // Light and dark: the app's, the documents' and the libraries' icons at every size, .ico,
+    // .icns and .svg.
     for dark in [false, true] {
         let suffix = if dark { "-dark" } else { "" };
         let app = app_icon_svg(dark);
         let doc = document_icon_svg_for(dark);
-        for px in LINUX_SIZES {
-            write(dir.join(format!("yadesign{suffix}-{px}.png")), &png_of_svg(&app, px)?)?;
-            write(dir.join(format!("yadesign-document{suffix}-{px}.png")), &png_of_svg(&doc, px)?)?;
+        let lib = library_icon_svg_for(dark);
+        for (name, svg) in [("yadesign", app.as_ref()), ("yadesign-document", doc.as_str()), ("yadesign-library", lib)] {
+            for px in LINUX_SIZES {
+                write(dir.join(format!("{name}{suffix}-{px}.png")), &png_of_svg(svg, px)?)?;
+            }
+            write(dir.join(format!("{name}{suffix}.svg")), svg.as_bytes())?;
+            write(dir.join(format!("{name}{suffix}.ico")), &ico_of(svg)?)?;
+            // The Mac's .icns (the app's, and the ones the Finder shows for its documents).
+            write(dir.join(format!("{name}{suffix}.icns")), &icns_of(|px| png_of_svg(svg, px))?)?;
         }
-        write(dir.join(format!("yadesign{suffix}.svg")), app.as_bytes())?;
-        write(dir.join(format!("yadesign-document{suffix}.svg")), doc.as_bytes())?;
-        write(dir.join(format!("yadesign{suffix}.ico")), &ico_of(&app)?)?;
-        write(dir.join(format!("yadesign-document{suffix}.ico")), &ico_of(&doc)?)?;
-        // The Mac's .icns (the app's, and the one the Finder shows for its documents).
-        write(dir.join(format!("yadesign{suffix}.icns")), &icns_of(|px| png_of_svg(&app, px))?)?;
-        write(dir.join(format!("yadesign-document{suffix}.icns")), &icns_of(|px| png_of_svg(&doc, px))?)?;
     }
     // iPhone and iPad: the light icon, and the dark one (iOS 18 and later, in the dark look).
     for (dark, name) in [(false, "yadesign-ios-1024.png"), (true, "yadesign-ios-dark-1024.png")] {
@@ -780,6 +793,10 @@ mod tests {
         let now = super::rasterize(&super::document_icon_svg(), 1024).unwrap().take_demultiplied();
         let m = mean_diff(&doc, &now);
         assert!(m < 0.5, "DocumentIcon-1024.png no es el icono actual de los documentos ({m:.2})");
+        let lib = image::open(root.join("packaging/ipados/LibraryIcon-1024.png")).expect("packaging/ipados/LibraryIcon-1024.png").to_rgba8();
+        let now = super::rasterize(super::library_icon_svg_for(false), 1024).unwrap().take_demultiplied();
+        let m = mean_diff(&lib, &now);
+        assert!(m < 0.5, "LibraryIcon-1024.png no es el icono actual de las librerías ({m:.2})");
         for (folder, px) in super::ANDROID_ICONS {
             let kept = image::open(root.join("mobile/res").join(folder).join("ic_launcher.png")).expect("mobile/res/…/ic_launcher.png").to_rgba8();
             assert_eq!(kept.dimensions(), (px, px));

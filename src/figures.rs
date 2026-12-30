@@ -226,6 +226,12 @@ impl App {
                         *rc = None;
                     }
                 }
+                // The document's own corner kinds kept in a library, or a library's brought in
+                // (asked for on 2026-12-29).
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    self.library_icons(ui, crate::libraries::LibKind::Corners);
+                });
                 hint(ui, "En el Lienzo, los rombos naranjas de las esquinas cambian su radio (⇧ elige esquinas, ⌥ una sola).");
             }
             Tool::Ellipse | Tool::Ellipse3 => {

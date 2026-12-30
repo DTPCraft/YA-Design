@@ -12,7 +12,12 @@ param([switch]$NoBuild)
 $ErrorActionPreference = 'Stop'
 $App = (Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $App
-$Version = ([regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"')).Groups[1].Value
+# The version and build (Cargo.toml and BUILD.txt), as YA! Design's About window shows them:
+# 1.0 and A20261229-1, the installer named YA-Design-1.0-A20261229-1-Windows-Setup.exe.
+$FullVersion = ([regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"')).Groups[1].Value
+$Short = $FullVersion -replace '\.0$', ''
+$Build = (Get-Content (Join-Path $App 'BUILD.txt') -Raw).Trim()
+$Version = "$Short-$Build"
 $Targets = 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc'
 
 if (-not $NoBuild) {

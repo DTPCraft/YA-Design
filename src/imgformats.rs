@@ -1453,6 +1453,65 @@ pub fn load(path: &Path) -> Result<Picture, String> {
     decode(&bytes, &ext)
 }
 
+/// RGBA float values `w` × `h` turned as EXIF orientation `o` says (1 as they are, 2 mirrored,
+/// 3 half a turn, 4 upside down, 5 to 8 a quarter turn, mirrored or not). The new size and values.
+pub fn orient_f32(w: u32, h: u32, px: Vec<f32>, o: i32) -> (u32, u32, Vec<f32>) {
+    if !(2..=8).contains(&o) {
+        return (w, h, px);
+    }
+    let (w, h) = (w as usize, h as usize);
+    let turned = o >= 5;
+    let (nw, nh) = if turned { (h, w) } else { (w, h) };
+    let mut out = vec![0f32; px.len()];
+    for y in 0..nh {
+        for x in 0..nw {
+            let (sx, sy) = match o {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (y, h - 1 - x),
+                7 => (w - 1 - y, h - 1 - x),
+                _ => (w - 1 - y, x),
+            };
+            let (d, s) = ((y * nw + x) * 4, (sy * w + sx) * 4);
+            out[d..d + 4].copy_from_slice(&px[s..s + 4]);
+        }
+    }
+    (nw as u32, nh as u32, out)
+}
+
+/// A picture in 32-bit float for the Cuarto oscuro: linear values with sRGB's primaries (past 1
+/// kept where the file has them), alpha straight; width, height and RGBA values. On macOS, iPadOS
+/// and iOS the system reads it (cameras' RAW too); elsewhere what the image library reads (TIFF,
+/// PNG and the rest, 16 bits a channel kept whole).
+pub fn decode_linear(bytes: &[u8]) -> Result<(u32, u32, Vec<f32>), String> {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        if let Ok(r) = std::panic::catch_unwind(|| apple::decode_float(bytes)).unwrap_or_else(|_| Err(DAMAGED.into())) {
+            return Ok(r);
+        }
+    }
+    let r = std::panic::catch_unwind(|| -> Result<(u32, u32, Vec<f32>), String> {
+        use image::ImageDecoder;
+        let mut dec = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(err)?.into_decoder().map_err(|_| "este sistema no revela este formato de RAW; prueba con TIFF o DNG".to_string())?;
+        let orient = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut img = image::DynamicImage::from_decoder(dec).map_err(err)?;
+        img.apply_orientation(orient);
+        let f = img.to_rgba32f();
+        let (w, h) = (f.width(), f.height());
+        let mut px = f.into_raw();
+        let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        for p in px.chunks_exact_mut(4) {
+            for v in &mut p[..3] {
+                *v = lin(*v);
+            }
+        }
+        Ok((w, h, px))
+    });
+    r.unwrap_or_else(|_| Err(DAMAGED.into()))
+}
+
 /// A picture from a file's bytes (`ext`: the file's extension, for the formats with no
 /// signature).
 pub fn decode(bytes: &[u8], ext: &str) -> Result<Picture, String> {
@@ -2250,6 +2309,74 @@ mod apple {
             }
             let n = CFDataGetLength(out.0) as usize;
             Ok(std::slice::from_raw_parts(CFDataGetBytePtr(out.0), n).to_vec())
+        }
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFDictionaryGetValue(d: Ref, key: Ref) -> Ref;
+        fn CFNumberGetValue(n: Ref, kind: isize, value: *mut c_void) -> u8;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        static kCGColorSpaceExtendedLinearSRGB: Ref;
+    }
+
+    #[link(name = "ImageIO", kind = "framework")]
+    extern "C" {
+        static kCGImageSourceShouldAllowFloat: Ref;
+        static kCGImagePropertyOrientation: Ref;
+        fn CGImageSourceCopyPropertiesAtIndex(src: Ref, i: usize, options: Ref) -> Ref;
+    }
+
+    /// A picture read by ImageIO in 32-bit float (the Cuarto oscuro): linear values with sRGB's
+    /// primaries, past 1 kept (a RAW's highlights), alpha straight; a camera's RAW developed by
+    /// the system as shot; turned as its orientation says. Width, height and RGBA values.
+    pub fn decode_float(bytes: &[u8]) -> Result<(u32, u32, Vec<f32>), String> {
+        unsafe {
+            let data = Cf(CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize));
+            let src = Cf(CGImageSourceCreateWithData(data.0, std::ptr::null()));
+            if src.0.is_null() || CGImageSourceGetCount(src.0) == 0 {
+                return Err("este sistema no puede leer esta imagen".into());
+            }
+            let opts = dict(&[kCGImageSourceShouldAllowFloat], &[kCFBooleanTrue]);
+            let img = Cf(CGImageSourceCreateImageAtIndex(src.0, 0, opts.0));
+            if img.0.is_null() {
+                return Err("este sistema no puede leer esta imagen".into());
+            }
+            let (w, h) = (CGImageGetWidth(img.0), CGImageGetHeight(img.0));
+            if w == 0 || h == 0 || w as u64 * h as u64 > super::MAX_PIXELS {
+                return Err(format!("tamaño de imagen no válido ({w} × {h})"));
+            }
+            let mut buf = vec![0f32; w * h * 4];
+            let space = Cf(CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB));
+            // Premultiplied alpha last, 32-bit float components.
+            let ctx = Cf(CGBitmapContextCreate(buf.as_mut_ptr() as *mut c_void, w, h, 32, w * 16, space.0, 1 | (1 << 8)));
+            if ctx.0.is_null() {
+                return Err("no se pudo preparar la imagen".into());
+            }
+            CGContextDrawImage(ctx.0, CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: w as f64, height: h as f64 } }, img.0);
+            drop(ctx);
+            for p in buf.chunks_exact_mut(4) {
+                let a = p[3];
+                if a > 0.0 && a < 1.0 {
+                    for v in &mut p[..3] {
+                        *v /= a;
+                    }
+                }
+            }
+            // Its orientation (EXIF: 1 as it is … 8).
+            let props = Cf(CGImageSourceCopyPropertiesAtIndex(src.0, 0, std::ptr::null()));
+            let mut orient: i32 = 1;
+            if !props.0.is_null() {
+                let v = CFDictionaryGetValue(props.0, kCGImagePropertyOrientation);
+                if !v.is_null() {
+                    // kCFNumberSInt32Type.
+                    CFNumberGetValue(v, 3, &mut orient as *mut i32 as *mut c_void);
+                }
+            }
+            Ok(super::orient_f32(w as u32, h as u32, buf, orient))
         }
     }
 

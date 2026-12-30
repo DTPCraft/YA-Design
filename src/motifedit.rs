@@ -288,6 +288,12 @@ pub fn keep_copy(lib: &mut StrokeLibrary, m: &Motif) -> String {
     name
 }
 
+/// Whether the motif `name` can be deleted: one of the document's own (made in it or brought in
+/// from a library), not a built-in one, even if the document changed it.
+pub fn motif_deletable(lib: &StrokeLibrary, name: &str) -> bool {
+    lib.motifs.iter().any(|m| m.name == name) && !builtin_motifs().iter().chain(more_builtins().iter()).any(|m| m.name == name)
+}
+
 /// What the notice says after OK.
 fn commit_message(ed: &MotifEdit, name: &str, fresh: bool, applied: Option<&Applied>) -> String {
     if fresh {
@@ -695,6 +701,17 @@ impl App {
         let name = name?;
         self.notify(format!("«{name}» guardado en el documento: elígelo en Trazado ▸ Motivo a lo largo del trazado."), now);
         Some(name)
+    }
+
+    /// The trash icon beside the motifs' list: the document's own motif `name` taken out of its
+    /// list (lines that have it keep it as they are).
+    pub(crate) fn delete_motif(&mut self, name: &str, now: f64) {
+        let ok = self.tab().is_some_and(|t| motif_deletable(&t.doc.library, name));
+        if !ok {
+            return;
+        }
+        self.edit("Borrar motivo", |t| t.doc.library.motifs.retain(|m| m.name != name));
+        self.notify(format!("«{name}» se borró de los motivos del documento."), now);
     }
 
     /// The motif editor's window; true when it closes.
@@ -1123,6 +1140,7 @@ impl App {
             return None;
         }
         let mut ask = None;
+        let mut delete: Option<String> = None;
         let list = all_motifs(lib);
         let current = shown_motif(st);
         let ink = st.paint.main_color().filter(|c| c.a > 0.05).unwrap_or(Rgba::hex(0x1D1D1F));
@@ -1137,7 +1155,9 @@ impl App {
                 motif_chip(&mut child, m, pr.size(), ink);
             }
             let name = current.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| "Ninguno".into());
-            let list_resp = crate::theme::combo("stroke-motif-pick").width((full - 46.0 - 26.0 - 12.0).max(80.0)).height(460.0).selected_text(name).show_ui(ui, |ui| {
+            // Narrower than the row by the picture and two icons (delete, editor), so nothing
+            // spills out of the options.
+            let list_resp = crate::theme::combo("stroke-motif-pick").width((full - 46.0 - 2.0 * 22.0 - 3.0 * 4.0 - 2.0).max(80.0)).height(460.0).selected_text(name).show_ui(ui, |ui| {
                 ui.set_min_width(230.0);
                 if ui.selectable_label(current.is_none(), "Ninguno").tip("La línea sin motivo").clicked() {
                     put_motif(st, None);
@@ -1166,6 +1186,16 @@ impl App {
             });
             // Where the list is (YADESIGN_TEST=motivoslista opens it with a click).
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("motif-list-rect"), list_resp.response.rect));
+            // Deleting it: only a motif made in this document or brought in from a library (the
+            // built-in ones stay).
+            let deletable = current.as_ref().is_some_and(|m| motif_deletable(lib, &m.name));
+            let del_tip = "Borrar el motivo de la lista del documento (las líneas que ya lo tienen lo conservan)";
+            let del = ui.add_enabled_ui(deletable, |ui| crate::theme::icon_button(ui, &pal, "trash-2", 22.0, false, del_tip)).inner.on_disabled_hover_text("Solo se borran los motivos creados en el documento o traídos de una librería");
+            if del.clicked() {
+                if let Some(m) = &current {
+                    delete = Some(m.name.clone());
+                }
+            }
             let can = current.is_some();
             let tip = if lines_chosen { "Editor de motivos: cambia el motivo solo en las líneas elegidas" } else { "Editor de motivos: cambia el motivo del documento" };
             if ui.add_enabled_ui(can, |ui| crate::theme::icon_button(ui, &pal, "square-pen", 22.0, false, tip)).inner.clicked() {
@@ -1175,23 +1205,39 @@ impl App {
             }
         });
         // A new motif from the objects chosen on the Lienzo (dimmed without any to make one of),
-        // and right after it a copy of the motif chosen in the list or on the chosen line (dimmed
-        // without either).
+        // a copy of the motif chosen in the list or on the chosen line (dimmed without either),
+        // and the motifs' libraries: icons with their names on hover (2026-12-29).
         let can = self.motif_source_ok();
         let mut copy = false;
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(can, egui::Button::new("Crear motivo…")).tip("Un motivo nuevo con los objetos elegidos: Difusión, Arte o Mosaico (también Caligrafía o Pincel)").on_disabled_hover_text("Elige en el Lienzo formas, trazados o grupos para hacer el motivo").clicked() {
+        let mut lib_act: Option<bool> = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if ui.add_enabled_ui(can, |ui| crate::theme::icon_button(ui, &pal, "square-plus", 22.0, false, "Crear motivo: uno nuevo con los objetos elegidos (Difusión, Arte o Mosaico; también Caligrafía o Pincel)")).inner.on_disabled_hover_text("Crear motivo: elige en el Lienzo formas, trazados o grupos para hacer el motivo").clicked() {
                 ask = Some(StrokeAsk::NewMotif);
             }
-            if ui.add_enabled(current.is_some(), egui::Button::new("Copiar motivo")).tip("Guarda en el documento una copia del motivo elegido en la lista, o del que tiene la línea elegida, con el nombre «… copia»").on_disabled_hover_text("Elige un motivo en la lista o una línea que tenga motivo").clicked() {
+            if ui.add_enabled_ui(current.is_some(), |ui| crate::theme::icon_button(ui, &pal, "copy", 22.0, false, "Copiar motivo: guarda en el documento una copia del motivo elegido en la lista, o del de la línea elegida, como «… copia»")).inner.on_disabled_hover_text("Copiar motivo: elige un motivo en la lista o una línea que tenga motivo").clicked() {
                 copy = true;
             }
+            if crate::theme::icon_button(ui, &pal, "book-plus", 22.0, false, &crate::libraries::LibKind::Motifs.save_tip()).clicked() {
+                lib_act = Some(true);
+            }
+            if crate::theme::icon_button(ui, &pal, "book-open", 22.0, false, &crate::libraries::LibKind::Motifs.open_tip()).clicked() {
+                lib_act = Some(false);
+            }
         });
+        let now = ui.ctx().input(|i| i.time);
         if copy {
-            let now = ui.ctx().input(|i| i.time);
             if let Some(m) = self.motif_to_copy(st) {
                 self.copy_motif(&m, now);
             }
+        }
+        match lib_act {
+            Some(true) => self.create_library(crate::libraries::LibKind::Motifs, now),
+            Some(false) => self.open_library(crate::libraries::LibKind::Motifs),
+            None => {}
+        }
+        if let Some(name) = delete {
+            self.delete_motif(&name, now);
         }
         // Its own colours, each one editable on this line (they change in every part of it).
         if let Some(m) = st.motif.as_mut() {
@@ -1200,6 +1246,10 @@ impl App {
         ask
     }
 }
+
+/// «Colores del motivo»: this many swatches to a row, and at most this many colours (five rows).
+const MOTIF_COLOURS_ROW: usize = 7;
+const MOTIF_COLOURS_MAX: usize = 35;
 
 /// A line's motif's own colours (those that aren't the line's): each one a colour field; a
 /// change changes it in every shape and tile of the motif.
@@ -1218,15 +1268,28 @@ fn motif_colours(ui: &mut egui::Ui, pal: &crate::theme::Pal, m: &mut Motif) {
     if let Some(MotifKit::Tiles(t)) = &m.kit {
         all.extend(t.tiles().flat_map(|x| x.shapes.iter().cloned()));
     }
-    let colours = colours_of(&all, 6);
+    let colours = colours_of(&all, MOTIF_COLOURS_MAX);
     if colours.is_empty() {
         return;
     }
     ui.label(RichText::new("Colores del motivo").size(11.0).color(pal.muted)).tip("Cada color del motivo; cámbialo y cambia en todas sus partes");
-    for (i, c0) in colours.iter().enumerate() {
-        let mut c = *c0;
-        let changed = ui.push_id(("motif-colour", i), |ui| crate::colorui::edit(ui, &mut c)).inner;
-        if changed && c != *c0 {
+    // In rows of seven (asked for on 2026-12-29), as many rows as it has colours.
+    let mut picked: Option<(Rgba, Rgba)> = None;
+    for (row, chunk) in colours.chunks(MOTIF_COLOURS_ROW).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (k, c0) in chunk.iter().enumerate() {
+                let mut c = *c0;
+                let changed = ui.push_id(("motif-colour", row * MOTIF_COLOURS_ROW + k), |ui| crate::colorui::edit(ui, &mut c)).inner;
+                if changed && c != *c0 {
+                    picked = Some((*c0, c));
+                }
+            }
+        });
+    }
+    if let Some((c0, c)) = picked {
+        let c0 = &c0;
+        {
             let swap = |shapes: &mut Vec<MotifShape>| {
                 for s in shapes {
                     if s.fill == Paint::Solid(*c0) {

@@ -331,8 +331,10 @@ impl App {
         painter.rect_filled(view, 0.0, pal.pasteboard);
         let resp = ui.interact(view, ui.scope_id().with("canvas"), Sense::click_and_drag());
 
-        // Threading text: the next click links a frame (or makes one).
-        if self.threading.is_some() && resp.clicked() {
+        // «Copiar propiedades de…»: the next click picks the object they come from (copyprops.rs).
+        if self.props_pick(ui, &resp) {
+            // (Waiting for that click: the tools rest.)
+        } else if self.threading.is_some() && resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
                 self.finish_threading(p);
             }

@@ -1184,6 +1184,37 @@ Todo hecho: prueba general 636 de 636, anchos 0 de 1589.
 - Tab: además de ocultar la interfaz, muestra el Lienzo activo como se imprime, sin guías,
   cuadrícula, márgenes, bordes de marcos ni lo que queda fuera de él.
 
+## Pedidos del 29 de diciembre de 2026 (hechos el 29 y 30 de diciembre)
+
+- Versión 1.0 en Alfa: «Versión 1.0 (Build A20261229-1)» en Acerca de (cuadrado, como en YA! Font
+  y YA! Box) y en todos los instaladores (BUILD.txt, packaging/next-build.sh y version.sh).
+  packaging/macos/install-app.sh compila, reemplaza la app en Aplicaciones y la registra.
+- Iconos de la carpeta del escritorio (app, documento, librería y logo) con el contenedor de
+  YA! Font y los colores de YA! Box, claros y oscuros, en todos los sistemas.
+- Alinear y distribuir: objetos en las opciones de Selección, nodos en las de Selección - nodos, y
+  el panel (antes «Alinear») con los dos.
+- Librerías (.ydl): documentos de YA! Design con motivos, símbolos, patrones, esquinas, formas y
+  puntas; iconos Crear librería y Abrir librería en cada sitio; abrir un .ydl añade lo que trae.
+- Motivos: Crear, Copiar, Borrar (solo los del documento o de una librería) como iconos; colores
+  del motivo en filas de 7. Símbolos y Puntas: sus botones como iconos.
+- Formas personalizadas: «Añadir a las formas…» (menú Objeto y menú del objeto) pide un nombre y
+  la pone al final de las formas; Guardar forma y Borrar sobre «Básicas»; sin «Mis formas».
+- «Crear punta con la selección»; el menú del objeto sigue el orden de Edición, Objeto y Texto;
+  «Copiar propiedades de…» con el puntero rojo de Selección; «Simplificar trazado».
+- Caja de selección en los límites reales (puntas de la estrella, copias de un motivo disperso,
+  envolventes); Crear contornos de motivos con curvas y pocos nodos; la Silueta crece con el
+  objeto; las esquinas de Mosaico encajan con los laterales a cualquier ángulo.
+- Colocar un PDF de varias páginas: ventana para elegir las páginas y dónde ponerlas.
+- Font: la sección Glifos como el panel Glifos. Capas: Intro guarda el nombre y Esc lo deja.
+  Pixel: los pinceles, el lápiz, el borrador y el bote pintan en la capa nueva elegida.
+- Cuarto oscuro (Imagen › Cuarto oscuro, pestaña tras Capas en Pixel): revelado no destructivo de
+  RAW y TIFF en coma flotante de 32 bits con pila de módulos (Exposición, Balance de blancos,
+  Color, Curvas, Nitidez, Perspectiva, Reducción de ruido), perfil de salida, prueba de impresión,
+  importación desde cámaras y tarjetas (DCIM) y carpeta vigilada que trae las fotos nuevas solas.
+- GitHub: los trabajos de Mac e iOS piden macOS 15 (con macos-latest esperaban un Mac y GitHub
+  los cancelaba a los 15 minutos); la app universal se compila de una vez para los dos
+  procesadores.
+
 ## Plataformas
 
 - macOS (Apple Silicon e Intel), Windows (x64 y ARM64) y Linux (amd64 y arm64): compilan en

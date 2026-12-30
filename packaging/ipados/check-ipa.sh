@@ -8,7 +8,8 @@
 set -euo pipefail
 APP="$(cd "$(dirname "$0")/../.." && pwd)"
 IPA="${1:-$(ls -t "$APP"/target/dist/YA-Design-*-iOS.ipa | head -n 1)}"
-VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$APP/Cargo.toml" | head -n 1)"
+SHORT="$(cd "$APP" && . packaging/version.sh && printf '%s' "$SHORT")"
+BUILD_NUMBER="$(cd "$APP" && . packaging/version.sh && printf '%s' "$BUILD_NUMBER")"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/yadesign-ipa.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 unzip -q "$IPA" -d "$TMP"
@@ -36,7 +37,7 @@ check "el programa es ARM64 ($(lipo -archs "$BIN" 2>/dev/null))" [ "$(lipo -arch
 check "el programa es para iPhone y iPad" [ "$(build_field platform)" = 2 ]
 check "Info.plist correcto" plutil -lint "$PLIST"
 check "se llama YA! Design (app.yadesign)" [ "$(get CFBundleIdentifier)/$(get CFBundleExecutable)/$(get CFBundleDisplayName)" = "app.yadesign/YADesign/YA! Design" ]
-check "versión $(get CFBundleShortVersionString) ($VERSION en Cargo.toml)" [ "$(get CFBundleShortVersionString)" = "${VERSION%%[-+]*}" ]
+check "versión $(get CFBundleShortVersionString) y build $(get CFBundleVersion) (Cargo.toml y BUILD.txt)" [ "$(get CFBundleShortVersionString)/$(get CFBundleVersion)" = "$SHORT/$BUILD_NUMBER" ]
 MIN="$(get MinimumOSVersion)"
 MINOS="$(build_field minos)"
 check "abre desde iOS $MIN (el programa pide iOS ${MINOS:-?})" at_most "${MINOS:-99}" "$MIN"

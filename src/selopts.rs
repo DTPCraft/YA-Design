@@ -54,7 +54,10 @@ impl App {
         section(ui, &pal, "Duplicación avanzada", None, |ui| self.duplicate_section(ui));
         section(ui, &pal, "Matriz de repetición", None, |ui| self.repeat_section(ui));
         section(ui, &pal, "Organizar", None, |ui| self.arrange_section(ui, &sel));
-        section(ui, &pal, "Alinear y distribuir", None, |ui| self.align_section(ui, sel.len(), nodes_chosen));
+        // Only the objects' alignment and distribution here; the nodes' are in Selección - nodos
+        // (asked for on 2026-12-29).
+        let _ = nodes_chosen;
+        section(ui, &pal, "Alinear y distribuir", None, |ui| self.align_objects_section(ui, sel.len()));
         // A text's letters (its type and paragraphs) folded below, only when what's chosen holds
         // text (artistic, on a path, in a frame, or inside a group or a shape).
         if self.texts_chosen() {
@@ -108,14 +111,17 @@ impl App {
         }
     }
 
-    /// Alignment and distribution: of the objects to the Lienzo, to each other or to the first one
+    /// Alignment and distribution of the objects: to the Lienzo, to each other or to the first one
     /// chosen, the selection as one group or each object on its own («La selección: como un
-    /// grupo»); and of the chosen nodes.
-    fn align_section(&mut self, ui: &mut egui::Ui, count: usize, nodes: bool) {
+    /// grupo»), then distribution by centres, edges and the space between.
+    pub(crate) fn align_objects_section(&mut self, ui: &mut egui::Ui, count: usize) {
         let pal = self.pal;
         let ctx = ui.ctx().clone();
         use crate::theme::icon_button;
-        if count > 0 {
+        if count == 0 {
+            crate::theme::note(ui, "Elige objetos en el Lienzo para alinearlos o distribuirlos.");
+        }
+        ui.add_enabled_ui(count > 0, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Con relación a").size(12.0));
                 // A list: the Lienzo, the objects, the first or the last one chosen.
@@ -165,10 +171,15 @@ impl App {
             if let Some(s) = spread {
                 self.spread_objects(s);
             }
-        }
-        // The nodes chosen in node editing.
-        ui.add_space(4.0);
-        crate::theme::section_title(ui, &pal, "Nodos");
+        });
+    }
+
+    /// Alignment and distribution of the nodes chosen in node editing (Selección - nodos and the
+    /// «Alinear y distribuir» panel).
+    pub(crate) fn align_nodes_section(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal;
+        use crate::theme::icon_button;
+        let nodes = self.node_sel.is_some() && (self.node_more.len() + 1) >= 2;
         let mut node_act = None;
         ui.add_enabled_ui(nodes, |ui| {
             ui.horizontal(|ui| {

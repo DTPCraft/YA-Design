@@ -167,6 +167,7 @@ pub fn new_document(nd: &NewDoc) -> Document {
         pdf_kind: PdfKind::default(),
         line_numbers: LineNumbering::default(),
         index_marks: vec![],
+        shapes: vec![],
     };
     if nd.kind == DocKind::Layout {
         let mid = doc.new_id();

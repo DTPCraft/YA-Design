@@ -11,7 +11,7 @@ use std::path::Path;
 /// The bundle's Info.plist: the installed app's, the same text (assets/macos-Info.plist, with the
 /// document types YA! Design owns and opens: src/macopen.rs).
 pub(crate) fn info_plist() -> String {
-    crate::macopen::info_plist(env!("CARGO_PKG_VERSION"))
+    crate::macopen::info_plist(crate::brand::version())
 }
 
 /// What the bundle's icons are drawn from (the app's and the documents' drawings), as text.
@@ -20,6 +20,7 @@ fn icons_stamp() -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     crate::icons::APP_ICON_SVG.hash(&mut h);
     crate::icons::document_icon_svg().hash(&mut h);
+    crate::icons::library_icon_svg_for(false).hash(&mut h);
     format!("{:016x}\n", h.finish())
 }
 
@@ -72,12 +73,13 @@ pub fn relaunch_in_bundle(args: &[String]) -> Option<i32> {
     // again when the drawings change (a stamp of them beside the icons).
     let icns = contents.join("Resources/YADesign.icns");
     let document_icns = contents.join("Resources/YADesignDocument.icns");
+    let library_icns = contents.join("Resources/YADesignLibrary.icns");
     let stamp_path = contents.join("Resources/icons.stamp");
     let stamp = icons_stamp();
-    if !icns.is_file() || !document_icns.is_file() || std::fs::read_to_string(&stamp_path).ok().as_deref() != Some(stamp.as_str()) {
+    if !icns.is_file() || !document_icns.is_file() || !library_icns.is_file() || std::fs::read_to_string(&stamp_path).ok().as_deref() != Some(stamp.as_str()) {
         let tmp = std::env::temp_dir().join(format!("yadesign-icons-{}", std::process::id()));
         if crate::icons::write_app_icons(&tmp).is_ok() {
-            let ok = std::fs::copy(tmp.join("yadesign.icns"), &icns).is_ok() && std::fs::copy(tmp.join("yadesign-document.icns"), &document_icns).is_ok();
+            let ok = std::fs::copy(tmp.join("yadesign.icns"), &icns).is_ok() && std::fs::copy(tmp.join("yadesign-document.icns"), &document_icns).is_ok() && std::fs::copy(tmp.join("yadesign-library.icns"), &library_icns).is_ok();
             if ok {
                 let _ = std::fs::write(&stamp_path, &stamp);
                 // The Finder and the Dock read the bundle's icon again.

@@ -118,7 +118,7 @@ pub fn panel_name(id: u8) -> (&'static str, &'static str) {
         P_PAGES => ("Lienzos", "file-stack"),
         P_SYMBOLS => ("Símbolos", "component"),
         P_STYLE => ("Estilo", "shapes"),
-        _ => ("Alinear", "align-center-horizontal"),
+        _ => ("Alinear y distribuir", "align-center-horizontal"),
     }
 }
 

@@ -925,6 +925,11 @@ impl App {
                     });
                     crate::presetfield::after_combo(ui.ctx(), "Motivo", &r);
                 });
+                // The document's patterns kept in a library, or a library's brought in (2026-12-29).
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    self.library_icons(ui, crate::libraries::LibKind::Patterns);
+                });
                 crate::theme::field_row_n(ui, "Colores", 2, |ui| {
                     crate::colorui::edit_or_none(ui, &mut pf.fg);
                     crate::colorui::edit_or_none(ui, &mut pf.bg);
@@ -2215,6 +2220,8 @@ impl App {
             }
             Tool::Node => {
                 section(ui, &pal, "Nodos", None, |ui| self.node_options(ui));
+                // Only the nodes' alignment and distribution (asked for on 2026-12-29).
+                section(ui, &pal, "Alinear y distribuir", None, |ui| self.align_nodes_section(ui));
             }
             // Relleno: the fills (their stack, each one's settings, opacity and blend) and the
             // Color palette; no stroke settings.

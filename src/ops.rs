@@ -107,9 +107,24 @@ pub fn shape_outline(g: &Geom) -> kurbo::BezPath {
     out
 }
 
+/// How far (points) a motif's bent piece may stray when drawn again with few nodes.
+const MOTIF_FIT: f64 = 0.06;
+
+/// A bent piece of a motif (flattened as finely as the Lienzo draws it: thousands of tiny straight
+/// pieces) drawn again with few nodes — Bézier curves fitted within `MOTIF_FIT`, its corners kept
+/// sharp (asked for on 2026-12-29: «Crear contornos» of a motif left runs of straight lines).
+fn fewer_nodes(b: kurbo::BezPath) -> kurbo::BezPath {
+    let fitted = crate::curvefit::fit(&b, MOTIF_FIT);
+    if !fitted.elements().is_empty() && crate::curvefit::node_count(&fitted) < crate::curvefit::node_count(&b) {
+        fitted
+    } else {
+        b
+    }
+}
+
 /// A line's motif as objects of their own, where the Lienzo draws it (src/motifbend.rs), in the
-/// page's units: each bent piece a path with its paint, each placed copy its shapes with their
-/// fills and lines.
+/// page's units: each bent piece a path with its paint (with few nodes, fitted with curves), each
+/// placed copy its shapes with their fills and lines.
 fn motif_nodes(s: &ShapeData, m: &Motif) -> Vec<Node> {
     use crate::motifbend::MotifPiece;
     let tint = if m.tint && !s.stroke.paint.is_none() { Some(&s.stroke.paint) } else { None };
@@ -123,11 +138,11 @@ fn motif_nodes(s: &ShapeData, m: &Motif) -> Vec<Node> {
             MotifPiece::Bent(mut b, si, outline) => {
                 let Some(p) = paints.get(si).and_then(|(fill, line)| if outline { line.clone() } else { Some(fill.clone()) }) else { continue };
                 b.apply_affine(a);
-                out.push(shape(&b, p, StrokeStyle::default()));
+                out.push(shape(&fewer_nodes(b), p, StrokeStyle::default()));
             }
             MotifPiece::Area(mut b, p, _) => {
                 b.apply_affine(a);
-                out.push(shape(&b, p, StrokeStyle::default()));
+                out.push(shape(&fewer_nodes(b), p, StrokeStyle::default()));
             }
             MotifPiece::Copy(xf) => {
                 let k = (a * xf).determinant().abs().sqrt();

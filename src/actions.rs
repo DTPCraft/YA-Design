@@ -668,7 +668,9 @@ impl App {
                     t.sel.clear();
                 }
                 let page = self.tab().map(|t| t.page).unwrap_or(0);
-                self.ensure_pixel_layer(page, true);
+                // Always new pixels, in the current layer (it found the top pixels instead when
+                // there were some).
+                self.new_pixel_object(page);
             }
             A::NewAdjustment(i) => {
                 if let Some(adj) = Adj::all().get(i).cloned() {
@@ -770,7 +772,10 @@ impl App {
                 self.settings.snap = !self.settings.snap;
                 self.settings.save();
             }
-            A::AddToShapes(lib) => self.add_selection_to_library(lib, now),
+            A::AddToShapes => self.ask_shape_name(now),
+            A::CopyPropsFrom => self.start_copy_props(now),
+            A::SimplifyPath => self.simplify_paths(now),
+            A::ShowDarkroom => self.open_darkroom(),
             A::AddColorToSwatches(c) => self.add_color_to_swatches(c, now),
             A::SnapOpt(i) => {
                 self.settings.snap_to.flip(i as usize);

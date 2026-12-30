@@ -86,6 +86,23 @@
 				<string>DocumentIcon320</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Librería de YA! Design</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>app.yadesign.library</string>
+			</array>
+			<key>CFBundleTypeIconFiles</key>
+			<array>
+				<string>LibraryIcon64</string>
+				<string>LibraryIcon320</string>
+			</array>
+		</dict>
 	</array>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
@@ -113,6 +130,33 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>application/x-presscraft</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>app.yadesign.library</string>
+			<key>UTTypeDescription</key>
+			<string>Librería de YA! Design</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.content</string>
+			</array>
+			<key>UTTypeIconFiles</key>
+			<array>
+				<string>LibraryIcon64</string>
+				<string>LibraryIcon320</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ydl</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-yadesign-library</string>
 				</array>
 			</dict>
 		</dict>

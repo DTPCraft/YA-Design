@@ -44,12 +44,14 @@ pub enum FormPick {
 /// the collections. Returns the shape clicked.
 #[allow(clippy::too_many_arguments)]
 pub fn forms_list(ui: &mut egui::Ui, pal: &Pal, current: Tool, user: Option<(u16, u16)>, libs: &[crate::shapelib::UserLibrary], key: egui::Id, width: f32, max_h: f32) -> Option<FormPick> {
-    forms_list_as(ui, pal, current, user, libs, key, width, max_h, false)
+    forms_list_as(ui, pal, current, user, libs, key, width, max_h, false, None)
 }
 
-/// The shapes list; `grid`: a chosen collection as pictures too (the tool's options).
+/// The shapes list; `grid`: a chosen collection as pictures too (the tool's options); `icons`:
+/// a row drawn between the collection chips and the list (the options' «Guardar forma», «Borrar»
+/// and libraries).
 #[allow(clippy::too_many_arguments)]
-pub fn forms_list_as(ui: &mut egui::Ui, pal: &Pal, current: Tool, user: Option<(u16, u16)>, libs: &[crate::shapelib::UserLibrary], key: egui::Id, width: f32, max_h: f32, grid: bool) -> Option<FormPick> {
+pub fn forms_list_as(ui: &mut egui::Ui, pal: &Pal, current: Tool, user: Option<(u16, u16)>, libs: &[crate::shapelib::UserLibrary], key: egui::Id, width: f32, max_h: f32, grid: bool, icons: Option<&mut dyn FnMut(&mut egui::Ui)>) -> Option<FormPick> {
     let current = if user.is_some() { Tool::Move } else { current };
     let mut filter: Option<usize> = ui.data(|d| d.get_temp::<Option<usize>>(key)).unwrap_or_else(|| user.map(|(l, _)| COLLECTIONS.len() + l as usize).or_else(|| collection_of(current)));
     if filter.is_some_and(|f| f >= COLLECTIONS.len() + libs.len()) {
@@ -74,6 +76,10 @@ pub fn forms_list_as(ui: &mut egui::Ui, pal: &Pal, current: Tool, user: Option<(
         });
     });
     ui.data_mut(|d| d.insert_temp(key, filter));
+    if let Some(row) = icons {
+        ui.add_space(4.0);
+        row(ui);
+    }
     ui.add_space(4.0);
     let mut pick = None;
     // A pop-up keeps last frame's size and a scroll area never grows past the room it is given:
@@ -86,7 +92,32 @@ pub fn forms_list_as(ui: &mut egui::Ui, pal: &Pal, current: Tool, user: Option<(
             // on hover), so all 75 fit without scrolling.
             let cell = 40.0;
             let per_row = ((width / cell).floor() as usize).max(1);
-            // The person's own libraries first, then the collections.
+            for c in COLLECTIONS {
+                ui.add_space(5.0);
+                ui.label(RichText::new(c.name).font(crate::theme::semibold(11.0)).color(pal.muted));
+                ui.add_space(2.0);
+                for row in c.tools.chunks(per_row) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        for t in row {
+                            let inf = info(*t);
+                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(cell), Sense::click());
+                            let on = current == *t;
+                            if on {
+                                ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(8), pal.sel);
+                            } else if resp.hovered() {
+                                ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(8), pal.hover);
+                            }
+                            crate::icons::paint(ui, inf.icon, Rect::from_center_size(r.center(), Vec2::splat(22.0)), if on || resp.hovered() { pal.ink } else { pal.muted });
+                            let resp = resp.tip(format!("{} — {}", inf.name, crate::keys::os(crate::toolstrip::about(*t))));
+                            if resp.clicked() {
+                                pick = Some(FormPick::Tool(*t));
+                            }
+                        }
+                    });
+                }
+            }
+            // The person's own shapes after the collections («Formas personalizadas»).
             for (li, lib) in libs.iter().enumerate() {
                 if lib.shapes.is_empty() {
                     continue;
@@ -114,38 +145,13 @@ pub fn forms_list_as(ui: &mut egui::Ui, pal: &Pal, current: Tool, user: Option<(
                     });
                 }
             }
-            for c in COLLECTIONS {
-                ui.add_space(5.0);
-                ui.label(RichText::new(c.name).font(crate::theme::semibold(11.0)).color(pal.muted));
-                ui.add_space(2.0);
-                for row in c.tools.chunks(per_row) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        for t in row {
-                            let inf = info(*t);
-                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(cell), Sense::click());
-                            let on = current == *t;
-                            if on {
-                                ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(8), pal.sel);
-                            } else if resp.hovered() {
-                                ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(8), pal.hover);
-                            }
-                            crate::icons::paint(ui, inf.icon, Rect::from_center_size(r.center(), Vec2::splat(22.0)), if on || resp.hovered() { pal.ink } else { pal.muted });
-                            let resp = resp.tip(format!("{} — {}", inf.name, crate::keys::os(crate::toolstrip::about(*t))));
-                            if resp.clicked() {
-                                pick = Some(FormPick::Tool(*t));
-                            }
-                        }
-                    });
-                }
-            }
             return;
         }
         // One of the person's libraries: its shapes, one under another.
         if let Some(li) = filter.and_then(|f| f.checked_sub(COLLECTIONS.len())) {
             let Some(lib) = libs.get(li) else { return };
             if lib.shapes.is_empty() {
-                ui.label(RichText::new("Sin formas todavía").size(11.0).color(pal.muted)).tip("Elige una forma en el Lienzo y pulsa «Añadir la selección» en «Mis formas».");
+                ui.label(RichText::new("Sin formas todavía").size(11.0).color(pal.muted)).tip("Elige una forma en el Lienzo y pulsa «Guardar forma», o «Añadir a las formas» en su menú.");
             }
             for (si, s) in lib.shapes.iter().enumerate() {
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
@@ -251,13 +257,43 @@ impl App {
     /// have them.
     pub(crate) fn forms_options(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
+        let now = ui.input(|i| i.time);
         let tool = self.tool();
         let (user, libs) = (self.shape_opts.user, self.settings.shape_libs.clone());
         let mut pick = None;
+        // Just above the shapes: «Guardar forma» (the chosen objects' outline kept in «Formas
+        // personalizadas»), «Borrar» (the custom shape chosen in the list), and the shapes'
+        // libraries.
+        let (can_save, can_delete) = (self.can_keep_shape(), user.is_some());
+        let mut act: Option<u8> = None;
+        let mut row = |ui: &mut egui::Ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if ui.add_enabled_ui(can_save, |ui| crate::theme::icon_button(ui, &pal, "save", 22.0, false, "Guardar forma: los objetos elegidos, como una forma, al final de «Formas personalizadas»")).inner.on_disabled_hover_text("Elige en el Lienzo formas o grupos para guardarlos como forma").clicked() {
+                    act = Some(0);
+                }
+                if ui.add_enabled_ui(can_delete, |ui| crate::theme::icon_button(ui, &pal, "trash-2", 22.0, false, "Borrar: quita de «Formas personalizadas» la forma elegida en la lista")).inner.on_disabled_hover_text("Elige en la lista una de tus formas personalizadas para borrarla").clicked() {
+                    act = Some(1);
+                }
+                if crate::theme::icon_button(ui, &pal, "book-plus", 22.0, false, &crate::libraries::LibKind::Shapes.save_tip()).clicked() {
+                    act = Some(2);
+                }
+                if crate::theme::icon_button(ui, &pal, "book-open", 22.0, false, &crate::libraries::LibKind::Shapes.open_tip()).clicked() {
+                    act = Some(3);
+                }
+            });
+        };
         crate::theme::section(ui, &pal, "Formas y figuras", None, |ui| {
             let w = ui.available_width();
-            pick = forms_list_as(ui, &pal, tool, user, &libs, egui::Id::unique("forms-inline"), w, 100_000.0, true);
+            pick = forms_list_as(ui, &pal, tool, user, &libs, egui::Id::unique("forms-inline"), w, 100_000.0, true, Some(&mut row));
         });
+        match act {
+            Some(0) => self.ask_shape_name(now),
+            Some(1) => self.delete_custom_shape(now),
+            Some(2) => self.create_library(crate::libraries::LibKind::Shapes, now),
+            Some(3) => self.open_library(crate::libraries::LibKind::Shapes),
+            _ => {}
+        }
         if let Some(p) = pick {
             self.apply_form_pick(p);
         }
@@ -270,13 +306,12 @@ impl App {
         });
         crate::theme::section(ui, &pal, &name, None, |ui| {
             if self.shape_opts.user.is_some() {
-                crate::theme::note(ui, "Una forma de tus bibliotecas: arrástrala en el Lienzo para darle tamaño.");
+                crate::theme::note(ui, "Una de tus formas personalizadas: arrástrala en el Lienzo para darle tamaño.");
+                self.custom_shape_settings(ui);
             } else {
                 self.figure_settings(ui, tool, target);
             }
         });
-        // The person's own shapes, kept from the canvas («Añadir a las formas»).
-        crate::theme::fold_section(ui, &pal, "forms-mine", "Mis formas", false, |ui| self.libraries_card(ui));
     }
 
 }

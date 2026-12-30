@@ -837,6 +837,8 @@ impl Settings {
     }
     pub fn load() -> Settings {
         let mut s: Settings = Settings::path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // The person's shapes are one list now, «Formas personalizadas» (2026-12-29).
+        crate::shapelib::one_library(&mut s.shape_libs);
         // YA! Design starts with the first three modes on (Draw, Form, Pixel); the person turns the
         // others on from the modes bar when they want them.
         s.known_modes = Persona::ALL.to_vec();
@@ -892,6 +894,10 @@ pub enum FileWhat {
     MergeData,
     /// A file whose text styles come in (DOCX, ODT, RTF, a YA! Design document).
     TextStyles,
+    /// «Crear librería»: where the document's own ones of this kind are saved (a .ydl).
+    SaveLibrary(crate::libraries::LibKind),
+    /// «Abrir librería»: a library (.ydl) whose things come into the document.
+    OpenLibrary(crate::libraries::LibKind),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -986,6 +992,10 @@ pub struct App {
     pub crop: Option<(usize, kurbo::Rect)>,
     /// Threading text: the story whose out-port was clicked.
     pub threading: Option<u64>,
+    /// «Copiar propiedades de…» waiting for its source: the objects that get the properties.
+    pub props_from: Option<Vec<u64>>,
+    /// The Cuarto oscuro palette (src/darkroomui.rs).
+    pub darkroom_ui: crate::darkroomui::DarkroomUi,
     /// A guide being dragged out of a ruler: vertical?, position on the page.
     pub guide_drag: Option<(bool, f64)>,
     /// The guides' editor (its tab in the right bar), the guide in rotation mode and the guide
@@ -1241,6 +1251,8 @@ impl App {
             corner_sel: vec![],
             crop: None,
             threading: None,
+            props_from: None,
+            darkroom_ui: Default::default(),
             guide_drag: None,
             guide_ui: Default::default(),
             channels: Default::default(),
@@ -1555,6 +1567,8 @@ impl App {
             FileWhat::Place { .. } => crate::fileio::ask_place(),
             FileWhat::MergeData => crate::fileio::ask_data(),
             FileWhat::TextStyles => crate::fileio::ask_text_styles(),
+            FileWhat::SaveLibrary(kind) => crate::fileio::ask_save_library(&kind.default_name()),
+            FileWhat::OpenLibrary(kind) => crate::fileio::ask_open_library(&format!("Abrir librería de {}", kind.plural())),
         };
         self.file_ask = Some((fut, what));
     }
@@ -1592,6 +1606,16 @@ impl App {
                     FileWhat::TextStyles => {
                         if let Some(p) = paths.first() {
                             self.start_text_import(p, crate::textimport::ImportMode::Styles, now);
+                        }
+                    }
+                    FileWhat::SaveLibrary(kind) => {
+                        if let Some(p) = paths.first() {
+                            self.write_library(kind, p, now);
+                        }
+                    }
+                    FileWhat::OpenLibrary(_) => {
+                        for p in paths {
+                            self.import_library(&p, now);
                         }
                     }
                 }
@@ -1635,6 +1659,17 @@ impl App {
         }
     }
     pub fn open_path(&mut self, p: &std::path::Path) -> bool {
+        // A library (.ydl): its motifs, symbols, patterns, corners, shapes and arrowheads come into
+        // the document (src/libraries.rs).
+        if crate::libraries::is_library(p) {
+            let now = self.graph.now;
+            return self.import_library(p, now);
+        }
+        // A camera's RAW: developed in the Cuarto oscuro (src/darkroomui.rs).
+        if crate::darkroom::is_raw(p) {
+            let now = self.graph.now;
+            return self.develop_file(p, now);
+        }
         // Word processors' texts (DOCX, ODT, RTF, TXT): read, then the import window.
         if crate::textimport::is_text_file(p) {
             let now = self.graph.now;
@@ -1888,6 +1923,8 @@ impl eframe::App for App {
         }
         // A file window's answer (it doesn't stop the app while it is open).
         self.poll_file_ask(&ctx, now);
+        // The Cuarto oscuro's file windows, and new photos while it watches for them.
+        self.darkroom_tick(&ctx, now);
         // A change made after the canvas was drawn (a panel below it) shows at once.
         if self.tab().is_some_and(|t| t.layout_rev != t.rev) {
             ctx.request_repaint();

@@ -24,12 +24,16 @@ concurrency:
 jobs:
   macos:
     name: macOS (Apple Silicon e Intel) · .dmg
-    # GitHub retires old macOS versions (macos-14 stopped with «The configuration
-    # 'macos-14-arm64-us-xl' is not supported»), so it asks for macos-latest: always a current
-    # Apple Silicon Mac, which also builds the Intel half.
-    runs-on: macos-latest
+    # macOS 15 on Apple Silicon (it also builds the Intel half). Not macos-latest: while GitHub
+    # moves that label to its newest macOS, which it has few of («Due to capacity constraints, jobs
+    # targeting macOS arm64 runners may experience longer queue times»), the jobs asking for it
+    # waited 5 to 15 minutes for a Mac and most were given up after 15 («The job was not acquired
+    # by Runner of type hosted even after multiple attempts»: 2026-12-27 to 12-30, here and in
+    # YA! Font), while YA! Box's got one at once. When GitHub retires macOS 15, use the next one
+    # (macos-14 stopped with «The configuration 'macos-14-arm64-us-xl' is not supported»).
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
@@ -51,7 +55,7 @@ jobs:
         env:
           CHECK_DMG_STRICT: "1"
         run: bash packaging/macos/check-dmg.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: YA-Design-macOS
           path: target/dist/*.dmg
@@ -60,7 +64,7 @@ jobs:
     name: Windows (x64 y ARM64) · instalador
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
@@ -93,7 +97,7 @@ jobs:
         run: ./packaging/windows/build-installer.ps1 -NoBuild
       - name: Probar el instalador
         run: ./packaging/windows/check-installer.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: YA-Design-Windows
           path: target/dist/*.exe
@@ -105,7 +109,7 @@ jobs:
     # waits for an ARM computer, which private repositories may not get.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
@@ -131,17 +135,18 @@ jobs:
           platforms: arm64
       - name: Probar la instalación en ARM64 (emulado)
         run: docker run --rm --platform linux/arm64 -v "$PWD:/w" -w /w ubuntu:22.04 bash -c "apt-get update -qq > /dev/null && bash packaging/linux/check-deb.sh"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: YA-Design-Linux
           path: target/dist/*.deb
 
   ios:
     name: iPhone y iPad · .ipa
-    # A Mac with Xcode, whose iPhone and iPad SDK builds and signs the app.
-    runs-on: macos-latest
+    # A Mac with Xcode, whose iPhone and iPad SDK builds and signs the app: macOS 15, for the same
+    # reason as the Mac's job.
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
@@ -159,7 +164,7 @@ jobs:
         run: bash packaging/ipados/build-ipa.sh
       - name: Probar el .ipa
         run: bash packaging/ipados/check-ipa.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: YA-Design-iOS
           path: target/dist/*.ipa
@@ -168,7 +173,7 @@ jobs:
     name: Android (ARM64 y x64) · .apk
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android, x86_64-linux-android
@@ -214,11 +219,12 @@ jobs:
         # one APK; Android installs the part for its own processor.
         run: cargo apk build -p yadesign-mobile --release
       - name: Nombre con la versión
+        # The version and build (Cargo.toml and BUILD.txt), as YA! Design's About window shows them.
         run: |
-          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          . packaging/version.sh
           mkdir -p target/dist
-          cp target/release/apk/YADesign.apk "target/dist/YA-Design-$VERSION-Android.apk"
-      - uses: actions/upload-artifact@v4
+          cp target/release/apk/YADesign.apk "target/dist/YA-Design-$TAG-Android.apk"
+      - uses: actions/upload-artifact@v6
         with:
           name: YA-Design-Android
           path: target/dist/*.apk
@@ -232,7 +238,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v6
         with:
           path: dist
           merge-multiple: true

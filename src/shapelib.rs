@@ -1,13 +1,27 @@
-//! The person's own shapes: shapes drawn on the canvas are kept in
-//! libraries of their own (saved with YA! Design's settings, so every document has them), shown
-//! in «Formas y figuras» after its collections and drawn like any other shape: dragged out to any
-//! size (⇧ keeps their proportions), then edited as curves.
+//! The person's own shapes, «Formas personalizadas»: shapes drawn on the canvas, kept with
+//! YA! Design's settings (so every document has them) by «Añadir a las formas» or «Guardar forma»
+//! under a name the person gives, shown in «Formas y figuras» after its collections and drawn like
+//! any other shape: dragged out to any size (⇧ keeps their proportions), then edited as curves.
+//! Libraries (.ydl, libraries.rs) carry them to other computers.
 
 use crate::app::App;
 use crate::model::*;
 use eframe::egui;
 use kurbo::{Affine, BezPath, PathEl, Shape as _};
-use crate::theme::Tip;
+
+/// What the person's shapes are called: one list, after the ready-made collections (asked for on
+/// 2026-12-29; before, they could be kept in several libraries of their own).
+pub const CUSTOM: &str = "Formas personalizadas";
+
+/// The person's shapes as one list, «Formas personalizadas» (older settings may have several
+/// libraries: their shapes are put together, in order).
+pub fn one_library(libs: &mut Vec<UserLibrary>) {
+    if libs.is_empty() || (libs.len() == 1 && libs[0].name == CUSTOM) {
+        return;
+    }
+    let shapes: Vec<UserShape> = libs.drain(..).flat_map(|l| l.shapes).collect();
+    libs.push(UserLibrary { name: CUSTOM.into(), shapes });
+}
 
 /// One shape of a library.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, Default)]
@@ -131,100 +145,103 @@ impl App {
         self.settings.shape_libs.get(l as usize)?.shapes.get(i as usize)
     }
 
-    /// Keeps the selected shapes, as one, in library `lib` (a new one with None).
-    pub(crate) fn add_selection_to_library(&mut self, lib: Option<usize>, now: f64) {
-        let Some(tab) = self.tab() else { return };
-        let nodes = tab.selected();
-        let path = outline_of(&nodes);
-        let first_name = nodes.first().map(|n| n.name.clone()).unwrap_or_default();
-        let libs = &self.settings.shape_libs;
-        let li = match lib {
-            Some(i) if i < libs.len() => i,
-            _ => {
-                let n = libs.len() + 1;
-                self.settings.shape_libs.push(UserLibrary { name: if n == 1 { "Mis formas".into() } else { format!("Mis formas {n}") }, shapes: vec![] });
-                self.settings.shape_libs.len() - 1
-            }
-        };
-        let count = self.settings.shape_libs[li].shapes.len();
-        let name = if first_name.is_empty() || first_name.starts_with("Capa") { format!("Forma {}", count + 1) } else { first_name };
-        let Some(shape) = user_shape(&name, &path) else {
-            self.notify("Elige una o más formas en el Lienzo para guardarlas en una biblioteca.", now);
-            return;
-        };
-        self.settings.shape_libs[li].shapes.push(shape);
-        self.settings.save();
-        let lib_name = self.settings.shape_libs[li].name.clone();
-        self.notify(format!("«{name}» se guardó en «{lib_name}»."), now);
+    /// Whether the objects chosen on the Lienzo can be kept as a shape (shapes, or groups of them).
+    pub(crate) fn can_keep_shape(&self) -> bool {
+        self.tab().map(|t| !outline_of(&t.selected()).elements().is_empty()).unwrap_or(false)
     }
 
-    /// The libraries' card in «Formas y figuras»: keep the selection as a shape, make, rename
-    /// and delete libraries and shapes.
-    pub(crate) fn libraries_card(&mut self, ui: &mut egui::Ui) {
-        let now = ui.input(|i| i.time);
-        let has_shapes = self.tab().map(|t| t.selected().iter().any(|n| matches!(n.kind, Kind::Shape(_) | Kind::Group))).unwrap_or(false);
-        let key = egui::Id::unique("shape-lib-current");
-        let mut cur: usize = ui.data(|d| d.get_temp(key)).unwrap_or(0);
-        let n = self.settings.shape_libs.len();
-        cur = cur.min(n.saturating_sub(1));
-        if n == 0 {
-            crate::theme::note(ui, "Dibuja una forma, elígela y guárdala aquí: aparecerá en la lista de formas, en todos tus documentos.");
-        } else {
-            ui.horizontal(|ui| {
-                ui.label("Biblioteca");
-                let name = self.settings.shape_libs[cur].name.clone();
-                crate::theme::combo("shape-lib").width(ui.available_width()).selected_text(name).show_ui(ui, |ui| {
-                    for (i, l) in self.settings.shape_libs.iter().enumerate() {
-                        ui.selectable_value(&mut cur, i, format!("{} ({})", l.name, l.shapes.len()));
-                    }
-                });
-            });
-            let mut name = self.settings.shape_libs[cur].name.clone();
-            ui.horizontal(|ui| {
-                ui.label("Nombre");
-                if ui.add(egui::TextEdit::singleline(&mut name).desired_width(ui.available_width())).changed() && !name.trim().is_empty() {
-                    self.settings.shape_libs[cur].name = name.clone();
-                    self.settings.save();
-                }
-            });
+    /// «Añadir a las formas» and «Guardar forma»: the window asking the name the chosen objects'
+    /// shape is kept under.
+    pub(crate) fn ask_shape_name(&mut self, now: f64) {
+        if !self.can_keep_shape() {
+            self.notify("Elige una o más formas en el Lienzo para añadirlas a las formas.", now);
+            return;
         }
-        ui.data_mut(|d| d.insert_temp(key, cur));
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(has_shapes, egui::Button::new(if n == 0 { "Guardar la selección" } else { "Añadir la selección" })).tip("La forma elegida (o varias, como una sola) pasa a la biblioteca").clicked() {
-                self.add_selection_to_library((n > 0).then_some(cur), now);
+        let first = self.tab().and_then(|t| t.selected().first().map(|n| n.name.clone())).unwrap_or_default();
+        let count = self.custom_shapes().len();
+        let name = if first.is_empty() || first.starts_with("Capa") { format!("Forma {}", count + 1) } else { first };
+        self.dialog = Some(crate::dialogs::Dialog::ShapeName { name });
+    }
+
+    /// Keeps the chosen objects' outline, as one shape named `name`, at the end of «Formas
+    /// personalizadas». The name it got.
+    pub(crate) fn add_selection_to_shapes(&mut self, name: &str, now: f64) -> Option<String> {
+        let path = self.tab().map(|t| outline_of(&t.selected())).unwrap_or_default();
+        let mut shapes = self.custom_shapes();
+        let base = if name.trim().is_empty() { format!("Forma {}", shapes.len() + 1) } else { name.trim().to_string() };
+        let name = crate::libraries::free_name(&base, |c| shapes.iter().any(|s| s.name == c));
+        let Some(shape) = user_shape(&name, &path) else {
+            self.notify("Elige una o más formas en el Lienzo para añadirlas a las formas.", now);
+            return None;
+        };
+        shapes.push(shape);
+        self.set_custom_shapes(shapes);
+        self.notify(format!("«{name}» se añadió a {CUSTOM}."), now);
+        Some(name)
+    }
+
+    /// «Borrar» in «Formas y figuras»: the shape of «Formas personalizadas» chosen in the list
+    /// taken out of it.
+    pub(crate) fn delete_custom_shape(&mut self, now: f64) {
+        let Some((_, i)) = self.shape_opts.user else { return };
+        let mut shapes = self.custom_shapes();
+        if (i as usize) >= shapes.len() {
+            return;
+        }
+        let gone = shapes.remove(i as usize);
+        self.set_custom_shapes(shapes);
+        self.shape_opts.user = None;
+        if matches!(self.tool(), crate::tools::Tool::Shape(_)) {
+            self.set_tool(crate::tools::Tool::Rect);
+        }
+        self.notify(format!("«{}» se quitó de {CUSTOM}.", gone.name), now);
+    }
+
+    /// The window of «Añadir a las formas»: the shape's name, then Cancelar or Añadir (Intro).
+    pub(crate) fn shape_name_dialog(&mut self, ui: &mut egui::Ui, name: &mut String, escape: bool) -> bool {
+        let pal = self.pal;
+        let now = ui.input(|i| i.time);
+        let mut close = escape;
+        let mut add = false;
+        ui.set_width(320.0);
+        ui.horizontal(|ui| {
+            ui.label("Nombre");
+            let r = ui.add(egui::TextEdit::singleline(name).desired_width(ui.available_width()));
+            if !r.has_focus() && ui.ctx().memory(|m| m.focused().is_none()) {
+                r.request_focus();
             }
-            if ui.button("Nueva biblioteca").clicked() {
-                let k = self.settings.shape_libs.len() + 1;
-                self.settings.shape_libs.push(UserLibrary { name: if k == 1 { "Mis formas".into() } else { format!("Mis formas {k}") }, shapes: vec![] });
-                self.settings.save();
-                ui.data_mut(|d| d.insert_temp(key, k - 1));
-            }
-            if n > 0 && ui.button("Borrar la biblioteca").tip("Borra la biblioteca y sus formas").clicked() {
-                self.settings.shape_libs.remove(cur);
-                if self.shape_opts.user.map(|(l, _)| l as usize == cur).unwrap_or(false) {
-                    self.shape_opts.user = None;
-                }
-                self.settings.save();
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                add = true;
             }
         });
-        // The shape of a library being drawn now: its name, and taking it out.
-        if let Some((l, i)) = self.shape_opts.user {
-            let (l, i) = (l as usize, i as usize);
-            if let Some(mut name) = self.settings.shape_libs.get(l).and_then(|lib| lib.shapes.get(i)).map(|s| s.name.clone()) {
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label("Forma");
-                    if ui.add(egui::TextEdit::singleline(&mut name).desired_width(ui.available_width())).changed() && !name.trim().is_empty() {
-                        self.settings.shape_libs[l].shapes[i].name = name.clone();
-                        self.settings.save();
-                    }
-                });
-                if ui.button("Quitar esta forma de la biblioteca").clicked() {
-                    self.settings.shape_libs[l].shapes.remove(i);
-                    self.shape_opts.user = None;
-                    self.settings.save();
-                }
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            if crate::dialogs_ui::secondary(ui, "Cancelar") {
+                close = true;
             }
+            if crate::dialogs_ui::primary(ui, &pal, "Añadir") {
+                add = true;
+            }
+        });
+        if add {
+            let n = name.clone();
+            self.add_selection_to_shapes(&n, now);
+            close = true;
         }
+        close
+    }
+
+    /// «Ajustes de la forma» for a shape of «Formas personalizadas» chosen in the list: its name.
+    pub(crate) fn custom_shape_settings(&mut self, ui: &mut egui::Ui) {
+        let Some((_, i)) = self.shape_opts.user else { return };
+        let mut shapes = self.custom_shapes();
+        let Some(mut name) = shapes.get(i as usize).map(|s| s.name.clone()) else { return };
+        ui.horizontal(|ui| {
+            ui.label("Nombre");
+            if ui.add(egui::TextEdit::singleline(&mut name).desired_width(ui.available_width())).changed() && !name.trim().is_empty() {
+                shapes[i as usize].name = name.clone();
+                self.set_custom_shapes(shapes);
+            }
+        });
     }
 }

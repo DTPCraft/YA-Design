@@ -105,11 +105,17 @@ impl App {
         // Pixel's Canales, opened from Imagen › Canales, has its tab right after Capas
         // (src/channels.rs).
         let channels = self.channels.open && self.persona == Persona::Pixel;
-        let mut tab = if (!guides && self.left_tab == 3) || (!channels && self.left_tab == 4) { 0 } else { self.left_tab };
+        // Pixel's Cuarto oscuro, opened from Imagen › Cuarto oscuro, has its tab right after Capas
+        // (src/darkroomui.rs).
+        let darkroom = self.darkroom_ui.open && self.persona == Persona::Pixel;
+        let mut tab = if (!guides && self.left_tab == 3) || (!channels && self.left_tab == 4) || (!darkroom && self.left_tab == 5) { 0 } else { self.left_tab };
         {
             let r = Rect::from_min_size(full.min + Vec2::new(10.0, 8.0), Vec2::new(full.width() - 20.0, 24.0));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
             let mut tabs: Vec<(u8, &str)> = vec![(0u8, "Capas")];
+            if darkroom {
+                tabs.push((5, "Cuarto oscuro"));
+            }
             if channels {
                 tabs.push((4, "Canales"));
             }
@@ -131,6 +137,11 @@ impl App {
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         if tab == 1 {
             self.pages_panel(&mut child);
+        } else if tab == 5 {
+            egui::ScrollArea::vertical().id_salt("darkroom-side").auto_shrink(false).show(&mut child, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
+                self.darkroom_panel(ui)
+            });
         } else if tab == 4 {
             egui::ScrollArea::vertical().id_salt("channels-side").auto_shrink(false).show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);

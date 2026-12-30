@@ -1182,13 +1182,60 @@ fn from_corner(t: Track) -> Track {
     Track { pts, at }
 }
 
+/// How the side tiles end at a corner with its own tile, so the corner tile fills exactly what's
+/// left at any angle (asked for on 2026-12-29: the corners didn't fit): the incoming tiles' end
+/// and the outgoing ones' start stay square to the line on the corner's outer side, half the
+/// band's height from the corner, and on its inner side reach where the band's inner edges meet
+/// (its inner mitre). How much further along the line the incoming tiles' inner end goes, how much
+/// the outgoing ones' inner start does (each at most `room` back), and the inner side's sign
+/// (+1: across the line's left, as `bend.place` measures it).
+fn corner_ends(c: &Corner, h2: f64, room: f64) -> (f64, f64, f64) {
+    let (d0, d1) = (c.d0, c.d1);
+    let (n0, n1) = (Vec2::new(-d0.y, d0.x), Vec2::new(-d1.y, d1.x));
+    let sg = if c.outer() { 1.0 } else { -1.0 };
+    // p + sg·h2·n0 + t0·d0 = p + sg·h2·n1 + t1·d1.
+    let r = (n1 - n0) * (sg * h2);
+    let det = -d0.x * d1.y + d1.x * d0.y;
+    if det.abs() < 1e-9 {
+        return (0.0, 0.0, sg);
+    }
+    let t0 = (-r.x * d1.y + d1.x * r.y) / det;
+    let t1 = (d0.x * r.y - d0.y * r.x) / det;
+    // A tile is squeezed at most `room` on its inner side (sharp corners); it stretches toward the
+    // corner at most the band's height (gentle ones need less than half of it).
+    let room = room.max(0.0);
+    ((t0 + h2).clamp(-room, 2.0 * h2), (t1 - h2).clamp(-2.0 * h2, room), sg)
+}
+
+/// For the checks: at a corner turning `turn_deg` degrees (positive: an outer corner), how far
+/// apart the incoming tiles' inner end and the outgoing ones' inner start are, and how far the
+/// corner tile's inner corner is from them (both 0 when they fit edge to edge).
+pub(crate) fn corner_fit(turn_deg: f64) -> (f64, f64) {
+    let a = turn_deg.to_radians();
+    let c = Corner { s: 10.0, at: Point::new(5.0, 7.0), d0: Vec2::new(1.0, 0.0), d1: Vec2::new(a.cos(), a.sin()) };
+    let h2 = 1.5;
+    let ends = corner_ends(&c, h2, 100.0);
+    let (din, dout, sg) = ends;
+    let (n0, n1) = (Vec2::new(0.0, 1.0), Vec2::new(-c.d1.y, c.d1.x));
+    let e_in = c.at + c.d0 * (-h2 + din) + n0 * (sg * h2);
+    let e_out = c.at + c.d1 * (h2 + dout) + n1 * (sg * h2);
+    let q = corner_quad(&c, h2, ends);
+    let inner = if c.outer() { q[2] } else { q[0] };
+    (e_in.distance(e_out), inner.distance(e_in))
+}
+
 /// Where a corner tile's box goes round a corner: its top-left, top-right, bottom-left and
 /// bottom-right, the incoming tiles meeting its left side and the outgoing ones its bottom side
-/// (outer corners) or its top side (inner ones). `h2`: half the tiles' height.
-fn corner_quad(c: &Corner, h2: f64) -> [Point; 4] {
+/// (outer corners) or its top side (inner ones). `h2`: half the tiles' height; `ends`: how the
+/// side tiles end there (`corner_ends`), whose inner ends it meets.
+fn corner_quad(c: &Corner, h2: f64, ends: (f64, f64, f64)) -> [Point; 4] {
     let (d0, d1) = (c.d0, c.d1);
     let (n0, n1) = (Vec2::new(-d0.y, d0.x), Vec2::new(-d1.y, d1.x));
     let p = c.at;
+    let (din, dout, sg) = ends;
+    // Where the incoming tiles' inner end and the outgoing ones' inner start are (the same point
+    // unless one was held back).
+    let inner = (p + d0 * (-h2 + din) + n0 * (sg * h2)).midpoint(p + d1 * (h2 + dout) + n1 * (sg * h2));
     let mitre = |sign: f64| {
         let s = n0 + n1;
         let d = 1.0 + n0.dot(n1);
@@ -1202,14 +1249,12 @@ fn corner_quad(c: &Corner, h2: f64) -> [Point; 4] {
     };
     if c.outer() {
         let p00 = p - d0 * h2 - n0 * h2;
-        let p01 = (p - d0 * h2 + n0 * h2).midpoint(p + d1 * h2 + n1 * h2);
         let p11 = p + d1 * h2 - n1 * h2;
-        [p00, mitre(-1.0), p01, p11]
+        [p00, mitre(-1.0), inner, p11]
     } else {
-        let p00 = (p - d0 * h2 - n0 * h2).midpoint(p + d1 * h2 - n1 * h2);
         let p01 = p - d0 * h2 + n0 * h2;
         let p10 = p + d1 * h2 + n1 * h2;
-        [p00, p10, p01, mitre(1.0)]
+        [inner, p10, p01, mitre(1.0)]
     }
 }
 
@@ -1288,12 +1333,36 @@ fn tile_pieces(local: &BezPath, st: &StrokeStyle, ts: &TileSet, m: &Motif, tol: 
             let one = side.as_ref().map(|s| s.w * k).unwrap_or(big_h);
             let fade = |mm: f64| one.max(1.5 * big_h * mm.abs()).min(span * 0.5).max(1e-9);
             let (f0, f1) = (fade(m0), fade(m1));
+            // At a corner with its own tile the side tiles end slanted, square on its outer side
+            // and out to the band's inner mitre on its inner one (`corner_ends`), less and less
+            // over the tile next to it.
+            let h2 = big_h / 2.0;
+            let room = 0.9 * one.min(span * 0.5);
+            let start_end = match (c0, t0) {
+                (Some(c), Some(_)) => {
+                    let (_, dout, sg) = corner_ends(c, h2, room);
+                    (dout, sg)
+                }
+                _ => (0.0, 0.0),
+            };
+            let end_end = match (c1, t1) {
+                (Some(c), Some(_)) => {
+                    let (din, _, sg) = corner_ends(c, h2, room);
+                    (din, sg)
+                }
+                _ => (0.0, 0.0),
+            };
+            let (from, to) = (s0 - a, s1 - a);
+            let fl = one.min(span * 0.5).max(1e-9);
             let lay = |out: &mut Vec<MotifPiece>, tile: &Laid, p0: f64, p1: f64| {
                 bend_out(out, &tile.flat, &|q| {
                     let s = p0 - a + q.x / tile.w * (p1 - p0);
                     let across = (q.y - tile.h / 2.0) * k;
                     let slide = across * (m0 * (1.0 - s / f0).max(0.0) + m1 * (1.0 - (span - s) / f1).max(0.0));
-                    bend.place(s + slide, across)
+                    // How far toward the inner side a place is (0 on the outer edge, 1 on the inner).
+                    let inward = |sg: f64| ((sg * across / h2.max(1e-9)) + 1.0) / 2.0;
+                    let slant = start_end.0 * inward(start_end.1).clamp(0.0, 1.0) * (1.0 - (s - from) / fl).clamp(0.0, 1.0) + end_end.0 * inward(end_end.1).clamp(0.0, 1.0) * (1.0 - (to - s) / fl).clamp(0.0, 1.0);
+                    bend.place(s + slide + slant, across)
                 });
             };
             if !closed && si == 0 {
@@ -1346,10 +1415,23 @@ fn tile_pieces(local: &BezPath, st: &StrokeStyle, ts: &TileSet, m: &Motif, tol: 
                 lay(&mut out, tile, p0, p1);
             }
         }
-        // The corner tiles, over the side tiles.
+        // The corner tiles, over the side tiles, meeting their ends (as `corner_ends` made them,
+        // held back as far as on the shorter of the two stretches beside the corner).
+        let one = side.as_ref().map(|s| s.w * k).unwrap_or(big_h);
+        let stretch_around = |c: &Corner| {
+            let i = bounds.iter().position(|b| (*b - c.s).abs() < 1e-9);
+            let before = i.filter(|&i| i > 0).map(|i| bounds[i] - bounds[i - 1]).unwrap_or_else(|| bounds.last().copied().unwrap_or(0.0) - bounds[bounds.len().saturating_sub(2)]);
+            let after = i.filter(|&i| i + 1 < bounds.len()).map(|i| bounds[i + 1] - bounds[i]).unwrap_or(bounds.get(1).copied().unwrap_or(0.0));
+            (before, after)
+        };
         for c in &corners {
             let Some(tile) = tile_at(c) else { continue };
-            let [p00, p10, p01, p11] = corner_quad(c, big_h / 2.0);
+            let (before, after) = stretch_around(c);
+            let h2 = big_h / 2.0;
+            let din = corner_ends(c, h2, 0.9 * one.min(before * 0.5)).0;
+            let dout = corner_ends(c, h2, 0.9 * one.min(after * 0.5)).1;
+            let sg = if c.outer() { 1.0 } else { -1.0 };
+            let [p00, p10, p01, p11] = corner_quad(c, h2, (din, dout, sg));
             bend_out(&mut corner_out, &tile.flat, &|q| {
                 let (u, v) = ((q.x / tile.w).clamp(-0.5, 1.5), (q.y / tile.h).clamp(-0.5, 1.5));
                 p00.lerp(p10, u).lerp(p01.lerp(p11, u), v)

@@ -12,19 +12,21 @@ use kurbo::{Affine, Point};
 /// something to show (what its visible layers hold), their texts with their stories, as one group
 /// named `name` centred on `at` (None: the middle of Lienzo `page`), chosen; one undo step.
 /// Which of its Lienzos it was (None: nothing to place).
-pub(crate) fn place_document_into(tab: &mut crate::app::DocTab, doc: &Document, page: usize, at: Option<Point>, name: &str) -> Option<usize> {
-    let objects = |p: &Page| -> Vec<Node> {
-        let mut v = vec![];
-        for l in p.layers.iter().filter(|l| l.visible) {
-            if l.is_group() {
-                v.extend(l.children.iter().filter(|n| n.visible).cloned());
-            } else {
-                v.push(l.clone());
-            }
+/// What a page of a document gives when placed: the visible objects of its visible layers.
+pub(crate) fn page_objects(p: &Page) -> Vec<Node> {
+    let mut v = vec![];
+    for l in p.layers.iter().filter(|l| l.visible) {
+        if l.is_group() {
+            v.extend(l.children.iter().filter(|n| n.visible).cloned());
+        } else {
+            v.push(l.clone());
         }
-        v
-    };
-    let (pi, nodes) = doc.pages.iter().enumerate().map(|(i, p)| (i, objects(p))).find(|(_, v)| !v.is_empty())?;
+    }
+    v
+}
+
+pub(crate) fn place_document_into(tab: &mut crate::app::DocTab, doc: &Document, page: usize, at: Option<Point>, name: &str) -> Option<usize> {
+    let (pi, nodes) = doc.pages.iter().enumerate().map(|(i, p)| (i, page_objects(p))).find(|(_, v)| !v.is_empty())?;
     let center = at.or_else(|| tab.pages().get(page).map(|p| Point::new(p.w / 2.0, p.h / 2.0)))?;
     tab.text = None;
     crate::pasteext::nodes_in_as(tab, page, nodes, &doc.stories, center, Some(name), "Colocar");
@@ -451,6 +453,12 @@ impl App {
             self.notify("Una fuente no se coloca: se abre en el modo Font (Archivo › Abrir).", now);
             return false;
         }
+        // Several pages with something on them: a window to choose which (src/placepages.rs).
+        if doc.pages.iter().filter(|p| !page_objects(p).is_empty()).count() > 1 {
+            let st = crate::placepages::PlacePages::new(doc, &name, page, at, &self.fonts);
+            self.dialog = Some(crate::dialogs::Dialog::PlacePages(Box::new(st)));
+            return true;
+        }
         let Some(tab) = self.tab_mut() else { return false };
         let Some(pi) = place_document_into(tab, &doc, page, at, &name) else {
             self.notify(format!("{name} no tiene nada que colocar."), now);
@@ -599,64 +607,48 @@ impl App {
         if self.persona == crate::app::Persona::Pixel && self.tab().is_some_and(|t| t.chosen_picture().is_some()) {
             items.extend([a("Canales", A::ShowChannels), MItem::Sep]);
         }
-        // Writing in a text: its notes and styles first.
+        // Writing in a text: its paragraph style and notes first, in the Texto menu's order.
         if self.tab().is_some_and(|t| t.text.is_some()) {
-            if self.note_at_caret().is_some() {
-                items.push(a("Editar nota…", A::TextMore(2)));
-            }
-            items.push(sub("Notas", vec![a("Insertar nota al pie", A::TextMore(0)), a("Insertar nota al final", A::TextMore(1))]));
             items.push(a("Opciones de estilo de párrafo…", A::TextMore(13)));
+            let mut notes = vec![a("Insertar nota al pie", A::TextMore(0)), a("Insertar nota al final", A::TextMore(1))];
+            if self.note_at_caret().is_some() {
+                notes.push(a("Editar nota…", A::TextMore(2)));
+            }
+            items.push(sub("Notas", notes));
             items.push(MItem::Sep);
         }
         if has_sel {
-            items.extend([a("Cortar", A::Cut), a("Copiar", A::Copy), a("Pegar", A::Paste), a("Duplicar", A::Duplicate), a("Borrar", A::Delete), MItem::Sep]);
+            // What the Edición menu has, in its order.
+            items.extend([a("Cortar", A::Cut), a("Copiar", A::Copy), a("Copiar propiedades de…", A::CopyPropsFrom), a("Pegar", A::Paste), a("Borrar", A::Delete), MItem::Sep, a("Duplicar", A::Duplicate), a("Duplicación avanzada…", A::ShowSection(0)), MItem::Sep]);
+            // What the Objeto menu has, in its order.
+            items.extend([a("Agrupar", A::Group), a("Desagrupar", A::Ungroup), MItem::Sep, a("Bloquear", A::Lock), a("Ocultar", A::Hide), MItem::Sep]);
             items.push(sub("Organizar", vec![a("Traer al frente", A::Arrange(2)), a("Hacia delante", A::Arrange(1)), a("Hacia atrás", A::Arrange(-1)), a("Enviar detrás", A::Arrange(-2))]));
-            items.push(sub("Alinear", vec![a("Izquierda", A::AlignObjects(AlignTo::Left)), a("Centro horizontal", A::AlignObjects(AlignTo::HCenter)), a("Derecha", A::AlignObjects(AlignTo::Right)), a("Arriba", A::AlignObjects(AlignTo::Top)), a("Centro vertical", A::AlignObjects(AlignTo::VCenter)), a("Abajo", A::AlignObjects(AlignTo::Bottom))]));
-            items.extend([a("Agrupar", A::Group), a("Desagrupar", A::Ungroup), a("Bloquear", A::Lock), a("Ocultar", A::Hide), MItem::Sep]);
-            // Live copies made on the Lienzo: radial, grid, mirror or linear.
-            let repeats = self.tab().is_some_and(|t| t.selected().iter().any(|n| n.repeat.is_some()));
-            let mut rep: Vec<MItem> = crate::repeat::KINDS.iter().map(|(k, l)| a(l, A::Repeat(Some(*k)))).collect();
-            if repeats {
-                rep.extend([MItem::Sep, a("Expandir", A::ExpandRepeat), a("Quitar", A::Repeat(None))]);
+            items.push(sub(
+                "Alinear",
+                vec![
+                    a("Izquierda", A::AlignObjects(AlignTo::Left)),
+                    a("Centro horizontal", A::AlignObjects(AlignTo::HCenter)),
+                    a("Derecha", A::AlignObjects(AlignTo::Right)),
+                    MItem::Sep,
+                    a("Arriba", A::AlignObjects(AlignTo::Top)),
+                    a("Centro vertical", A::AlignObjects(AlignTo::VCenter)),
+                    a("Abajo", A::AlignObjects(AlignTo::Bottom)),
+                    MItem::Sep,
+                    a("Distribuir horizontalmente", A::AlignObjects(AlignTo::DistH)),
+                    a("Distribuir verticalmente", A::AlignObjects(AlignTo::DistV)),
+                ],
+            ));
+            {
+                use crate::booleans::BoolOp as B;
+                items.push(sub("Geometría", vec![a("Añadir", A::Boolean(B::Add)), a("Sustraer", A::Boolean(B::Subtract)), a("Intersección", A::Boolean(B::Intersect)), a("Excluir", A::Boolean(B::Xor)), a("Dividir", A::Boolean(B::Divide))]));
             }
-            rep.extend([MItem::Sep, a("Opciones de la matriz…", A::ShowSection(1))]);
-            items.push(sub("Matriz de repetición", rep));
-            items.push(a("Duplicación avanzada…", A::ShowSection(0)));
+            items.push(MItem::Sep);
             // Shapes and text become outlines to edit node by node (one command for both).
             // Always listed: dimmed when the selection has nothing they apply to.
             items.push(a("Crear contornos", A::CreateOutlines));
             // The line of a shape as a filled outline (its fill kept apart).
             items.push(a("Contornear trazado", A::ExpandStroke));
-            // The objects' outline as an arrowhead for lines (dimmed unless they are vector).
-            items.push(a("Crear punta de flecha con la selección", A::MakeArrow));
-            // The objects kept once as a symbol, whose copies follow it (paleta Símbolos).
-            items.push(a("Crear símbolo", A::MakeSymbol));
-            // The colours the object wears, kept as swatches.
-            let (fill, stroke) = self.selection_colors();
-            if fill.is_some() || stroke.is_some() {
-                let mut add = vec![];
-                if let Some(c) = fill {
-                    add.push(a(&format!("Color de relleno ({})", c.to_hex()), A::AddColorToSwatches(c)));
-                }
-                if let Some(c) = stroke {
-                    add.push(a(&format!("Color del trazo ({})", c.to_hex()), A::AddColorToSwatches(c)));
-                }
-                items.push(sub("Añadir a las muestras", add));
-            }
-            // Keep the shape in one of the person's libraries («Añadir a las formas»).
-            if shapes >= 1 {
-                let mut libs: Vec<MItem> = self.settings.shape_libs.iter().enumerate().map(|(i, l)| a(&l.name, A::AddToShapes(Some(i)))).collect();
-                if !libs.is_empty() {
-                    libs.push(MItem::Sep);
-                }
-                libs.push(a("Nueva biblioteca", A::AddToShapes(None)));
-                items.push(sub("Añadir a las formas", libs));
-            }
-            {
-                use crate::booleans::BoolOp as B;
-                items.push(sub("Geometría", vec![a("Añadir", A::Boolean(B::Add)), a("Sustraer", A::Boolean(B::Subtract)), a("Intersección", A::Boolean(B::Intersect)), a("Excluir", A::Boolean(B::Xor)), a("Dividir", A::Boolean(B::Divide))]));
-            }
-            items.push(sub("Trazados", vec![a("Combinar", A::CompoundPath), a("Descombinar", A::ReleaseCompound), MItem::Sep, a("Cerrar trazado", A::ClosePath), a("Invertir dirección", A::ReversePath)]));
+            items.push(sub("Trazados", vec![a("Combinar", A::CompoundPath), a("Descombinar", A::ReleaseCompound), MItem::Sep, a("Cerrar trazado", A::ClosePath), a("Invertir dirección", A::ReversePath), a("Simplificar trazado", A::SimplifyPath)]));
             // A clipping mask: the shape on top cuts what's under it (Crear), or lets it go
             // (Liberar).
             let (can_make, can_release) = match self.tab() {
@@ -674,6 +666,40 @@ impl App {
                     MItem::Act { label: "Liberar".into(), act: A::ReleaseClip, key: Some("Alt+Cmd+7".into()), checked: None, enabled: can_release },
                 ],
             ));
+            // Live copies made on the Lienzo: radial, grid, mirror or linear.
+            let repeats = self.tab().is_some_and(|t| t.selected().iter().any(|n| n.repeat.is_some()));
+            let mut rep: Vec<MItem> = crate::repeat::KINDS.iter().map(|(k, l)| a(l, A::Repeat(Some(*k)))).collect();
+            if repeats {
+                rep.extend([MItem::Sep, a("Expandir", A::ExpandRepeat), a("Quitar", A::Repeat(None))]);
+            }
+            rep.extend([MItem::Sep, a("Opciones de la matriz…", A::ShowSection(1))]);
+            items.push(sub("Matriz de repetición", rep));
+            items.push(MItem::Sep);
+            // The objects kept once as a symbol, whose copies follow it (paleta Símbolos); their
+            // outline as an arrowhead for lines (dimmed unless they are vector); and kept, under a
+            // name, among the shapes («Formas personalizadas»).
+            items.push(a("Crear símbolo", A::MakeSymbol));
+            items.push(a("Crear punta con la selección", A::MakeArrow));
+            if shapes >= 1 || self.can_keep_shape() {
+                items.push(a("Añadir a las formas…", A::AddToShapes));
+            }
+            if has_frame {
+                items.push(sub("Encaje", vec![a("Llenar marco proporcionalmente", A::FitContent(Fit::FillProportional)), a("Encajar contenido proporcionalmente", A::FitContent(Fit::FitProportional)), a("Centrar contenido", A::FitContent(Fit::Center))]));
+            }
+            items.push(sub("Efectos", vec![a("Sombra paralela", A::DropShadow), a("Resplandor exterior", A::OuterGlow), a("Borrar efectos", A::ClearEffects)]));
+            items.push(MItem::Sep);
+            // The colours the object wears, kept as swatches.
+            let (fill, stroke) = self.selection_colors();
+            if fill.is_some() || stroke.is_some() {
+                let mut add = vec![];
+                if let Some(c) = fill {
+                    add.push(a(&format!("Color de relleno ({})", c.to_hex()), A::AddColorToSwatches(c)));
+                }
+                if let Some(c) = stroke {
+                    add.push(a(&format!("Color del trazo ({})", c.to_hex()), A::AddColorToSwatches(c)));
+                }
+                items.push(sub("Añadir a las muestras", add));
+            }
             // Any shape or text holds a picture (the shape keeps its look; the text shows it in
             // its letters).
             if has_frame || shapes == 1 {
@@ -681,9 +707,7 @@ impl App {
             } else if has_text && self.tab().is_some_and(|t| t.sel.len() == 1) {
                 items.push(a("Usar el texto como marco de imagen…", A::Place));
             }
-            if has_frame {
-                items.push(sub("Encaje", vec![a("Llenar marco proporcionalmente", A::FitContent(Fit::FillProportional)), a("Encajar contenido proporcionalmente", A::FitContent(Fit::FitProportional)), a("Centrar contenido", A::FitContent(Fit::Center))]));
-            }
+            // What the Texto menu has, in its order.
             if has_text {
                 items.push(a("Opciones de marco de texto…", A::TextFrameOptions));
             }
@@ -691,8 +715,8 @@ impl App {
                 "Ajuste de texto",
                 vec![
                     a("Sin ajuste", A::Wrap(WrapMode::None)),
-                    a("Cuadro delimitador", A::Wrap(WrapMode::Box)),
-                    a("Forma del objeto", A::Wrap(WrapMode::Contour)),
+                    a("Ajustar al cuadro delimitador", A::Wrap(WrapMode::Box)),
+                    a("Ajustar a la forma del objeto", A::Wrap(WrapMode::Contour)),
                     a("Saltar objeto", A::Wrap(WrapMode::Jump)),
                     a("Saltar a la columna siguiente", A::Wrap(WrapMode::Column)),
                     a("Contorno personalizado", A::Wrap(WrapMode::Custom)),
@@ -704,7 +728,6 @@ impl App {
             // Anchored to a text: with a paragraph, as a character, to a text frame, or let go
             // (asked for on 2026-12-26).
             items.push(sub("Anclar a texto", vec![a("Anclar con el párrafo", A::Anchor(0)), a("Anclar como carácter", A::Anchor(1)), a("Anclar a caja de texto", A::Anchor(2)), MItem::Sep, a("Desanclar de texto", A::Anchor(3))]));
-            items.push(sub("Efectos", vec![a("Sombra paralela", A::DropShadow), a("Resplandor exterior", A::OuterGlow), a("Borrar efectos", A::ClearEffects)]));
         } else {
             items.extend([a("Pegar", A::Paste), a("Colocar…", A::Place), a("Seleccionar todo", A::SelectAll), MItem::Sep, a("Encajar Lienzo en la ventana", A::FitPage), a("Añadir Lienzo", A::AddPage)]);
         }
@@ -756,5 +779,51 @@ impl App {
             let ctx = ui.ctx().clone();
             self.action(act, &ctx);
         }
+    }
+
+    /// «Simplificar trazado»: each chosen path (inside groups too) with as few nodes as keep its
+    /// shape (curvefit::simplify); says how many nodes went.
+    pub(crate) fn simplify_paths(&mut self, now: f64) {
+        let Some(tab) = self.tab() else { return };
+        let ids = tab.sel.clone();
+        let (mut before, mut after) = (0usize, 0usize);
+        let mut any_path = false;
+        if let Some(t) = self.tab() {
+            for id in &ids {
+                if let Some(n) = t.doc.get(*id) {
+                    n.walk(&mut |c| {
+                        if let Kind::Shape(ShapeData { geom: Geom::Path(p), .. }) = &c.kind {
+                            any_path = true;
+                            let b = p.to_bez();
+                            let n0 = crate::curvefit::node_count(&b);
+                            before += n0;
+                            after += crate::curvefit::simplify(&b).map(|s| crate::curvefit::node_count(&s)).unwrap_or(n0);
+                        }
+                    });
+                }
+            }
+        }
+        if !any_path {
+            self.notify("Elige uno o más trazados para simplificarlos (Crear contornos convierte formas y textos en trazados).", now);
+            return;
+        }
+        if after >= before {
+            self.notify("Los trazados elegidos ya tienen los nodos justos.", now);
+            return;
+        }
+        self.edit("Simplificar trazado", |t| {
+            for id in &ids {
+                if let Some(n) = t.doc.get_mut(*id) {
+                    n.walk_mut(&mut |c| {
+                        if let Kind::Shape(ShapeData { geom: Geom::Path(p), .. }) = &mut c.kind {
+                            if let Some(s) = crate::curvefit::simplify(&p.to_bez()) {
+                                *p = VPath::from_bez(&s);
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        self.notify(format!("Simplificar trazado: de {before} a {after} nodos."), now);
     }
 }

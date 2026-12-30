@@ -84,10 +84,27 @@ impl App {
                 }
             });
         }
-        // The objects chosen as a new arrowhead or marker (vector objects only).
+        // The objects chosen as a new arrowhead or marker (vector objects only), and the
+        // arrowheads' libraries: icons with their names on hover (asked for on 2026-12-29).
         let can = self.arrow_source_ok();
-        if ui.add_enabled(can, egui::Button::new("Crear punta con la selección")).tip("El contorno de los objetos elegidos se guarda en el documento como punta, para el inicio, el final o los nodos").on_disabled_hover_text("Elige formas, trazados o textos (no imágenes)").clicked() {
-            ask = Some(StrokeAsk::ArrowFromSelection);
+        let mut lib_act = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if ui.add_enabled_ui(can, |ui| crate::theme::icon_button(ui, &pal, "square-plus", 22.0, false, "Crear punta con la selección: el contorno de los objetos elegidos se guarda en el documento como punta, para el inicio, el final o los nodos")).inner.on_disabled_hover_text("Crear punta con la selección: elige formas, trazados o textos (no imágenes)").clicked() {
+                ask = Some(StrokeAsk::ArrowFromSelection);
+            }
+            if crate::theme::icon_button(ui, &pal, "book-plus", 22.0, false, &crate::libraries::LibKind::Arrows.save_tip()).clicked() {
+                lib_act = Some(true);
+            }
+            if crate::theme::icon_button(ui, &pal, "book-open", 22.0, false, &crate::libraries::LibKind::Arrows.open_tip()).clicked() {
+                lib_act = Some(false);
+            }
+        });
+        let now = ui.input(|i| i.time);
+        match lib_act {
+            Some(true) => self.create_library(crate::libraries::LibKind::Arrows, now),
+            Some(false) => self.open_library(crate::libraries::LibKind::Arrows),
+            None => {}
         }
         // The rough edge is in «Dibujo», after «Línea».
         // Motifs along the line, of every kind, with their editor (src/motifedit.rs).

@@ -122,6 +122,11 @@ pub enum Dialog {
     /// Text windows (src/textdialogs.rs): styles' options, notes, baseline grid, contents,
     /// fonts and importing text.
     Text(Box<crate::textdialogs::TextDialog>),
+    /// «Añadir a las formas» and «Guardar forma»: the name the chosen objects' shape is kept
+    /// under, in «Formas personalizadas» (src/shapelib.rs).
+    ShapeName { name: String },
+    /// «Colocar» a document of several pages: which pages come in, and where (src/placepages.rs).
+    PlacePages(Box<crate::placepages::PlacePages>),
 }
 
 impl Dialog {
@@ -222,6 +227,8 @@ impl Dialog {
             Dialog::SavePdf { .. } => "Guardar como".into(),
             Dialog::Review(r) => r.title(),
             Dialog::Text(t) => t.title(),
+            Dialog::ShapeName { .. } => "Añadir a las formas".into(),
+            Dialog::PlacePages(_) => "Colocar páginas".into(),
             _ => String::new(),
         }
     }

@@ -1221,6 +1221,14 @@ pub fn resize_node(n: &mut Node, m: Affine, top: bool) {
     if let Some(s) = n.on_path.as_deref_mut() {
         s.moved_by(m);
     }
+    // A contour (Silueta) keeps its proportion to the object: its steps grow or shrink with it
+    // (asked for on 2026-12-29), by how much its area changes.
+    if let Some(c) = n.vfx.contour.as_mut() {
+        let k = m.determinant().abs().sqrt();
+        if k.is_finite() && k > 1e-6 {
+            c.offset *= k;
+        }
+    }
     let is_frame = matches!(&n.kind, Kind::Shape(s) if s.frame);
     if matches!(n.kind, Kind::Pixel(_)) {
         // A picture's layers follow its pixels exactly (one object: its texts and lines scale

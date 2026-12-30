@@ -310,8 +310,15 @@ pub enum Action {
     ToggleSnap,
     /// One of the snapping options (tools::SnapOpts::NAMES).
     SnapOpt(u8),
-    /// Keep the selected shapes in one of the person's shape libraries (None: a new one).
-    AddToShapes(Option<usize>),
+    /// Keep the chosen shapes, under a name asked for, in «Formas personalizadas».
+    AddToShapes,
+    /// «Copiar propiedades de…»: the next object clicked on the Lienzo gives its fill, stroke,
+    /// brushes and effects to the chosen ones.
+    CopyPropsFrom,
+    /// «Simplificar trazado»: the chosen paths with as few nodes as keep their shape.
+    SimplifyPath,
+    /// Imagen › Cuarto oscuro: its palette (Pixel), right after Capas.
+    ShowDarkroom,
     ToggleFrameEdges,
     /// Shows or hides the Layers sidebar (left).
     ToggleTools,
@@ -437,6 +444,7 @@ impl App {
                     S(),
                     a("Cortar", A::Cut, Some("Cmd+X")),
                     a("Copiar", A::Copy, Some("Cmd+C")),
+                    a("Copiar propiedades de…", A::CopyPropsFrom, None),
                     a("Copiar combinado", A::CopyMerged, Some("Shift+Cmd+C")),
                     a("Pegar", A::Paste, Some("Cmd+V")),
                     a("Pegar en el mismo lugar", A::PasteInPlace, Some("Alt+Shift+Cmd+V")),
@@ -776,7 +784,7 @@ impl App {
                     S(),
                     a("Crear contornos", A::CreateOutlines, Some("Shift+Cmd+O")),
                     a("Contornear trazado", A::ExpandStroke, None),
-                    sub("Trazados", vec![a("Combinar", A::CompoundPath, Some("Cmd+8")), a("Descombinar", A::ReleaseCompound, Some("Alt+Cmd+8")), S(), a("Cerrar trazado", A::ClosePath, None), a("Invertir dirección", A::ReversePath, None)]),
+                    sub("Trazados", vec![a("Combinar", A::CompoundPath, Some("Cmd+8")), a("Descombinar", A::ReleaseCompound, Some("Alt+Cmd+8")), S(), a("Cerrar trazado", A::ClosePath, None), a("Invertir dirección", A::ReversePath, None), a("Simplificar trazado", A::SimplifyPath, None)]),
                     sub("Máscara de recorte", vec![a("Crear", A::ClipMask, Some("Cmd+7")), a("Liberar", A::ReleaseClip, Some("Alt+Cmd+7"))]),
                     // Live copies: radial, grid, mirror and linear repeats.
                     sub(
@@ -798,7 +806,8 @@ impl App {
                     a("Crear símbolo", A::MakeSymbol, Some("Shift+Cmd+F8")),
                     a("Crear patrón con la selección", A::MakePattern, None),
                     a("Crear motivo de trazado…", A::MakeMotif, None),
-                    a("Crear punta de flecha con la selección", A::MakeArrow, None),
+                    a("Crear punta con la selección", A::MakeArrow, None),
+                    a("Añadir a las formas…", A::AddToShapes, None),
                     a("Panel Símbolos", A::ShowTab(0, crate::studio::P_SYMBOLS), None),
                     S(),
                     sub("Encaje", vec![a("Llenar marco proporcionalmente", A::FitContent(Fit::FillProportional), Some("Alt+Shift+Cmd+C")), a("Encajar contenido proporcionalmente", A::FitContent(Fit::FitProportional), Some("Alt+Shift+Cmd+E")), a("Encajar contenido a marco", A::FitContent(Fit::ContentToFrame), None), a("Encajar marco a contenido", A::FitContent(Fit::FrameToContent), None), a("Centrar contenido", A::FitContent(Fit::Center), None)]),
@@ -845,6 +854,8 @@ impl App {
             (
                 "Imagen".to_string(),
                 vec![
+                    a("Cuarto oscuro", A::ShowDarkroom, None),
+                    S(),
                     sub("Ajustes", adjust_items(false)),
                     a("Canales", A::ShowChannels, None),
                     a("Mezclar canales…", A::MixChannels, None),
@@ -934,7 +945,7 @@ impl App {
                         a("Capas", A::ShowTab(0, crate::studio::P_LAYERS), None),
                         a("Efectos", A::ShowTab(0, crate::studio::P_EFFECTS), None),
                         a("Transformar", A::ShowTab(0, crate::studio::P_TRANSFORM), None),
-                        a("Alinear", A::ShowTab(0, crate::studio::P_ALIGN), None),
+                        a("Alinear y distribuir", A::ShowTab(0, crate::studio::P_ALIGN), None),
                         a("Carácter", A::ShowTab(0, crate::studio::P_CHARACTER), None),
                         a("Párrafo", A::ShowTab(0, crate::studio::P_PARAGRAPH), None),
                         a("Navegador", A::ShowTab(0, crate::studio::P_NAVIGATOR), None),

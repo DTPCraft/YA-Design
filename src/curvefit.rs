@@ -23,6 +23,21 @@ pub fn fit(path: &BezPath, tol: f64) -> BezPath {
     out
 }
 
+/// «Simplificar trazado» (asked for on 2026-12-29): `path` with as few nodes as keep its shape —
+/// fitted again within a quarter of a percent of its size (never less than a twentieth of a
+/// point), its corners kept sharp. None when that wouldn't take any node away.
+pub fn simplify(path: &BezPath) -> Option<BezPath> {
+    use kurbo::Shape as _;
+    let b = path.bounding_box();
+    let diag = (b.width().powi(2) + b.height().powi(2)).sqrt();
+    if diag < 1e-6 {
+        return None;
+    }
+    let tol = (diag * 0.0025).max(0.05);
+    let fitted = fit(path, tol);
+    (node_count(&fitted) < node_count(path) && !fitted.elements().is_empty()).then_some(fitted)
+}
+
 /// Closed outlines given as polygons whose points lie within `ft` of the shape they come from,
 /// fitted within `tol`.
 pub fn fit_polygons(polys: &[Vec<[f64; 2]>], tol: f64, ft: f64) -> BezPath {

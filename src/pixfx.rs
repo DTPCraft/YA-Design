@@ -355,11 +355,14 @@ pub struct PixExtra {
     /// Its colour space (none: RGB, 8 bits, sRGB).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space: Option<Space>,
+    /// Its development in the Cuarto oscuro (src/darkroom.rs), applied before its live effects.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub darkroom: Option<Box<crate::darkroom::Darkroom>>,
 }
 
 impl PixExtra {
     fn is_empty(&self) -> bool {
-        self.fx.is_empty() && self.extra.is_empty() && self.space.is_none()
+        self.fx.is_empty() && self.extra.is_empty() && self.space.is_none() && self.darkroom.is_none()
     }
 }
 
@@ -899,26 +902,28 @@ fn key_of(ex: &PixExtra) -> u64 {
     h.finish()
 }
 
-/// Picture `n`'s pixels as they show: its own, with its live effects (in its colour space).
+/// Picture `n`'s pixels as they show: its own, developed in the Cuarto oscuro (src/darkroom.rs),
+/// with its live effects (in its colour space).
 pub fn shown(n: &Node, p: &PixelData) -> Arc<Pixmap> {
     let Some(ex) = n.pixfx.as_deref() else { return p.raster.0.clone() };
+    let base = crate::darkroom::developed(n, p);
     let sp = ex.space.clone().unwrap_or_default();
     if !ex.fx.iter().any(|e| e.on) && !projects(&sp) {
-        return p.raster.0.clone();
+        return base;
     }
     let key = key_of(ex);
     let tick = TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut m) = MADE.lock() {
-        if let Some(e) = m.iter_mut().find(|e| e.key == key && Arc::ptr_eq(&e.src, &p.raster.0)) {
+        if let Some(e) = m.iter_mut().find(|e| e.key == key && Arc::ptr_eq(&e.src, &base)) {
             e.used = tick;
             return e.out.clone();
         }
     }
-    let (out, _) = run(&p.raster.0, ex, false);
+    let (out, _) = run(&base, ex, false);
     let out = Arc::new(out);
     if let Ok(mut m) = MADE.lock() {
         let held = ex.fx.iter().filter_map(|e| e.mask.as_ref().map(|k| k.data.clone())).collect();
-        m.push(Made { src: p.raster.0.clone(), _held: held, key, out: out.clone(), used: tick });
+        m.push(Made { src: base.clone(), _held: held, key, out: out.clone(), used: tick });
         // The most recently used ones stay (about 600 MB at most; less on a modest computer).
         let size = |e: &Made| e.out.data().len() * 2;
         let room = crate::memoria::share(24, 64 << 20, 600 << 20);
@@ -1479,7 +1484,7 @@ fn bake_limited(n: &mut Node, old: &Space) {
     let Some(x) = n.pixfx.as_deref() else { return };
     let Some(last) = x.fx.iter().rposition(|e| e.on && some(e)) else { return };
     let Kind::Pixel(p) = &n.kind else { return };
-    let head = PixExtra { fx: x.fx[..=last].iter().filter(|e| e.on).cloned().collect(), extra: x.extra.clone(), space: x.space.clone() };
+    let head = PixExtra { fx: x.fx[..=last].iter().filter(|e| e.on).cloned().collect(), extra: x.extra.clone(), space: x.space.clone(), darkroom: None };
     let (pm, planes) = run(&p.raster.0, &head, true);
     let (w, h) = (pm.width(), pm.height());
     if let Kind::Pixel(p) = &mut n.kind {

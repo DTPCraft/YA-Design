@@ -584,8 +584,9 @@ pub fn ask_open() -> FileAnswer {
     {
         let d = rfd::AsyncFileDialog::new()
             .set_title("Abrir")
-            .add_filter("Documentos e imágenes", &with_pictures(&["pdf", "presscraft", "ai", "vectorcraft", "tdraw", "cdr", "png", "jpg", "jpeg", "svg", "gif", "bmp", "tif", "tiff", "webp", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md", "svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg", "ttf", "otf", "ttc", "otc", "woff", "woff2", "eot", "pfa", "pfb", "ufoz"]))
+            .add_filter("Documentos e imágenes", &with_pictures(&["pdf", "presscraft", "ydl", "ai", "vectorcraft", "tdraw", "cdr", "png", "jpg", "jpeg", "svg", "gif", "bmp", "tif", "tiff", "webp", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md", "svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg", "ttf", "otf", "ttc", "otc", "woff", "woff2", "eot", "pfa", "pfb", "ufoz"]))
             .add_filter("Documentos de YA! Design (PDF)", &["pdf", "presscraft"])
+            .add_filter("Librerías de YA! Design (YDL)", &["ydl"])
             .add_filter("Textos (DOCX, ODT, RTF, TXT)", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"])
             .add_filter("Imágenes", crate::imgformats::READ_EXTS)
             .add_filter("SVG", &["svg"])
@@ -635,6 +636,46 @@ pub fn ask_text_styles() -> FileAnswer {
     }
 }
 
+/// «Crear librería»: where to save it, a .ydl named `name` at first.
+pub fn ask_save_library(name: &str) -> FileAnswer {
+    let file = format!("{name}.{}", crate::libraries::EXT);
+    #[cfg(target_os = "macos")]
+    {
+        let d = rfd::AsyncFileDialog::new().set_title("Crear librería").set_file_name(file).add_filter("Librería de YA! Design (YDL)", &[crate::libraries::EXT]);
+        Box::pin(async move { d.save_file().await.map(|h| vec![h.path().to_path_buf()]) })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let r = rfd::FileDialog::new().set_title("Crear librería").set_file_name(file).add_filter("Librería de YA! Design (YDL)", &[crate::libraries::EXT]).save_file().map(|p| vec![p]);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let r = Some(vec![mobile::documents().join(file)]);
+        Box::pin(std::future::ready(r))
+    }
+}
+
+/// «Abrir librería»: library files (.ydl) to bring into the document.
+pub fn ask_open_library(title: &str) -> FileAnswer {
+    #[cfg(target_os = "macos")]
+    {
+        let d = rfd::AsyncFileDialog::new().set_title(title).add_filter("Librerías de YA! Design (YDL)", &[crate::libraries::EXT]);
+        Box::pin(async move { d.pick_files().await.map(|v| v.into_iter().map(|h| h.path().to_path_buf()).collect()) })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let r = rfd::FileDialog::new().set_title(title).add_filter("Librerías de YA! Design (YDL)", &[crate::libraries::EXT]).pick_files();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let r = {
+            let _ = title;
+            let mut files: Vec<PathBuf> = std::fs::read_dir(mobile::documents()).map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| crate::libraries::is_library(p)).collect()).unwrap_or_default();
+            files.sort();
+            files.pop().map(|p| vec![p])
+        };
+        Box::pin(std::future::ready(r))
+    }
+}
+
 /// What «Colocar» takes (asked for on 2026-12-28): every kind of file YA! Design opens but fonts —
 /// its own documents, PDFs, other programs' drawings, SVG, texts and pictures.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -675,8 +716,9 @@ pub fn ask_place() -> FileAnswer {
 pub fn pick_open() -> Option<Vec<PathBuf>> {
     rfd::FileDialog::new()
         .set_title("Abrir")
-        .add_filter("Documentos e imágenes", &with_pictures(&["pdf", "presscraft", "ai", "vectorcraft", "tdraw", "cdr", "png", "jpg", "jpeg", "svg", "gif", "bmp", "tif", "tiff", "webp", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md", "svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg", "ttf", "otf", "ttc", "otc", "woff", "woff2", "eot", "pfa", "pfb", "ufoz"]))
+        .add_filter("Documentos e imágenes", &with_pictures(&["pdf", "presscraft", "ydl", "ai", "vectorcraft", "tdraw", "cdr", "png", "jpg", "jpeg", "svg", "gif", "bmp", "tif", "tiff", "webp", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md", "svgz", "emf", "wmf", "emz", "wmz", "dxf", "eps", "ps", "odg", "fodg", "otg", "ttf", "otf", "ttc", "otc", "woff", "woff2", "eot", "pfa", "pfb", "ufoz"]))
         .add_filter("Documentos de YA! Design (PDF)", &["pdf", "presscraft"])
+        .add_filter("Librerías de YA! Design (YDL)", &["ydl"])
         .add_filter("Textos (DOCX, ODT, RTF, TXT)", &["docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "txt", "text", "md"])
         .add_filter("Imágenes", crate::imgformats::READ_EXTS)
         .add_filter("SVG", &["svg"])

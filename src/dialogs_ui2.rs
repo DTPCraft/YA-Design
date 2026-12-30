@@ -7,36 +7,70 @@ use crate::model::*;
 use eframe::egui::{self, RichText, Vec2};
 use crate::theme::Tip;
 
+/// The About window's measures, the same in every app of the family (YA! Font's `ABOUT_*`, asked
+/// for on 2026-12-29): a square of this side, its margin, the icon's size and the logotype's width
+/// as shares of the side.
+pub const ABOUT_SIDE: f32 = 400.0;
+pub const ABOUT_MARGIN: f32 = 22.0;
+pub const ABOUT_ICON: f32 = 0.28;
+pub const ABOUT_LOGO: f32 = 0.50;
+
 impl App {
+    /// About YA! Design, as in every app of the family: a square window, the app's icon at the top
+    /// (`ABOUT_ICON` of the side), the logotype under it (`ABOUT_LOGO` of the side wide), then the
+    /// version with its build («Versión 1.0 (Build A20261229-1)»), what the app does and its family,
+    /// and Cerrar at the foot. True when it closes.
+    pub(crate) fn about_window(&mut self, ctx: &egui::Context) -> bool {
+        let pal = self.pal;
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let inner = ABOUT_SIDE - 2.0 * ABOUT_MARGIN;
+        let frame = egui::Frame::NONE.fill(pal.card).corner_radius(14).stroke(egui::Stroke::new(1.0, pal.line)).inner_margin(egui::Margin::same(ABOUT_MARGIN as i8));
+        let modal = egui::Modal::new(egui::Id::unique("yadesign-about")).backdrop_color(egui::Color32::from_black_alpha(120)).frame(frame).show(ctx, |ui| {
+            // As tall as it is wide: its content fills a square.
+            ui.set_width(inner);
+            ui.set_height(inner);
+            ui.vertical_centered(|ui| {
+                ui.add_space(6.0);
+                if let Some(t) = crate::icons::app_icon(ui.ctx(), 256, pal.dark) {
+                    ui.add(egui::Image::new((t.id(), Vec2::splat(ABOUT_SIDE * ABOUT_ICON))));
+                }
+                ui.add_space(4.0);
+                // The logotype under the icon.
+                match crate::icons::logo(ui.ctx(), 640, pal.dark) {
+                    Some((t, aspect)) => {
+                        let w = ABOUT_SIDE * ABOUT_LOGO;
+                        ui.add(egui::Image::new((t.id(), Vec2::new(w, w / aspect))));
+                    }
+                    None => {
+                        ui.label(RichText::new(crate::brand::NAME).font(crate::theme::semibold(20.0)).color(pal.ink));
+                    }
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new(format!("Versión {}", crate::brand::version_label())).size(12.0).color(pal.muted));
+                ui.add_space(8.0);
+                ui.label(RichText::new("Draw, Form y Pixel en una sola app modular.").size(12.5).color(pal.ink));
+                ui.add_space(4.0);
+                ui.label(RichText::new("De la familia YA!: YA! Font, YA! Design y YA! Box.").size(11.5).color(pal.muted));
+                ui.label(RichText::new("Iconos de interfaz: Lucide (licencia ISC).").size(11.0).color(pal.muted));
+                // Cerrar at the window's foot.
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    if primary(ui, &pal, "Cerrar") {
+                        close = true;
+                    }
+                });
+            });
+        });
+        close || modal.should_close()
+    }
+
     /// The other windows; true when the window should close.
     pub(crate) fn dialog_more(&mut self, ui: &mut egui::Ui, d: &mut Dialog, escape: bool) -> bool {
         let pal = self.pal;
         let now = ui.ctx().input(|i| i.time);
         let mut close = false;
         match d {
-            Dialog::About => {
-                close = escape;
-                ui.vertical_centered(|ui| {
-                    if let Some(t) = crate::icons::app_icon(ui.ctx(), 256, pal.dark) {
-                        ui.add(egui::Image::new((t.id(), Vec2::splat(112.0))));
-                    }
-                    // The logotype under the icon, in proportion to it (asked for on 2026-12-27).
-                    if let Some((t, aspect)) = crate::icons::logo(ui.ctx(), 640, pal.dark) {
-                        let w = 200.0;
-                        ui.add(egui::Image::new((t.id(), Vec2::new(w, w / aspect))));
-                    } else {
-                        ui.label(RichText::new("YA! Design").font(crate::theme::semibold(22.0)));
-                    }
-                    ui.label(RichText::new(format!("Versión {}", crate::brand::version_label())).color(pal.muted));
-                    ui.add_space(6.0);
-                    ui.label("Draw, Form y Pixel en una sola app modular.");
-                    ui.label(RichText::new("Iconos de interfaz: Lucide (licencia ISC).").small().color(pal.muted));
-                    ui.add_space(10.0);
-                    if primary(ui, &pal, "Aceptar") {
-                        close = true;
-                    }
-                });
-            }
+            // (About has its own window: `about_window`.)
+            Dialog::About => close = true,
             Dialog::Settings => {
                 close = escape;
                 let s = &mut self.settings;

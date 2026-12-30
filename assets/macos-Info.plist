@@ -3,11 +3,13 @@
 <plist version="1.0">
 <!--
   YA! Design's Info.plist on the Mac: the one text both app bundles are made from (@VERSION@ is the
-  version in Cargo.toml). src/macbundle.rs writes it into the bundle beside the bare program, and
-  packaging/macos/build-dmg.sh into the installer's. It tells the system which files YA! Design is
-  the app for: its own documents (.presscraft, the type app.yadesign.document, exported below so
-  the Finder says «Documento de YA! Design» and shows its icon) and, as another choice in «Abrir
-  con», the PDF, SVG, EPS, AI and pictures it opens. YADesignDocument.icns and YADesign.icns are
+  version as people read it, "1.0", and @BUILD_NUMBER@ the build as a number, "20261229.1" for
+  A20261229-1: src/brand.rs and packaging/version.sh). src/macbundle.rs writes it into the bundle
+  beside the bare program, and packaging/macos/build-dmg.sh into the installer's. It tells the
+  system which files YA! Design is the app for: its own documents (.presscraft, the type
+  app.yadesign.document) and libraries (.ydl, app.yadesign.library), exported below so the Finder
+  says what they are and shows their icons, and, as another choice in «Abrir con», the PDF, SVG,
+  EPS, AI and pictures it opens. YADesign.icns, YADesignDocument.icns and YADesignLibrary.icns are
   drawn by the program itself (its write-icons option, given a folder).
 -->
 <dict>
@@ -18,7 +20,7 @@
   <key>CFBundleIconFile</key><string>YADesign</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
-  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@BUILD_NUMBER@</string>
   <key>CFBundleDevelopmentRegion</key><string>es</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
@@ -41,6 +43,21 @@
         <string>presscraft</string>
       </array>
       <key>CFBundleTypeIconFile</key><string>YADesignDocument</string>
+      <key>LSTypeIsPackage</key><false/>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Librería de YA! Design</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>app.yadesign.library</string>
+      </array>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>ydl</string>
+      </array>
+      <key>CFBundleTypeIconFile</key><string>YADesignLibrary</string>
       <key>LSTypeIsPackage</key><false/>
     </dict>
     <dict>
@@ -114,6 +131,27 @@
         <key>public.mime-type</key>
         <array>
           <string>application/x-presscraft</string>
+        </array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>app.yadesign.library</string>
+      <key>UTTypeDescription</key><string>Librería de YA! Design</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.data</string>
+        <string>public.content</string>
+      </array>
+      <key>UTTypeIconFile</key><string>YADesignLibrary</string>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>ydl</string>
+        </array>
+        <key>public.mime-type</key>
+        <array>
+          <string>application/x-yadesign-library</string>
         </array>
       </dict>
     </dict>

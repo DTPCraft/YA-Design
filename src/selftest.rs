@@ -3267,6 +3267,26 @@ fn more_checks(fonts: &crate::text::FontDb, r: &mut Vec<String>) {
     onpath_checks(fonts, r);
     text_contour_checks(fonts, r);
     for (n, ok) in crate::symboledit::selftest_checks(fonts).into_iter().chain(crate::outlinemodes::selftest_checks(fonts)).chain(crate::exportcompat::selftest_checks(fonts)) { check(&n, ok, r); }
+    // Libraries (.ydl), «Copiar propiedades de…» and «Simplificar trazado» (2026-12-29).
+    crate::libraries::selftest(&mut |n, ok| check(n, ok, r));
+    crate::copyprops::selftest(&mut |n, ok| check(n, ok, r));
+    crate::placepages::selftest(fonts, &mut |n, ok| check(n, ok, r));
+    crate::darkroomui::selftest(&mut |n, ok| check(n, ok, r));
+    crate::pedidos1229::selftest(fonts, &mut |n, ok| check(n, ok, r));
+    {
+        // A circle drawn with 64 straight pieces comes back as a few curves.
+        let mut b = kurbo::BezPath::new();
+        for i in 0..64 {
+            let a = i as f64 / 64.0 * std::f64::consts::TAU;
+            let p = (100.0 + 50.0 * a.cos(), 100.0 + 50.0 * a.sin());
+            if i == 0 { b.move_to(p) } else { b.line_to(p) }
+        }
+        b.close_path();
+        let s = crate::curvefit::simplify(&b);
+        let n = s.as_ref().map(crate::curvefit::node_count).unwrap_or(0);
+        let near = s.as_ref().is_some_and(|s| crate::curvefit::stray(&b, s, 0.05) < 0.5);
+        check(&format!("Simplificar trazado: un círculo de 64 nodos queda en {n} y conserva su forma"), (1..=12).contains(&n) && near, r);
+    }
     // A rectangle turned 30°: its box turns with it, and scaling along its own sides changes its
     // size (not its turn or its outline).
     {

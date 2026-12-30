@@ -1,8 +1,9 @@
 ﻿; YA! Design for Windows: one installer for every 64-bit PC. It carries YA! Design built for x64
 ; (Intel and AMD) and for ARM64 (Snapdragon and other ARM PCs), sees which processor the PC has
 ; and installs only the one made for it. Compiled with Inno Setup 6.3 or later by
-; build-installer.ps1 (or the GitHub build), which passes the version:
-;   ISCC.exe /DAppVersion=1.0.0 packaging\windows\yadesign.iss
+; build-installer.ps1 (or the GitHub build), which passes the version and build (Cargo.toml and
+; BUILD.txt, as YA! Design's About window shows them):
+;   ISCC.exe /DAppVersion=1.0-A20261229-1 packaging\windows\yadesign.iss
 ; Paths are relative to this file; the programs and the icons must be built first (the
 ; program's own icon is inside YADesign.exe: build.rs puts assets/yadesign.ico there).
 
@@ -54,10 +55,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#Root}\target\x86_64-pc-windows-msvc\release\YADesign.exe"; DestDir: "{app}"; Check: InstallX64; Flags: ignoreversion
 Source: "{#Root}\target\aarch64-pc-windows-msvc\release\YADesign.exe"; DestDir: "{app}"; Check: InstallArm64; Flags: ignoreversion
 Source: "{#Root}\target\dist\windows\icons\yadesign.ico"; DestDir: "{app}"; Flags: ignoreversion
-; The icon Explorer shows for YA! Design's documents (.presscraft).
+; The icons Explorer shows for YA! Design's documents (.presscraft) and libraries (.ydl).
 Source: "{#Root}\target\dist\windows\icons\yadesign-document.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\target\dist\windows\icons\yadesign-library.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
+; YA! Design's libraries (.ydl): «Librería de YA! Design», with their icon, opened with YA! Design.
+Root: HKA; Subkey: "Software\Classes\.ydl"; ValueType: string; ValueName: ""; ValueData: "YADesign.Libreria"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ydl\OpenWithProgids"; ValueType: string; ValueName: "YADesign.Libreria"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\YADesign.Libreria"; ValueType: string; ValueName: ""; ValueData: "Librería de YA! Design"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\YADesign.Libreria\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\yadesign-library.ico,0"
+Root: HKA; Subkey: "Software\Classes\YADesign.Libreria\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\YADesign.exe"" ""%1"""
 ; YA! Design's own documents (.presscraft): «Documento de YA! Design», with their icon, opened
 ; with YA! Design by a double click. Removed with the app.
 Root: HKA; Subkey: "Software\Classes\.presscraft"; ValueType: string; ValueName: ""; ValueData: "YADesign.Documento"; Flags: uninsdeletevalue

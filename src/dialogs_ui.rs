@@ -81,6 +81,13 @@ impl App {
             }
             return;
         }
+        // About has its own square window, the same in every app of the family (src/dialogs_ui2.rs).
+        if matches!(d, Dialog::About) {
+            if !self.about_window(ctx) {
+                self.dialog = Some(d);
+            }
+            return;
+        }
         // The start window (new document, recent, samples) has its own, larger window.
         if let Dialog::NewDocument(st) = &mut d {
             let close = self.start_window(ctx, st);
@@ -162,6 +169,8 @@ impl App {
                 });
             }
             Dialog::Text(t) => close = self.text_dialog(ui, t, escape),
+            Dialog::ShapeName { name } => close = self.shape_name_dialog(ui, name, escape),
+            Dialog::PlacePages(st) => close = self.place_pages_dialog(ui, st, escape),
             Dialog::Form(f) => close = self.form_dialog(ui, f, escape),
             // The «Formato» list and the chosen format's options (exportui.rs).
             Dialog::Export(st) => close = self.export_dialog(ui, st, escape),

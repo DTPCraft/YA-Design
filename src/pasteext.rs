@@ -602,11 +602,19 @@ pub fn nodes_in(tab: &mut DocTab, page: usize, nodes: Vec<Node>, stories: &[Stor
 }
 
 /// The same, its undo step named `label` («Colocar»).
-pub fn nodes_in_as(tab: &mut DocTab, page: usize, mut nodes: Vec<Node>, stories: &[Story], at: Point, group: Option<&str>, label: &str) {
+pub fn nodes_in_as(tab: &mut DocTab, page: usize, nodes: Vec<Node>, stories: &[Story], at: Point, group: Option<&str>, label: &str) {
     if tab.pages().get(page).is_none() {
         return;
     }
     tab.snapshot(label);
+    nodes_in_quiet(tab, page, nodes, stories, at, group);
+}
+
+/// The same within an undo step already taken (several pages placed at once).
+pub fn nodes_in_quiet(tab: &mut DocTab, page: usize, mut nodes: Vec<Node>, stories: &[Story], at: Point, group: Option<&str>) {
+    if tab.pages().get(page).is_none() {
+        return;
+    }
     let mut next = tab.doc.next_id + 1;
     for n in &mut nodes {
         n.reassign_ids(&mut next);

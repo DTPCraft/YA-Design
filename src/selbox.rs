@@ -296,12 +296,96 @@ fn area_box(path: &BezPath, st: &StrokeStyle, closed: bool) -> Option<Rect> {
     Some(r)
 }
 
+/// What motifs along a line draw, kept with the line they were made for (making it takes a
+/// while): the line's path hashed, its stroke, what's drawn as one path in the line's units, and
+/// how far the copies' own lines reach past that.
+type MotifDrawn = (u64, StrokeStyle, std::rc::Rc<BezPath>, f64);
+
+thread_local! {
+    static MOTIF_DRAWN: RefCell<Vec<MotifDrawn>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What motifs along `path` draw, as one path in the line's units — each copy's shapes (a
+/// picture's box), each bent piece and area, the line under them when it shows, the arrowheads and
+/// markers — and how far the copies' own lines reach past it (half the widest, as placed). Where
+/// «Crear contornos» puts them (asked for on 2026-12-29: a scattered motif's box reached far
+/// past its copies). None when they draw nothing.
+pub fn motif_drawn(path: &BezPath, st: &StrokeStyle) -> Option<(std::rc::Rc<BezPath>, f64)> {
+    let m = st.motif.as_ref()?;
+    if path.elements().is_empty() {
+        return None;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    hash_path(&mut h, path);
+    let key = h.finish();
+    if let Some((p, e)) = MOTIF_DRAWN.with(|c| c.borrow().iter().find(|x| x.0 == key && x.1 == *st).map(|x| (x.2.clone(), x.3))) {
+        return Some((p, e));
+    }
+    let g = kurbo::Shape::bounding_box(path);
+    let tol = (g.width().max(g.height()) * 0.0005).clamp(0.005, 0.25);
+    let closed = matches!(path.elements().last(), Some(PathEl::ClosePath));
+    let mut out = BezPath::new();
+    let mut reach: f64 = 0.0;
+    for piece in crate::motifbend::motif_pieces(path, st, m, tol) {
+        match piece {
+            crate::motifbend::MotifPiece::Copy(xf) => {
+                if m.image.is_some() || m.shapes.is_empty() {
+                    out.extend(xf * kurbo::Shape::to_path(&Rect::new(0.0, 0.0, m.w, m.h), 0.1));
+                    continue;
+                }
+                let k = xf.determinant().abs().sqrt();
+                for sh in &m.shapes {
+                    out.extend(xf * sh.path.to_bez());
+                    if let Some((p, w)) = &sh.stroke {
+                        if !p.is_none() {
+                            reach = reach.max(w * k / 2.0);
+                        }
+                    }
+                }
+            }
+            crate::motifbend::MotifPiece::Bent(b, _, _) | crate::motifbend::MotifPiece::Area(b, _, _) => out.extend(b),
+        }
+    }
+    // The line itself, under the copies, when it shows.
+    if m.keep_line {
+        let mut plain = st.clone();
+        plain.motif = None;
+        match crate::strokes::stroke_area(path, &plain, 4.0, closed).filter(|a| !a.elements().is_empty()) {
+            Some(a) => out.extend(a),
+            None => {
+                out.extend(path.clone());
+                reach = reach.max(plain.width / 2.0);
+            }
+        }
+    }
+    for (head, _) in crate::strokes::marker_shapes(path, st, closed) {
+        out.extend(head);
+    }
+    if out.elements().is_empty() {
+        return None;
+    }
+    let drawn = std::rc::Rc::new(out);
+    MOTIF_DRAWN.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= 96 {
+            c.remove(0);
+        }
+        c.push((key, st.clone(), drawn.clone(), reach));
+    });
+    Some((drawn, reach))
+}
+
 /// The box a stroke covers along `path` (its own units), exactly as it is drawn: out to its
 /// outer edge, its corners and ends as they are, with its arrowheads and markers, round the path
-/// itself too. None for motifs along a line (they say how far they reach themselves).
+/// itself too; motifs along a line, where their copies and pieces are drawn (`motif_drawn`, not
+/// round the path itself: it isn't drawn unless the motif keeps the line).
 pub fn stroke_box(path: &BezPath, st: &StrokeStyle) -> Option<Rect> {
-    if st.motif.is_some() || path.elements().is_empty() {
+    if path.elements().is_empty() {
         return None;
+    }
+    if st.motif.is_some() {
+        let (drawn, reach) = motif_drawn(path, st)?;
+        return Some(kurbo::Shape::bounding_box(drawn.as_ref()).inflate(reach, reach));
     }
     let g = kurbo::Shape::bounding_box(path);
     let closed = matches!(path.elements().last(), Some(PathEl::ClosePath));
@@ -326,13 +410,74 @@ pub fn outline_box(path: &BezPath, st: &StrokeStyle) -> Rect {
     stroke_box(path, st).unwrap_or_else(|| crate::strokes::stroke_bounds(path, st))
 }
 
+/// Whether a shape's outline is the kind of geometry whose box is where its outline goes: a
+/// rectangle, ellipse, polygon or star, ready-made shape or path (a table, chart, diagram, code or
+/// package keeps the box it's laid out in).
+fn outline_shaped(g: &Geom) -> bool {
+    matches!(g, Geom::Rect { .. } | Geom::Ellipse { .. } | Geom::Polygon { .. } | Geom::Preset { .. } | Geom::Path(_))
+}
+
+/// A shape's outline in its own units as it's drawn: bent by its envelope, perspective or warp
+/// (with the box they bend, as the Lienzo does), else as it is.
+pub fn shape_drawn_path(n: &Node, s: &ShapeData) -> BezPath {
+    let raw = s.geom.to_bez();
+    if n.vfx.warps() {
+        n.vfx.warp_path(&raw, s.local_bounds())
+    } else {
+        raw
+    }
+}
+
+/// A shape's geometry box (its units, bent with it), where its outline really goes: a
+/// five-pointed star's lower points stop short of the box it was drawn in, and a warp bends the
+/// outline, not its box (asked for on 2026-12-29).
+pub fn shape_geom_box(n: &Node, s: &ShapeData) -> Rect {
+    if !outline_shaped(&s.geom) {
+        return n.vfx.warped_box(s.local_bounds());
+    }
+    let p = shape_drawn_path(n, s);
+    if p.elements().is_empty() {
+        return n.vfx.warped_box(s.local_bounds());
+    }
+    kurbo::Shape::bounding_box(&p)
+}
+
+/// A shape's box as if «Crear contornos» had made outlines of it (its units, bent with it): its
+/// geometry where it's filled (or has nothing else to show), each of its lines out to its outer
+/// edge — motifs where their copies go — with arrowheads, and the lines added in Appearance.
+pub fn shape_outline(n: &Node, s: &ShapeData) -> Rect {
+    if matches!(s.geom, Geom::Table(_)) {
+        return n.vfx.warped_box(s.local_bounds());
+    }
+    let path = shape_drawn_path(n, s);
+    let strokes: Vec<&StrokeStyle> = std::iter::once(&s.stroke).chain(n.appearance.iter().filter_map(|a| if let Appearance::Stroke(st) = a { Some(st) } else { None })).filter(|st| st.visible()).collect();
+    let filled = !s.fill.is_none() || n.appearance.iter().any(|a| matches!(a, Appearance::Fill(_))) || !n.children.is_empty();
+    // A line that draws only motifs (not the line under them) leaves the outline itself undrawn.
+    let only_motifs = !strokes.is_empty() && strokes.iter().all(|st| st.motif.as_ref().is_some_and(|m| !m.keep_line));
+    let mut b: Option<Rect> = (filled || !only_motifs).then(|| shape_geom_box(n, s));
+    for st in strokes {
+        let r = outline_box(&path, st);
+        b = Some(b.map_or(r, |x| x.union(r)));
+    }
+    b.unwrap_or_else(|| shape_geom_box(n, s))
+}
+
 impl Node {
     /// Its geometry's own box (its units, bent with it): what a change of size fits into the
     /// new box less the outline. Artistic text: round its letters and their strokes (it scales
-    /// whole, its strokes with it).
+    /// whole, its strokes with it). A shape: where its outline really goes (`shape_geom_box`).
     pub fn geom_box(&self) -> Option<Rect> {
         if let Some(r) = text_outline(self) {
             return Some(r);
+        }
+        if let Kind::Shape(s) = &self.kind {
+            let g = shape_geom_box(self, s);
+            // An outside contour (Silueta) grows and shrinks with the object (tools.rs,
+            // `resize_node`): a change of size fits it into the new box too.
+            return Some(match self.vfx.contour.as_ref().filter(|c| c.dir == 0) {
+                Some(c) => crate::contour::outer_box(self, c).map_or(g, |r| g.union(r)),
+                None => g,
+            });
         }
         let lb = self.local_bounds()?;
         Some(self.vfx.warped_box(lb))
@@ -408,13 +553,24 @@ fn turned_box(n: &Node, a: Affine, with_strokes: bool) -> Option<Rect> {
     let k = even_scale(a)?;
     let local = s.geom.to_bez();
     let path = a * local.clone();
-    let mut b = kurbo::Shape::bounding_box(&path);
+    let geom = kurbo::Shape::bounding_box(&path);
     if !with_strokes || matches!(s.geom, Geom::Table(_)) {
-        return Some(b);
+        return Some(geom);
     }
-    let strokes = std::iter::once(&s.stroke).chain(n.appearance.iter().filter_map(|x| if let Appearance::Stroke(st) = x { Some(st) } else { None }));
+    let strokes: Vec<&StrokeStyle> = std::iter::once(&s.stroke).chain(n.appearance.iter().filter_map(|x| if let Appearance::Stroke(st) = x { Some(st) } else { None })).filter(|st| st.visible()).collect();
     let closed = matches!(local.elements().last(), Some(PathEl::ClosePath));
-    for st in strokes.filter(|st| st.visible()) {
+    // As `shape_outline`: the outline itself counts where it's filled or its line shows.
+    let filled = !s.fill.is_none() || n.appearance.iter().any(|x| matches!(x, Appearance::Fill(_))) || !n.children.is_empty();
+    let only_motifs = !strokes.is_empty() && strokes.iter().all(|st| st.motif.as_ref().is_some_and(|m| !m.keep_line));
+    let mut b: Option<Rect> = (filled || !only_motifs).then_some(geom);
+    for st in strokes {
+        // Motifs: where their copies and pieces go, turned with the object.
+        if st.motif.is_some() {
+            let (drawn, reach) = motif_drawn(&local, st)?;
+            let r = kurbo::Shape::bounding_box(&(a * drawn.as_ref().clone())).inflate(reach * k, reach * k);
+            b = Some(b.map_or(r, |x| x.union(r)));
+            continue;
+        }
         let marked = st.start_marker.is_some() || st.end_marker.is_some() || st.mid_marker.is_some() || st.start_arrow != ArrowHead::None || st.end_arrow != ArrowHead::None;
         if !plain(st) || (marked && !closed) || st.mid_marker.is_some() {
             return None;
@@ -423,10 +579,10 @@ fn turned_box(n: &Node, a: Affine, with_strokes: bool) -> Option<Rect> {
             continue;
         }
         if let Some(r) = line_box(&path, reach_of(st, closed) * k, st.join, st.miter, st.cap) {
-            b = b.union(r);
+            b = Some(b.map_or(r, |x| x.union(r)));
         }
     }
-    Some(b)
+    Some(b.unwrap_or(geom))
 }
 
 /// Object `n`'s box on the page when its own box (`r`, out to its outline) is in the units `a`

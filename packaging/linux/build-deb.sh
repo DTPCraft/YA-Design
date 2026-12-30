@@ -13,7 +13,8 @@
 set -euo pipefail
 APP="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$APP"
-VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+# The version and build (Cargo.toml and BUILD.txt), as YA! Design's About window shows them.
+. packaging/version.sh
 X64=target/x86_64-unknown-linux-gnu/release/YADesign
 ARM=target/aarch64-unknown-linux-gnu/release/YADesign
 
@@ -54,15 +55,17 @@ case "$(uname -m)" in aarch64 | arm64) HOST="$ARM" ;; *) HOST="$X64" ;; esac
 for n in 16 22 24 32 48 64 96 128 256 512; do
   mkdir -p "$ROOT/usr/share/icons/hicolor/${n}x${n}/apps" "$ROOT/usr/share/icons/hicolor/${n}x${n}/mimetypes"
   install -m 644 "$WORK/icons/yadesign-$n.png" "$ROOT/usr/share/icons/hicolor/${n}x${n}/apps/yadesign.png"
-  # The icon file managers show for YA! Design's documents (.presscraft).
+  # The icons file managers show for YA! Design's documents (.presscraft) and libraries (.ydl).
   install -m 644 "$WORK/icons/yadesign-document-$n.png" "$ROOT/usr/share/icons/hicolor/${n}x${n}/mimetypes/application-x-presscraft.png"
+  install -m 644 "$WORK/icons/yadesign-library-$n.png" "$ROOT/usr/share/icons/hicolor/${n}x${n}/mimetypes/application-x-yadesign-library.png"
 done
 mkdir -p "$ROOT/usr/share/icons/hicolor/scalable/apps" "$ROOT/usr/share/icons/hicolor/scalable/mimetypes"
 install -m 644 "$WORK/icons/yadesign.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/yadesign.svg"
 install -m 644 "$WORK/icons/yadesign-document.svg" "$ROOT/usr/share/icons/hicolor/scalable/mimetypes/application-x-presscraft.svg"
+install -m 644 "$WORK/icons/yadesign-library.svg" "$ROOT/usr/share/icons/hicolor/scalable/mimetypes/application-x-yadesign-library.svg"
 
-# YA! Design's documents as a kind of file of their own: «Documento de YA! Design», with their
-# icon, opened with YA! Design.
+# YA! Design's documents and libraries as kinds of file of their own: «Documento de YA! Design» and
+# «Librería de YA! Design», with their icons, opened with YA! Design.
 cat > "$ROOT/usr/share/mime/packages/yadesign.xml" <<'MIME'
 <?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
@@ -72,6 +75,13 @@ cat > "$ROOT/usr/share/mime/packages/yadesign.xml" <<'MIME'
     <icon name="application-x-presscraft"/>
     <generic-icon name="image-x-generic"/>
     <glob pattern="*.presscraft"/>
+  </mime-type>
+  <mime-type type="application/x-yadesign-library">
+    <comment>YA! Design library</comment>
+    <comment xml:lang="es">Librería de YA! Design</comment>
+    <icon name="application-x-yadesign-library"/>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.ydl"/>
   </mime-type>
 </mime-info>
 MIME
@@ -89,7 +99,7 @@ Icon=yadesign
 Terminal=false
 StartupWMClass=yadesign
 Categories=Graphics;2DGraphics;VectorGraphics;RasterGraphics;Publishing;
-MimeType=application/x-presscraft;application/pdf;image/svg+xml;application/postscript;application/illustrator;image/png;image/jpeg;image/tiff;image/webp;
+MimeType=application/x-presscraft;application/x-yadesign-library;application/pdf;image/svg+xml;application/postscript;application/illustrator;image/png;image/jpeg;image/tiff;image/webp;
 Keywords=ilustración;maquetación;fotografía;vector;píxeles;pdf;imprimir;
 DESKTOP
 
@@ -103,7 +113,7 @@ SIZE_KB="$(du -sk "$ROOT/usr" | cut -f1)"
 # («presscraft»), which is then uninstalled.
 cat > "$ROOT/DEBIAN/control" <<CONTROL
 Package: yadesign
-Version: $VERSION
+Version: $SHORT~$BUILD
 Section: graphics
 Priority: optional
 Architecture: all
@@ -167,7 +177,7 @@ exit 0
 POSTRM
 chmod 755 "$ROOT/DEBIAN/preinst" "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/postrm"
 
-DEB="$APP/target/dist/yadesign_${VERSION}_all.deb"
+DEB="$APP/target/dist/yadesign_${TAG}_all.deb"
 rm -f "$DEB"
 dpkg-deb --build --root-owner-group "$ROOT" "$DEB" >/dev/null
 echo "Listo: $DEB ($(du -h "$DEB" | cut -f1)); pide glibc $GLIBC o posterior."

@@ -22,7 +22,7 @@ const INFO_PLIST: &str = include_str!("../assets/macos-Info.plist");
 
 /// The app bundle's Info.plist for `version`.
 pub fn info_plist(version: &str) -> String {
-    INFO_PLIST.replace("@VERSION@", version)
+    INFO_PLIST.replace("@VERSION@", version).replace("@BUILD_NUMBER@", &crate::brand::build_number())
 }
 
 /// The files named in the program's `args` (the first is the program): the ones to open at start.
@@ -128,7 +128,7 @@ pub(crate) fn plist_json(xml: &str) -> Option<serde_json::Value> {
 pub fn selftest_checks() -> Vec<(String, bool)> {
     use serde_json::Value;
     let mut out = vec![];
-    let version = env!("CARGO_PKG_VERSION");
+    let version = crate::brand::version();
     let xml = info_plist(version);
     let plist = plist_json(&xml).unwrap_or(Value::Null);
     let strings = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
@@ -137,8 +137,15 @@ pub fn selftest_checks() -> Vec<(String, bool)> {
         Err(e) => format!(" ({e})"),
     };
     out.push((
-        format!("el Info.plist de la app se lee como lista de propiedades (app.yadesign, YADesign y la versión){why}"),
-        plist["CFBundleIdentifier"] == "app.yadesign" && plist["CFBundleExecutable"] == "YADesign" && plist["CFBundleShortVersionString"] == version && plist["CFBundleVersion"] == version && !xml.contains("@VERSION@"),
+        format!("el Info.plist de la app se lee como lista de propiedades (app.yadesign, YADesign, la versión {version} y la build {}){why}", crate::brand::build_number()),
+        plist["CFBundleIdentifier"] == "app.yadesign" && plist["CFBundleExecutable"] == "YADesign" && plist["CFBundleShortVersionString"] == version && plist["CFBundleVersion"] == crate::brand::build_number().as_str() && !xml.contains("@VERSION@") && !xml.contains("@BUILD_NUMBER@"),
+    ));
+    // Its libraries (.ydl, 2026-12-29): owned, with their icon, the type exported.
+    let lib = plist["CFBundleDocumentTypes"].as_array().and_then(|a| a.iter().find(|t| t["CFBundleTypeName"] == "Librería de YA! Design")).cloned().unwrap_or(Value::Null);
+    let lib_uti = plist["UTExportedTypeDeclarations"].as_array().and_then(|a| a.iter().find(|t| t["UTTypeIdentifier"] == "app.yadesign.library")).cloned().unwrap_or(Value::Null);
+    out.push((
+        "el Info.plist declara «Librería de YA! Design» (.ydl) como tipo propio, con su icono, y lo exporta".to_string(),
+        lib["LSHandlerRank"] == "Owner" && strings(&lib["CFBundleTypeExtensions"]) == ["ydl"] && lib["CFBundleTypeIconFile"] == "YADesignLibrary" && strings(&lib_uti["UTTypeTagSpecification"]["public.filename-extension"]) == ["ydl"] && lib_uti["UTTypeIconFile"] == "YADesignLibrary",
     ));
     // Its own documents: the first type, owned by the app.
     let own = &plist["CFBundleDocumentTypes"][0];
@@ -164,7 +171,7 @@ pub fn selftest_checks() -> Vec<(String, bool)> {
             && uti["UTTypeIconFile"] == own["CFBundleTypeIconFile"],
     ));
     // The other files it opens: editor, but only an alternative (the Preview and the others keep theirs).
-    let others: Vec<&Value> = plist["CFBundleDocumentTypes"].as_array().map(|a| a.iter().skip(1).collect()).unwrap_or_default();
+    let others: Vec<&Value> = plist["CFBundleDocumentTypes"].as_array().map(|a| a.iter().filter(|t| t["LSHandlerRank"] != "Owner").collect()).unwrap_or_default();
     let offered: Vec<String> = others.iter().flat_map(|t| strings(&t["LSItemContentTypes"])).collect();
     let wanted = ["com.adobe.pdf", "public.svg-image", "com.adobe.encapsulated-postscript", "com.adobe.illustrator.ai-image", "public.png", "public.jpeg", "com.compuserve.gif", "public.tiff", "com.microsoft.bmp", "org.webmproject.webp"];
     out.push((

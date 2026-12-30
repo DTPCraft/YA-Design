@@ -1989,6 +1989,40 @@ impl App {
                 return Some(id);
             }
         }
+        // A layer chosen in Capas (a new one, say), or the current layer with nothing chosen:
+        // brushes, the pencil, the eraser and the bucket paint in it — on its topmost pixels, or
+        // on new ones made in it, an object of that layer (asked for on 2026-12-29: they painted
+        // on another layer's pixels).
+        let master = tab.masters_view;
+        let top_layer = |tab: &crate::app::DocTab, id: u64| tab.doc.find(id).is_some_and(|p| p.idx.len() == 1 && p.page == page && p.master == master) && tab.doc.get(id).is_some_and(|n| n.is_group());
+        let chosen_layer = match tab.first_selected().map(|n| n.id) {
+            Some(id) => top_layer(tab, id).then_some(id),
+            None => tab.layer.filter(|id| top_layer(tab, *id)),
+        };
+        if let Some(lid) = chosen_layer {
+            let (visible, locked, own) = match tab.doc.get(lid) {
+                Some(l) => (l.visible, l.locked, l.children.iter().rev().find(|c| c.visible && !c.locked && matches!(c.kind, Kind::Pixel(_))).map(|c| c.id)),
+                None => (false, true, None),
+            };
+            if visible && !locked {
+                if let Some(id) = own {
+                    tab.sel = vec![id];
+                    return Some(id);
+                }
+                if !create {
+                    return None;
+                }
+                let pg = tab.pages().get(page)?.clone();
+                let s = (tab.doc.dpi / 72.0).min(4096.0 / pg.w.max(pg.h).max(1.0));
+                let r = Raster::new((pg.w * s).round() as u32, (pg.h * s).round() as u32);
+                let id = tab.doc.new_id();
+                let node = Node::new(id, "Píxeles", Kind::Pixel(PixelData { raster: r, xf: Xf::from(Affine::scale(1.0 / s)), source: None }));
+                tab.layer = Some(lid);
+                tab.sel.clear();
+                tab.insert(page, node);
+                return Some(id);
+            }
+        }
         let top = tab.pages().get(page).and_then(|pg| {
             pg.layers.iter().rev().find_map(|l| {
                 let usable = |n: &Node| n.visible && !n.locked && matches!(n.kind, Kind::Pixel(_));
@@ -2008,6 +2042,22 @@ impl App {
         if !create {
             return None;
         }
+        let pg = tab.pages().get(page)?.clone();
+        let s = (tab.doc.dpi / 72.0).min(4096.0 / pg.w.max(pg.h).max(1.0));
+        let r = Raster::new((pg.w * s).round() as u32, (pg.h * s).round() as u32);
+        let id = tab.doc.new_id();
+        let node = Node::new(id, "Capa de píxeles", Kind::Pixel(PixelData { raster: r, xf: Xf::from(Affine::scale(1.0 / s)), source: None }));
+        tab.insert(page, node);
+        Some(id)
+    }
+
+    /// «Nueva capa de píxeles»: new transparent pixels covering Lienzo `page`, in the current layer
+    /// (an opened picture: one of its layers), chosen. Its id.
+    pub fn new_pixel_object(&mut self, page: usize) -> Option<u64> {
+        if let Some(layer) = self.picture_pixel_layer(page, true) {
+            return layer;
+        }
+        let tab = &mut self.docs[self.active];
         let pg = tab.pages().get(page)?.clone();
         let s = (tab.doc.dpi / 72.0).min(4096.0 / pg.w.max(pg.h).max(1.0));
         let r = Raster::new((pg.w * s).round() as u32, (pg.h * s).round() as u32);
@@ -2088,7 +2138,9 @@ impl App {
     }
 
     fn bucket_fill(&mut self, page: usize, pt: Point, now: f64) {
-        let Some(lid) = self.ensure_pixel_layer(page, false) else {
+        // In Pixel, a layer with no pixels yet gets them (the fill an object of that layer).
+        let make = self.persona == Persona::Pixel;
+        let Some(lid) = self.ensure_pixel_layer(page, false).or_else(|| make.then(|| self.ensure_pixel_layer(page, true)).flatten()) else {
             self.notify("Selecciona una capa de píxeles para rellenarla.", now);
             return;
         };

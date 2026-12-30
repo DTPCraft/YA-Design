@@ -412,6 +412,99 @@ pub fn font_document(fd: crate::fontfile::FontData, title: &str) -> Result<Docum
 }
 
 impl App {
+    /// The font's glyphs in a grid of cells as the Glifos panel shows a font's (src/studio2.rs):
+    /// each glyph's shapes drawn as they are on its Lienzo (one picture, made again when the
+    /// document changes), an empty one by its character, `cur` marked, the cell under the pointer
+    /// ringed with its name and code. The glyph clicked.
+    pub(crate) fn font_glyph_grid(&mut self, ui: &mut egui::Ui, fp: &FontProject, cur: Option<usize>) -> Option<usize> {
+        let pal = self.pal;
+        let cell = 30.0f32;
+        let n = fp.glyphs.len().min(400);
+        if n == 0 {
+            return None;
+        }
+        let cols = (ui.available_width() / cell).floor().max(1.0) as usize;
+        let rows = n.div_ceil(cols);
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(cols as f32 * cell, rows as f32 * cell), egui::Sense::click());
+        let cell_rect = |i: usize| egui::Rect::from_min_size(egui::pos2(r.left() + (i % cols) as f32 * cell, r.top() + (i / cols) as f32 * cell), Vec2::splat(cell));
+        if let Some(i) = cur.filter(|i| *i < n) {
+            ui.painter().rect_filled(cell_rect(i).shrink(1.0), egui::CornerRadius::same(5), pal.sel);
+        }
+        // The glyphs' picture, white (tinted with the ink as it's drawn), kept until the document
+        // changes.
+        let tab = self.tab()?;
+        let ppp = ui.ctx().pixels_per_point();
+        let key = egui::Id::unique(("font-glyph-grid", tab.rev, cols, n, (ppp * 100.0) as u32));
+        let mut empty: Vec<bool> = ui.data(|d| d.get_temp::<Vec<bool>>(key.with("empty"))).unwrap_or_default();
+        let tex: Option<egui::TextureHandle> = ui.data(|d| d.get_temp(key));
+        let tex = tex.or_else(|| {
+            let (w, h) = (((cols as f32 * cell) * ppp).ceil() as u32, ((rows as f32 * cell) * ppp).ceil() as u32);
+            let mut pm = tiny_skia::Pixmap::new(w.max(1), h.max(1))?;
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color(tiny_skia::Color::WHITE);
+            paint.anti_alias = true;
+            empty = vec![true; n];
+            for (i, g) in fp.glyphs.iter().enumerate().take(n) {
+                let Some(pg) = tab.doc.pages.iter().find(|p| p.id == g.page) else { continue };
+                let mut glyph = kurbo::BezPath::new();
+                for l in pg.layers.iter().filter(|l| l.visible) {
+                    l.walk(&mut |nd| {
+                        if let Kind::Shape(s) = &nd.kind {
+                            if nd.visible && !(s.fill.is_none() && !s.stroke.visible()) {
+                                glyph.extend(s.xf.a() * s.geom.to_bez());
+                            }
+                        }
+                    });
+                }
+                if glyph.elements().is_empty() {
+                    continue;
+                }
+                empty[i] = false;
+                // The Lienzo's height (ascender to descender) in 0.78 of the cell, the advance
+                // centred.
+                let k = (cell as f64 * 0.78) / pg.h.max(1.0);
+                let (cx, cy) = ((i % cols) as f64 * cell as f64, (i / cols) as f64 * cell as f64);
+                let ox = cx + (cell as f64 - pg.w * k) / 2.0;
+                let oy = cy + cell as f64 * 0.11;
+                let a = kurbo::Affine::scale(ppp as f64) * kurbo::Affine::translate((ox, oy)) * kurbo::Affine::scale(k);
+                if let Some(p) = crate::render::to_skia_path(&(a * glyph)) {
+                    pm.fill_path(&p, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
+                }
+            }
+            let img = egui::ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
+            let t = ui.ctx().load_texture("font-glyph-grid", img, egui::TextureOptions::LINEAR);
+            ui.data_mut(|d| {
+                d.insert_temp(key, t.clone());
+                d.insert_temp(key.with("empty"), empty.clone());
+            });
+            Some(t)
+        });
+        if let Some(t) = &tex {
+            ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), pal.ink);
+        }
+        // Glyphs not drawn yet: their character, faint.
+        for (i, g) in fp.glyphs.iter().enumerate().take(n) {
+            if empty.get(i).copied().unwrap_or(true) {
+                let label = g.unicodes.first().and_then(|u| char::from_u32(*u)).map(|c| if c == ' ' { "␣".to_string() } else { c.to_string() }).unwrap_or_else(|| g.name.chars().take(3).collect());
+                ui.painter().text(cell_rect(i).center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(14.0), pal.faint);
+            }
+        }
+        let mut picked = None;
+        if let Some(p) = resp.hover_pos() {
+            let (c, rr) = (((p.x - r.left()) / cell) as usize, ((p.y - r.top()) / cell) as usize);
+            let i = rr * cols + c;
+            if c < cols && i < n {
+                ui.painter().rect_stroke(cell_rect(i), egui::CornerRadius::same(4), egui::Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
+                let g = &fp.glyphs[i];
+                let resp = resp.clone().tip(format!("{} · U+{:04X}", g.name, g.unicodes.first().copied().unwrap_or(0)));
+                if resp.clicked() {
+                    picked = Some(i);
+                }
+            }
+        }
+        picked
+    }
+
     /// The font of the document in view, if it is one.
     pub(crate) fn font_project(&self) -> Option<FontProject> {
         self.tab().and_then(|t| t.doc.font.as_deref().cloned())
@@ -471,17 +564,12 @@ impl App {
         section(ui, &pal, "Glifos", None, |ui| {
             crate::theme::note(ui, "Cada glifo es un Lienzo: elígelo aquí o en la lista de Lienzos. Su ancho es el avance de la letra; las guías marcan el ascendente, la altura de las mayúsculas y la de la x, la línea base y el descendente.");
             let cur = glyph_at(&fp, page_id);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
-                for (i, g) in fp.glyphs.iter().enumerate().take(400) {
-                    let label = g.unicodes.first().and_then(|u| char::from_u32(*u)).map(|c| if c == ' ' { "␣".to_string() } else { c.to_string() }).unwrap_or_else(|| g.name.chars().take(3).collect());
-                    let on = cur == Some(i);
-                    let b = egui::Button::new(RichText::new(label).size(14.0)).min_size(Vec2::new(28.0, 28.0)).selected(on);
-                    if ui.add(b).tip(format!("{} · U+{:04X}", g.name, g.unicodes.first().copied().unwrap_or(0))).clicked() {
-                        go_to = Some(i);
-                    }
-                }
-            });
+            // The glyphs as the Glifos panel shows a font (asked for on 2026-12-29): a grid of
+            // cells, each glyph drawn as it is on its Lienzo, the chosen one marked, the one under
+            // the pointer ringed; its name and code on hover.
+            if let Some(i) = self.font_glyph_grid(ui, &fp, cur) {
+                go_to = Some(i);
+            }
             ui.horizontal_wrapped(|ui| {
                 crate::theme::combo("font-add-set").selected_text("Añadir…").show_ui(ui, |ui| {
                     for (name, chars) in SETS {
